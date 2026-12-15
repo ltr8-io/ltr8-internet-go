@@ -13,8 +13,7 @@ the cases of a lone surrogate, which a Go string cannot hold.
 - The module requires `ltr8.io/unicode-units` v1.0.0, beside `ltr8.io/unicode-identifier`.
 - An ill-formed subpart of UTF-8 is one character wherever a character is read: a host name's
   reserved hyphens (`--` at the third and fourth place) are found by characters, where each bad
-  octet was one, and answered `RESERVED_HYPHENS` or `CHARACTER_NOT_PERMITTED` otherwise than the
-  other ports for such a text.
+  octet was one, so that a text with such octets is answered as the other ports answer it.
 - A length limit counts code points, where it counted octets: the `MinLength` and `MaxLength` of a
   URI or IRI reference, a URI Template and a mailbox of dot atoms, and Punycode's 256. The defaults
   and upper bounds are the same figures, and `MaxLength()` and the constants say code points. Each
