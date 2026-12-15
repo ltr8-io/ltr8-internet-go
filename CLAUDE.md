@@ -103,7 +103,7 @@ Each is easy to break silently; the test that holds it is named.
 
 - **Every case of the hub's suite runs and passes**, but the 116 of a lone surrogate (`TestHub`).
   The port lacks `lone_surrogates` and `NOT_UNICODE`: its text is bytes, and the 5 of the second
-  fall within the 116. It has `octets`, and runs those 1,539. The counts are asserted, by family, by
+  fall within the 116. It has `octets`, and runs those 1,541. The counts are asserted, by family, by
   format and in all, against the hub's README. `TestTheSuiteIsAtItsPin` holds the suite to the
   pin, and `TestAMissingSuiteFails` holds a suite that is not there to a failure.
 - **A wrong answer in a case fails the reader** (`TestAPlantedWrongAnswerFailsTheReader`), and a
