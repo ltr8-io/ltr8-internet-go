@@ -123,15 +123,15 @@ allocates. Times are of one thread and are no promise.
 
 | Dearest text | Time per MB | Memory, as a multiple of the text |
 |---|---|---|
-| a URI of 65,536 octets of `?` in a query | 5.5 ms | none for `Valid`, the text once for `Parse` |
-| a URI of 65,536 octets of `:` | 5.0 ms | as above |
-| a template of 65,536 octets | 3.2 ms | none for `Valid`, the text once for `Parse` |
-| a mailbox of 8,192 octets | 1.5 to 1.8 ms | none for `Valid`, the text once for `Parse` |
-| a host name of U-labels, 412 octets | 260 ms | 594 times (245 KB per name) |
-| a host name of Arabic labels, 412 octets | 175 ms | 33 times |
+| a URI of 65,536 octets of `?` in a query | 5.7 ms | none for `Valid`, the text once for `Parse` |
+| a URI of 65,536 octets of `:` | 4.9 ms | as above |
+| a template of 65,536 octets | 3.2 ms | as above |
+| a mailbox of 8,192 octets | 1.3 to 1.7 ms | as above |
+| a host name of U-labels, 412 octets | 250 ms | 594 times (245 KB per name) |
+| a host name of Arabic labels, 412 octets | 167 ms | 33 times |
 
 A host name is the dearest read per octet, and it is bounded at 253 octets of ASCII, so a name costs
-at most about 110 microseconds. The writer of an expansion is not limited: one 2 MB value of a
+at most about 105 microseconds. The writer of an expansion is not limited: one 2 MB value of a
 two-octet character expands to 6 MB in 9 ms and allocates about 19 times the value.
 
 ## Standards read
