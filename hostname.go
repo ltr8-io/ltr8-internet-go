@@ -6,6 +6,7 @@ import (
 	"unicode"
 
 	identifier "ltr8.io/unicode-identifier"
+	units "ltr8.io/unicode-units"
 )
 
 // Limits of a host name, which RFC 1035 section 2.3.4 sets and no option changes.
@@ -68,15 +69,17 @@ func indexIf(whole bool, label string, n int) int {
 }
 
 func judgeLabel(label string, start int) (judged, refusal) {
-	chars, beyond := 0, false
-	for i := 0; i < len(label); chars++ {
-		r, n := decode(label, i)
-		if r == noChar || r >= 0x80 {
+	// A label of ASCII is as many characters as octets. Another is judged by ltr8-unicode-units,
+	// which counts each ill-formed subpart of UTF-8 as one and settles most labels by their size.
+	beyond := false
+	for i := 0; i < len(label); i++ {
+		if label[i] >= 0x80 {
 			beyond = true
+			break
 		}
-		i += n
 	}
-	if chars > maxLabelOctets || beyond && chars > maxULabelChars {
+	if beyond && units.LongerThanCodePoints(label, maxULabelChars) ||
+		!beyond && len(label) > maxLabelOctets {
 		return judged{}, refusal{ReasonLabelTooLong, start}
 	}
 	if !beyond {

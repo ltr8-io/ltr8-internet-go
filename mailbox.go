@@ -2,9 +2,11 @@ package internet
 
 import (
 	"strings"
+
+	units "ltr8.io/unicode-units"
 )
 
-// The lengths of a mailbox whose domain is any dot-atom, in octets of UTF-8. The default is the
+// The lengths of a mailbox whose domain is any dot-atom, in code points. The default is the
 // library's, and the upper bound is eight times it.
 const (
 	DefaultMailboxMaxLength = 1024
@@ -151,9 +153,10 @@ type MailboxOptions struct {
 	// AllowInternationalized, where true, reads RFC 6531's mailbox: any character beyond ASCII but
 	// a surrogate is atext, and a host-name domain may have U-labels.
 	AllowInternationalized *bool
-	// MinLength admits a text of at least this many octets of UTF-8.
+	// MinLength admits a text of at least this many code points.
 	MinLength *int
-	// MaxLength admits a text of at most this many octets, 1 to 8,192. It is 1,024 where unset.
+	// MaxLength admits a text of at most this many code points, 1 to 8,192. It is 1,024 where
+	// unset.
 	MaxLength *int
 }
 
@@ -248,10 +251,10 @@ func (p MailboxParser) Violation(m Mailbox) (Constraint, bool) {
 	if !p.dotAtom {
 		return "", false
 	}
-	if len(m.text) < p.min {
+	if units.ShorterThanCodePoints(m.text, int64(p.min)) {
 		return ConstraintMinLength, true
 	}
-	if len(m.text) > p.MaxLength() {
+	if units.LongerThanCodePoints(m.text, int64(p.MaxLength())) {
 		return ConstraintMaxLength, true
 	}
 	return "", false
@@ -262,11 +265,11 @@ func (p MailboxParser) Violation(m Mailbox) (Constraint, bool) {
 // *MailboxParseError.
 func (p MailboxParser) Parse(text string) (Mailbox, error) {
 	if p.dotAtom {
-		if len(text) < p.min {
-			return Mailbox{}, &MailboxConstraintError{ConstraintMinLength}
+		if units.ShorterThanCodePoints(text, int64(p.min)) {
+			return Mailbox{}, &MailboxConstraintError{ConstraintMinLength, limitOf(p.min)}
 		}
-		if len(text) > p.MaxLength() {
-			return Mailbox{}, &MailboxConstraintError{ConstraintMaxLength}
+		if units.LongerThanCodePoints(text, int64(p.MaxLength())) {
+			return Mailbox{}, &MailboxConstraintError{ConstraintMaxLength, limitOf(p.MaxLength())}
 		}
 	}
 	at, r := scanMailbox(text, p.mailboxMode)
@@ -278,7 +281,8 @@ func (p MailboxParser) Parse(text string) (Mailbox, error) {
 
 // Valid reports whether the parser reads text.
 func (p MailboxParser) Valid(text string) bool {
-	if p.dotAtom && (len(text) < p.min || len(text) > p.MaxLength()) {
+	if p.dotAtom && (units.ShorterThanCodePoints(text, int64(p.min)) ||
+		units.LongerThanCodePoints(text, int64(p.MaxLength()))) {
 		return false
 	}
 	_, r := scanMailbox(text, p.mailboxMode)

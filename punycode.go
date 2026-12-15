@@ -3,9 +3,12 @@ package internet
 import (
 	"strings"
 	"unicode/utf8"
+
+	units "ltr8.io/unicode-units"
 )
 
-// MaxPunycodeLength is the most octets of Punycode that the library reads or writes: 256. No option
+// MaxPunycodeLength is the most code points of Punycode that the library reads or writes: 256.
+// Punycode is ASCII, so for a text that is Punycode its code points and its octets agree. No option
 // changes it. RFC 3492 sets no limit, so this one is the library's.
 const MaxPunycodeLength = 256
 
@@ -70,7 +73,7 @@ func threshold(k, bias int64) int64 {
 
 // decodePunycode is RFC 3492 section 6.2, with the library's limits and refusals.
 func decodePunycode(s string) ([]rune, refusal) {
-	if len(s) > MaxPunycodeLength {
+	if units.LongerThanCodePoints(s, MaxPunycodeLength) {
 		return nil, refusal{ReasonTooLong, 0}
 	}
 	out := make([]rune, 0, len(s))
@@ -188,9 +191,9 @@ func encodePunycode(in []rune) (string, refusal) {
 
 // DecodePunycode reads the Punycode that an A-label carries after its "xn--", RFC 3492 with IDNA's
 // parameters, and answers the text it decodes to. Nothing is judged of that text but that it is
-// Unicode: IDNA2008's checks are a host name's. It refuses a text of more than 256 octets, one
+// Unicode: IDNA2008's checks are a host name's. It refuses a text of more than 256 code points, one
 // whose integers pass 2^31 - 1, and a code point beyond U+10FFFF or a surrogate, with a
-// *PunycodeError.
+// *PunycodeError. The 256 count code points, each ill-formed subpart of UTF-8 as one.
 func DecodePunycode(text string) (string, error) {
 	r, f := decodePunycode(text)
 	if f.reason != "" {

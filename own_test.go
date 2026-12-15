@@ -373,8 +373,9 @@ func TestReadmeLengths(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, row := range []string{
-		"| URI, IRI and URI Template | 8,192 | 65,536 |",
-		"| Mailbox, with `AllowDotAtomDomain` | 1,024 | 8,192 |",
+		"| URI, IRI and URI Template | 8,192 code points | 65,536 code points |",
+		"| Mailbox, with `AllowDotAtomDomain` | 1,024 code points | 8,192 code points |",
+		"| Punycode | 256 code points | 256 code points |",
 	} {
 		if !strings.Contains(string(raw), row) {
 			t.Errorf("the README lacks %q", row)

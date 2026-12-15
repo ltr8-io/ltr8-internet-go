@@ -26,14 +26,15 @@ jobs:
     env:
       # The Go that is tested is the one installed, and never one that Go fetches for itself.
       GOTOOLCHAIN: local
-      # Nothing asks a proxy for a module of the family: ltr8.io/unicode-identifier is fetched from
-      # its repository, at the pseudo-version that go.mod names.
+      # Nothing asks a proxy for a module of the family: ltr8.io/unicode-identifier, at the
+      # pseudo-version that go.mod names, and ltr8.io/unicode-units, at its v1.0.0, are fetched from
+      # their repositories.
       GOPRIVATE: github.com/ltr8-io/*,ltr8.io/*
     steps:
       - uses: actions/checkout@v7
 
-      # go.sum holds golang.org/x/text and nothing of the family; the module cache is not kept
-      # between runs.
+      # go.sum holds golang.org/x/text and the two modules of the family, ltr8.io/unicode-identifier
+      # and ltr8.io/unicode-units; the module cache is not kept between runs.
       - uses: actions/setup-go@v7
         with:
           go-version: ${{ matrix.version }}

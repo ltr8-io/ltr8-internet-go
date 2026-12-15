@@ -33,8 +33,9 @@ func files(t *testing.T) (paths []string) {
 	return paths
 }
 
-// No file holds a control character but the line feed and, in a source or a Makefile, the tab; nor
-// a byte order mark, a next line, a line separator or a paragraph separator: an escape shows one.
+// No file holds a control character but the line feed and, in a source, a document or go.mod, the
+// tab; nor a byte order mark, a next line, a line separator or a paragraph separator: an escape
+// shows one.
 func TestNoLiteralControlCharacters(t *testing.T) {
 	for _, path := range files(t) {
 		raw, err := os.ReadFile(path)
@@ -47,7 +48,7 @@ func TestNoLiteralControlCharacters(t *testing.T) {
 		}
 		for i, r := range string(raw) {
 			switch {
-			case r == '\n', r == '\t' && (strings.HasSuffix(path, ".go") || strings.HasSuffix(path, ".md")):
+			case r == '\n', r == '\t' && (strings.HasSuffix(path, ".go") || strings.HasSuffix(path, ".md") || path == "go.mod"):
 			case r < 0x20, 0x7f <= r && r <= 0x9f, r == 0xfeff, r == 0x2028, r == 0x2029:
 				t.Errorf("%s: %U at byte %d", path, r, i)
 			}

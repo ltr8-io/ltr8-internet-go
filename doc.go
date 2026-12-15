@@ -21,10 +21,12 @@
 // read of part of a larger text is a read of a slice of it, and an index counts from the slice's
 // start.
 //
-// A reference and a URI Template are read to 8,192 octets by default, and a mailbox whose domain is
-// any dot-atom to 1,024, which a parser raises to eight times that. The length is judged before any
-// byte is read. A host name, a host and port, an address, a network and an EUI are bounded by their
-// standards, and Punycode by itself is held to 256 octets with no option.
+// A reference and a URI Template are read to 8,192 code points by default, and a mailbox whose
+// domain is any dot-atom to 1,024, which a parser raises to eight times that. A length counts code
+// points, each ill-formed subpart of UTF-8 as one, and is judged before the text is parsed. A
+// host name, a host and port, an address, a network and an EUI are bounded by their standards, and
+// so is a mailbox's local part, in octets; Punycode by itself is held to 256 code points with no
+// option.
 //
 // A host name is judged by IDNA2008's rules, with RFC 5892's properties calculated from the tables
 // of the Go's own unicode package and the answers of ltr8-unicode-identifier-go, so that the
