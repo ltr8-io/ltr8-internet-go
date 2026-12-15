@@ -139,15 +139,20 @@ Each is easy to break silently; the test that holds it is named.
   slice read (`TestIndexOfASlice`).
 - **A read allocates only what it answers, and `Valid` nothing**
   (`TestNoReadAllocatesWhereItNeedNot`).
-- **A text past a length is refused before it is read**, and before `UnmarshalText` copies it
-  (`TestNoTextThatTheLengthRefusesIsRead`, `TestUnmarshalTextJudgesTheLengthFirst`). A text of more
-  than four octets for each code point of the maximum is not read at all, and one between is read
-  no further than the maximum (`TestAnOverlongTextIsReadNoFurtherThanItsMaximum`).
+- **A length is judged before the text is parsed**, and before `UnmarshalText` copies it, and a text
+  is counted once (`TestNoTextThatTheLengthRefusesIsRead`, `TestUnmarshalTextJudgesTheLengthFirst`).
+  A text of more than four octets for each code point of the maximum is not read at all, a text of
+  at most the maximum is passed unread, and one between is read no further than the maximum
+  (`TestAnOverlongTextIsReadNoFurtherThanItsMaximum`).
 - **A length counts code points**, an ill-formed subpart of UTF-8 as one, at the limit, one under
   and one over, for characters of one to four octets and for the subparts `E2 82`, `F0 9F 98` and
   `BF` (`TestLengthsCountCodePoints`, `TestUnmarshalTextCountsCodePoints`,
   `TestPunycodeCountsCodePoints`, `TestALabelsCharactersAreCodePoints`). A local part stays 64
-  octets (`TestALocalPartIsOctets`). A length's message states the limit and no field holds it.
+  octets (`TestALocalPartIsOctets`). `MailboxParser.Violation` counts the same
+  (`TestMailboxViolationCountsCodePoints`), and a maximal subpart is one character wherever a
+  character is read, as in the reserved hyphens
+  (`TestTheReservedHyphensAreAtCharactersAndASubpartIsOne`). A length's message states the limit and
+  no field holds it.
 - **Every path that refuses holds nothing of the text**, in no message, field, form that `fmt`
   or `encoding/json` shows, or cause (`TestEveryRefusalHoldsNothingOfTheText`).
 - **A parser and a template are shared between goroutines** (`TestShared`, run with `-race`).

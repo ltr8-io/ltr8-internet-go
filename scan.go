@@ -6,14 +6,44 @@ import "unicode/utf8"
 // admits a lone surrogate.
 const noChar rune = -1
 
-// decode is the character at i and its size in bytes. An octet of no character is noChar, of
-// size 1, and so is a continuation octet that no lead octet owns. A real U+FFFD is of size 3.
+// decode is the character at i and its size in bytes. An octet of no character is noChar, of the
+// size of its maximal subpart (Unicode section 3.9): a lead octet and the continuation octets that
+// Table 3-7 admits after it, or one octet where none does. A real U+FFFD is of size 3.
 func decode(s string, i int) (rune, int) {
 	r, n := utf8.DecodeRuneInString(s[i:])
 	if r == utf8.RuneError && n <= 1 {
-		return noChar, 1
+		return noChar, subpart(s, i)
 	}
 	return r, n
+}
+
+// subpart is the size of the maximal subpart of an ill-formed sequence that starts at i, which is
+// 1 to 3.
+func subpart(s string, i int) int {
+	lo, hi := byte(0x80), byte(0xBF)
+	need := 0
+	switch b := s[i]; {
+	case 0xC2 <= b && b <= 0xDF:
+		need = 1
+	case b == 0xE0:
+		need, lo = 2, 0xA0
+	case 0xE1 <= b && b <= 0xEF:
+		need = 2
+		if b == 0xED {
+			hi = 0x9F
+		}
+	case b == 0xF0:
+		need, lo = 3, 0x90
+	case 0xF1 <= b && b <= 0xF3:
+		need = 3
+	case b == 0xF4:
+		need, hi = 3, 0x8F
+	}
+	n := 1
+	for ; n <= need && i+n < len(s) && lo <= s[i+n] && s[i+n] <= hi; n++ {
+		lo, hi = 0x80, 0xBF
+	}
+	return n
 }
 
 func isDigit(c byte) bool { return '0' <= c && c <= '9' }

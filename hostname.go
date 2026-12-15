@@ -69,19 +69,17 @@ func indexIf(whole bool, label string, n int) int {
 }
 
 func judgeLabel(label string, start int) (judged, refusal) {
-	// A label of ASCII is as many characters as octets. Another is counted by ltr8-unicode-units,
-	// which counts each ill-formed subpart of UTF-8 as one.
-	chars, beyond := len(label), false
+	// A label of ASCII is as many characters as octets. Another is judged by ltr8-unicode-units,
+	// which counts each ill-formed subpart of UTF-8 as one and settles most labels by their size.
+	beyond := false
 	for i := 0; i < len(label); i++ {
 		if label[i] >= 0x80 {
 			beyond = true
 			break
 		}
 	}
-	if beyond {
-		chars = units.CodePointsInString(label)
-	}
-	if chars > maxLabelOctets || beyond && chars > maxULabelChars {
+	if beyond && units.LongerThanCodePoints(label, maxULabelChars) ||
+		!beyond && len(label) > maxLabelOctets {
 		return judged{}, refusal{ReasonLabelTooLong, start}
 	}
 	if !beyond {

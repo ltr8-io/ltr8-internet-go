@@ -326,6 +326,12 @@ func (p URITemplateParser) Violation(t URITemplate) (Constraint, bool) {
 	if units.LongerThanCodePoints(t.text, int64(p.MaxLength())) {
 		return ConstraintMaxLength, true
 	}
+	return p.optionViolation(t)
+}
+
+// optionViolation is Violation without the length, which Parse and Valid have judged already, so
+// that a text is counted once.
+func (p URITemplateParser) optionViolation(t URITemplate) (Constraint, bool) {
 	if p.level > 0 && t.Level() > p.level {
 		return ConstraintMaxLevel, true
 	}
@@ -341,12 +347,17 @@ func (p URITemplateParser) Parse(text string) (URITemplate, error) {
 	if units.LongerThanCodePoints(text, int64(p.MaxLength())) {
 		return URITemplate{}, &URITemplateConstraintError{ConstraintMaxLength, limitOf(p.MaxLength())}
 	}
+	return p.read(text)
+}
+
+// read is Parse after the length, which the caller has judged.
+func (p URITemplateParser) read(text string) (URITemplate, error) {
 	level, r := scanTemplate(text)
 	if r.reason != "" {
 		return URITemplate{}, &URITemplateParseError{r.reason, r.index}
 	}
 	t := URITemplate{strings.Clone(text), uint8(level)}
-	if c, bad := p.Violation(t); bad {
+	if c, bad := p.optionViolation(t); bad {
 		return URITemplate{}, &URITemplateConstraintError{c, p.limit(c)}
 	}
 	return t, nil

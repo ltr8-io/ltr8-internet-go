@@ -108,13 +108,13 @@ say so; it reaches it only through that library.
 
 ## Lengths
 
-A text past a length is refused before any byte of it is read, with a constraint error that names
-`MaxLength` and has no index. A length is the text's code points, and each ill-formed subpart of
-UTF-8 counts as one, as ltr8-unicode-units counts them: a text of `n` octets is of `n/4` to `n`
-code points, so one of at most the maximum is passed without a read, one of more than four times it
-is refused without a read, and one between is read until its count passes the maximum. The message
-states the limit, as `internet: reference: MAX_LENGTH, more than 8192 code points`, and no field of
-the error holds it.
+A length is judged before the text is parsed, and a text past it is refused with a constraint error
+that names `MaxLength` and has no index. A length is the text's code points, and each ill-formed
+subpart of UTF-8 counts as one, as ltr8-unicode-units counts them: a text of `n` octets is of `n/4`
+to `n` code points, so one of at most the maximum is passed without a read, one of more than four
+times it is refused without a read, and one between is read until its count passes the maximum.
+The message states the limit, as `internet: reference: MAX_LENGTH, more than 8192 code points`, and
+no field of the error holds it.
 
 | Type | Default | Upper bound | Whose |
 |---|---|---|---|

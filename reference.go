@@ -492,6 +492,12 @@ func (p IRIParser) Violation(r IRI) (Constraint, bool) {
 	if units.LongerThanCodePoints(r.text, int64(p.MaxLength())) {
 		return ConstraintMaxLength, true
 	}
+	return p.optionViolation(r)
+}
+
+// optionViolation is Violation without the length, which Parse and Valid have judged already, so
+// that a text is counted once.
+func (p IRIParser) optionViolation(r IRI) (Constraint, bool) {
 	if p.noRelative && r.IsRelative() {
 		return ConstraintAllowRelative, true
 	}
@@ -530,12 +536,17 @@ func (p IRIParser) parse(text string, iri bool) (IRI, error) {
 	if units.LongerThanCodePoints(text, int64(p.MaxLength())) {
 		return IRI{}, &IRIConstraintError{ConstraintMaxLength, limitOf(p.MaxLength())}
 	}
+	return p.read(text, iri)
+}
+
+// read is parse after the length, which the caller has judged.
+func (p IRIParser) read(text string, iri bool) (IRI, error) {
 	parts, f := scanReference(text, iri)
 	if f.reason != "" {
 		return IRI{}, &IRIParseError{f.reason, f.index}
 	}
 	r := makeIRI(text, parts)
-	if c, bad := p.Violation(r); bad {
+	if c, bad := p.optionViolation(r); bad {
 		return IRI{}, &IRIConstraintError{c, p.limit(c)}
 	}
 	return r, nil
@@ -556,6 +567,6 @@ func (p IRIParser) Valid(text string) bool {
 	if f.reason != "" {
 		return false
 	}
-	_, bad := p.Violation(makeIRIOf(text, parts))
+	_, bad := p.optionViolation(makeIRIOf(text, parts))
 	return !bad
 }

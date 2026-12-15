@@ -23,7 +23,7 @@
 //
 // A reference and a URI Template are read to 8,192 code points by default, and a mailbox whose
 // domain is any dot-atom to 1,024, which a parser raises to eight times that. A length counts code
-// points, each ill-formed subpart of UTF-8 as one, and is judged before any character is read. A
+// points, each ill-formed subpart of UTF-8 as one, and is judged before the text is parsed. A
 // host name, a host and port, an address, a network and an EUI are bounded by their standards, and
 // so is a mailbox's local part, in octets; Punycode by itself is held to 256 code points with no
 // option.

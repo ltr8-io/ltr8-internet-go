@@ -33,8 +33,8 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      # go.sum holds golang.org/x/text and nothing of the family; the module cache is not kept
-      # between runs.
+      # go.sum holds golang.org/x/text and the two modules of the family, ltr8.io/unicode-identifier
+      # and ltr8.io/unicode-units; the module cache is not kept between runs.
       - uses: actions/setup-go@v7
         with:
           go-version: ${{ matrix.version }}

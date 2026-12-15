@@ -1,6 +1,7 @@
 package internet_test
 
 import (
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -343,3 +344,79 @@ func TestEveryRefusalHoldsNothingOfTheText(t *testing.T) {
 		}
 	}
 }
+
+// The reserved-hyphen check reads characters, and an ill-formed subpart is one of them, so `--` at
+// the third and fourth place is told where each subpart is one. The first three are of the
+// assessor's differential, which the Rust answers the same.
+func TestTheReservedHyphensAreAtCharactersAndASubpartIsOne(t *testing.T) {
+	for _, c := range []struct {
+		hex    string
+		reason internet.Reason
+		index  int
+	}{
+		{"e2822d2dc3a9e0a080", internet.ReasonCharacterNotPermitted, 0},
+		{"bfe2822d2dbfeda080", internet.ReasonReservedHyphens, 3},
+		{"e282f0a080802d2d", internet.ReasonReservedHyphens, 6},
+		{"f09f98c3a92d2dc080c3a9", internet.ReasonReservedHyphens, 5},
+	} {
+		raw, err := hex.DecodeString(c.hex)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = internet.ParseHostName(string(raw))
+		pe, ok := err.(*internet.HostParseError)
+		if !ok || pe.Reason != c.reason || pe.Index != c.index {
+			t.Errorf("%s: %v, want %s at %d", c.hex, err, c.reason, c.index)
+		}
+	}
+}
+
+// Violation judges a mailbox by its code points, as Parse does: at the limit, one under and one
+// over, for characters of two to four octets, and a minimum that counts the same.
+func TestMailboxViolationCountsCodePoints(t *testing.T) {
+	yes := true
+	reader, err := internet.NewMailboxParser(internet.MailboxOptions{
+		AllowDotAtomDomain: &yes, AllowInternationalized: &yes, MaxLength: intPtr(8192),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	min, max := 4, 1024
+	judge, err := internet.NewMailboxParser(internet.MailboxOptions{
+		AllowDotAtomDomain: &yes, AllowInternationalized: &yes, MinLength: &min, MaxLength: &max,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, u := range lengthUnits[1:4] {
+		for _, c := range []struct {
+			count int
+			want  internet.Constraint
+		}{{1023, ""}, {1024, ""}, {1025, internet.ConstraintMaxLength}} {
+			m, err := reader.Parse("a@" + strings.Repeat(u.unit, c.count-2))
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, bad := judge.Violation(m)
+			if got != c.want || bad != (c.want != "") {
+				t.Errorf("%d of %s: %q %v, want %q", c.count, u.name, got, bad, c.want)
+			}
+		}
+		m, err := reader.Parse("a@" + u.unit)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got, bad := judge.Violation(m); !bad || got != internet.ConstraintMinLength {
+			t.Errorf("3 of %s: %q %v, want a minimum", u.name, got, bad)
+		}
+		m, err = reader.Parse("a@" + u.unit + u.unit)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got, bad := judge.Violation(m); bad {
+			t.Errorf("4 of %s: %q", u.name, got)
+		}
+	}
+}
+
+func intPtr(n int) *int { return &n }

@@ -84,7 +84,7 @@ func (r *IRI) UnmarshalText(text []byte) error {
 	if units.LongerThanCodePointsBytes(text, DefaultReferenceMaxLength) {
 		return &IRIConstraintError{ConstraintMaxLength, limitOf(DefaultReferenceMaxLength)}
 	}
-	v, err := ParseIRI(string(text))
+	v, err := IRIParser{iri: true}.read(string(text), true)
 	if err != nil {
 		return err
 	}
@@ -119,7 +119,7 @@ func (t *URITemplate) UnmarshalText(text []byte) error {
 	if units.LongerThanCodePointsBytes(text, DefaultTemplateMaxLength) {
 		return &URITemplateConstraintError{ConstraintMaxLength, limitOf(DefaultTemplateMaxLength)}
 	}
-	v, err := ParseURITemplate(string(text))
+	v, err := URITemplateParser{}.read(string(text))
 	if err != nil {
 		return err
 	}
