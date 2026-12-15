@@ -64,11 +64,11 @@ library is asked, and a refusal is wrapped in a `*json.SemanticError`; `TestJSON
 
 ### What the host's parsers read
 
-`netip.ParseAddr` takes zones, and an IPv4-mapped address in forms RFC 4291 does not write.
-`net.ParseMAC` takes forms RFC 9542 does not name. `net.SplitHostPort` takes a host that is no name.
-`net/url.Parse` takes texts that RFC 3986 refuses and `net/mail.ParseAddress` reads a display name,
-a group and a comment. This library hands none of its reads to them. `netip` is used for the value,
-and a zoned address is not a value here.
+Each of these was run, on Go 1.27.5. `netip.ParseAddr` takes a zone (`fe80::1%eth0`), which is no
+part of an address here. `net.ParseMAC` takes the dotted form `0000.5e00.5301` and addresses of 20
+octets, which RFC 9542 does not write. `net.SplitHostPort` takes `a_b!:80`, a host that is no name.
+`net/url.Parse` takes `http://a_b!/p q` and writes the space as `%20`, and `net/mail.ParseAddress`
+reads a display name. This library hands none of its reads to them. `netip` is used for the value.
 
 ## Host names
 
