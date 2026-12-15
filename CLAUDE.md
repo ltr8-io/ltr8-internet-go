@@ -34,10 +34,10 @@ The package depends on ltr8-unicode-identifier-go (the module `ltr8.io/unicode-i
 Bidi_Class, Joining_Type, Script, Virama, NFKC_Casefold, Default_Ignorable and White_Space. It
 carries no Unicode table of its own and never imports `golang.org/x/text`: the library does, for
 normalization, and this package reaches it only through that library. `go.mod` names the library by
-the pseudo-version of its `main` at the commit of its move to that path
-(`v0.0.0-20261215080232-1be76a3b33eb`), with no `replace`. It is not released or tagged, so CI
-fetches it from its repository, with `GOPRIVATE=github.com/ltr8-io/*,ltr8.io/*` and no proxy. **It
-moves to its released version before this port is released.**
+the pseudo-version of the commit of its pull request 4 (`v0.0.0-20261215083704-7690c3e09ecf`), which
+mends its forms of text with an octet of no character, with no `replace`. It is not released or
+tagged, so CI fetches it from its repository, with `GOPRIVATE=github.com/ltr8-io/*,ltr8.io/*` and no
+proxy. **It moves to its released version before this port is released.**
 
 ## Build
 
@@ -124,8 +124,12 @@ Each is easy to break silently; the test that holds it is named.
   what follows its `]`, and a second `::` before a group count (`TestTheFirstFaultOfATextOfTwo`).
   More of the same: `TestADotThenAtInADotAtomDomain`, `TestAnEmbeddedQuadAfterAHexLetter`,
   `TestAnIPvFutureNeedsADigit`, `TestTheTwoKindsOfArabicDigitsAreNotMixed`,
-  `TestGereshAndGershayimFollowAHebrewLetter`, and the index of a prefix on a list
-  (`TestAPrefixOfACompositeIsRefusedAtTheName`, `TestEncodePunycodeTooLongHasNoIndex`).
+  `TestGereshAndGershayimFollowAHebrewLetter`, `TestAnOctetOfNoCharacterBeforeAMarkIsNotNFC`,
+  and the index of a prefix on a list (`TestAPrefixOfACompositeIsRefusedAtTheName`,
+  `TestEncodePunycodeTooLongHasNoIndex`).
+- **A network is contained by another, and halved, as the other ports answer**
+  (`TestNetworkContains`, `TestNetworkHalves`): every length, in either family, and an IPv4-mapped
+  network is of IPv6.
 - **A value holds its own copy and no more than its text** (`TestValuesAreCopies`,
   `TestKeptValuesHoldNoLargerText`, `TestKeptValueSizes`), and an index counts from the start of the
   slice read (`TestIndexOfASlice`).

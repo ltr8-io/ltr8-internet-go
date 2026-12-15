@@ -6,7 +6,8 @@ references, and URI Templates. A text that is no identifier is refused with an e
 stable reason and the byte where the text goes wrong.
 
 It is the Go port of the ltr8-internet project, one library in several languages, whose hub is
-[ltr8-io/ltr8-internet](https://github.com/ltr8-io/ltr8-internet). Nothing is released.
+[ltr8-io/ltr8-internet](https://github.com/ltr8-io/ltr8-internet). The documentation of the
+ltr8 libraries is published at https://ltr8.io. Nothing is released.
 
 ## Use
 
@@ -56,8 +57,13 @@ zero `Value` is the empty string, which is defined.
 
 ### Text and JSON
 
-A value that holds a text implements `MarshalText` and `UnmarshalText`. `UnmarshalText` reads to
-the default length, and changes nothing where it refuses. A parser and a `Value` answer `ErrNoText`,
+A value that holds a text implements `MarshalText` and `UnmarshalText`, which changes nothing where
+it refuses. What it reads to differs by type. A reference and a template are read to the default
+length, which is judged before the text is copied. A host name, a host, a host and port and a
+mailbox have no total length by default, so the text is copied and read as long as it is: a 10 MB
+mailbox is copied twice, once to a `string` and once to be kept, and read in about 140 ms. An
+address, a network and an EUI are bounded by their forms.
+A parser and a `Value` answer `ErrNoText`,
 so that `encoding/json` does not write them as `{}`. Under `encoding/json/v2` (Go 1.27), `null`
 sets a value to its zero, a lone surrogate or an octet that is no UTF-8 is refused before the
 library is asked, and a refusal is wrapped in a `*json.SemanticError`; `TestJSONV2` holds each.
@@ -85,13 +91,14 @@ Unicode may be refused under an older one, for a code point assigned between the
 Unicode 15.0 and Go 1.27 has 17.0.
 
 **The dependency is pinned by a pseudo-version.** `go.mod` requires `ltr8.io/unicode-identifier`
-(the repository ltr8-io/ltr8-unicode-identifier-go) at `v0.0.0-20261215080232-1be76a3b33eb`, its
-`main` at the commit that moved it to that module path, which is not yet released or tagged. The
-module path `ltr8.io` is served by go-import tags, and CI fetches the library from its repository
-with `GOPRIVATE=github.com/ltr8-io/*,ltr8.io/*`, never from a proxy. It moves to its released
-version before this port is released. That library brings `golang.org/x/text` in, for normalization.
-This package imports it nowhere, and the sources, the tests and a test of the imports say so; it
-reaches it only through that library.
+(the repository ltr8-io/ltr8-unicode-identifier-go) at `v0.0.0-20261215083704-7690c3e09ecf`, the
+commit of its pull request 4, which mends its normalization of text with an octet that is part of no
+character. That commit is not released or tagged. The module path `ltr8.io` is served by go-import
+tags, and CI fetches the library from its repository with
+`GOPRIVATE=github.com/ltr8-io/*,ltr8.io/*`, never from a proxy. It moves to its released version
+before this port is released. That library brings `golang.org/x/text` in, for normalization. This
+package imports it nowhere, and the sources, the tests and a test of the imports say so; it reaches
+it only through that library.
 
 ## Lengths
 
@@ -111,12 +118,12 @@ n := 65536
 p, err := internet.NewURIParser(internet.IRIOptions{MaxLength: &n})
 ```
 
-Nothing else has an option: a host name is bounded by RFC 1035's 253 octets and 63 a label, an
-address, a network and an EUI by their formats, a host and port by the two, a mailbox without a
-dot-atom domain by RFC 5321's 64 octets of a local part and its domain, and Punycode is held to 256
-octets read and written (`MaxPunycodeLength`), the library's own limit. A writer is not limited:
-`Expand` writes as long a text as its values make it, and a caller who expands a large value is
-the one who holds it.
+Nothing else has an option: a host name is refused past RFC 1035's 253 octets and 63 a label, but
+only after its labels are read (Cost), an address, a network and an EUI are bounded by their
+formats, a host and port by the two, a mailbox without a dot-atom domain by RFC 5321's 64 octets of
+a local part and its domain, judged the same way, and Punycode is held to 256 octets read and
+written (`MaxPunycodeLength`), the library's own limit. A writer is not limited: `Expand` writes as
+long a text as its values make it, and a caller who expands a large value is the one who holds it.
 
 ## Cost
 
@@ -125,34 +132,37 @@ promise. `LTR8_COST=1 go test -run 'TestCostReport|TestNoTextIsDearer' -v` print
 
 **A host name has no bound on its cost but the text's length.** The contract judges `NAME_TOO_LONG`
 after the labels, so every label of a name of any length is read, and a name has no maximum length
-here. This reaches `ParseHostName`, `ParseHost`, `ParseHostPort`, `UnmarshalText` and
-`encoding/json`,
-and `ParseMailbox` with `AllowInternationalized`, whose domain has no total length. Cost grows with
-the text, linearly, and a caller who takes a name from a source that is not bounded
+here. This reaches `ParseHostName`, `ParseHost`, `ParseHostPort`, `UnmarshalText` of each and
+`encoding/json`, and `ParseMailbox`, whose domain is read as a host name before `DOMAIN_TOO_LONG` is
+judged: a 1 MB domain of A-labels is read in the time of the table, with or without
+`AllowInternationalized`. A mailbox with `AllowDotAtomDomain` is bounded at 1,024 octets by default.
+Cost grows with the text, linearly, and a caller who takes a name from a source that is not bounded
 bounds it first. Reading a megabyte of labels takes:
 
 | Name | Time per MB | Allocated, a multiple of the name |
 |---|---|---|
-| labels of one character, `é`: the dearest found | 215 ms | 504 times |
-| A-labels of 30 `é` | 225 ms | 67 times |
-| A-labels of one `é` (`xn--9ca`) | 83 ms | 184 times |
-| U-labels of 40 `é` | 135 ms | 39 times |
+| A-labels of 29 Hangul syllables, 63 octets: the dearest by time | 390 to 410 ms | 94 times |
+| labels of one character, `é`: the dearest by memory | 215 ms | 504 times |
+| A-labels of 30 `é` | 265 ms | 55 times |
+| U-labels of 40 `é` | 145 ms | 33 times |
+| U-labels of Hangul | 150 ms | 39 times |
 | labels of Katakana middle dot and a hiragana | 65 ms | 52 times |
 | labels of 30 Arabic letters | 75 ms | 21 times |
 
 `Valid` and `Parse` cost the same to within the copy of the text that `Parse` keeps: each label is
 judged once, and a label of a right-to-left name is judged again for the Bidi rule only. An 8 MB
-name
-costs eight times a megabyte, and its GC adds to that on a small machine. The cost is the
-normalization of a label, `NFKC_Casefold`, which ltr8-unicode-identifier-go asks of
-`golang.org/x/text`:
-about three quarters of the time. A label of ASCII allocates nothing in `Valid`.
+name costs eight times a megabyte, and its GC adds to that on a small machine. The cost is the
+normalization of a label, `NFKC_Casefold`, which ltr8-unicode-identifier asks of
+`golang.org/x/text`: about three quarters of the time. A label of ASCII allocates nothing in
+`Valid`.
 
-`TestNoTextIsDearerThanTheCeiling` is the search: it builds names from a sample of the code points
-that a label may hold (every 61st with `LTR8_COST=1`, every 1,499th without), with labels of 1 to 59
-of each, as U-labels and as A-labels, and reads each through each read that takes a name. It asserts
-that none allocates more than 700 bytes an octet, or takes more than 2 microseconds an octet. It
-does not prove that no dearer text exists.
+`TestNoTextIsDearerThanTheCeiling` is the search. It builds names from a sample of the code points
+that a label may hold, with labels of 1 to 59 of each and the longest that is read, as U-labels and
+as A-labels, and reads each through each read that takes a name. It asserts, always, that none
+allocates more than 700 bytes an octet, which is exact. With `LTR8_COST=1` it samples every 61st
+code point, where it otherwise takes every 1,499th, and asserts that none takes more than 2
+microseconds an octet, and it logs the dearest by bytes and by time. A clock is no part of a test
+that runs everywhere. It does not prove that no dearer text exists.
 
 The other reads, measured at their greatest length (`TestCostReport`):
 

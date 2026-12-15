@@ -60,6 +60,33 @@ func NetworkText(p netip.Prefix) (string, error) {
 	return p.Addr().String() + "/" + strconv.Itoa(p.Bits()), nil
 }
 
+// NetworkContains reports whether inner lies wholly inside outer: the same family, a prefix as long
+// or longer, and its address inside outer. Host bits mean nothing. A network of the other family,
+// and the zero Prefix, are inside none; an IPv4-mapped IPv6 network is of IPv6.
+func NetworkContains(outer, inner netip.Prefix) bool {
+	return outer.IsValid() && inner.IsValid() && outer.Addr().BitLen() == inner.Addr().BitLen() &&
+		inner.Bits() >= outer.Bits() && outer.Contains(inner.Addr())
+}
+
+// NetworkHalves answers the two networks of one more bit of prefix that p is made of, the lower
+// first, each with no host bit set. It answers false for the zero Prefix and for a network of the
+// family's width, which is one address and has no halves.
+func NetworkHalves(p netip.Prefix) (lower, upper netip.Prefix, ok bool) {
+	if !p.IsValid() || p.Bits() == p.Addr().BitLen() {
+		return netip.Prefix{}, netip.Prefix{}, false
+	}
+	lo := p.Masked()
+	octets := lo.Addr().As16()
+	// The bit that p's prefix leaves, counted in the 128 bits of As16.
+	bit := p.Bits() + 128 - p.Addr().BitLen()
+	octets[bit>>3] |= 0x80 >> (bit & 7)
+	hi := netip.AddrFrom16(octets)
+	if p.Addr().Is4() {
+		hi = hi.Unmap()
+	}
+	return netip.PrefixFrom(lo.Addr(), p.Bits()+1), netip.PrefixFrom(hi, p.Bits()+1), true
+}
+
 // AddressOptions are the options of an address parser. A nil list is unset and admits everything;
 // one that is empty and not nil admits nothing, and is refused.
 type AddressOptions struct {

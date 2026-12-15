@@ -27,18 +27,29 @@ type cost struct {
 	nanos float64 // time for each octet
 }
 
-// costOf runs f once on text, after one run to warm what it reads, and answers its cost per octet.
-func costOf(f func(string), text string) cost {
+// costOf runs f on text, once to warm what it reads and then for the bytes it allocates and the
+// least time of three runs where timed, and answers its cost per octet.
+func costOf(f func(string), text string, timed bool) cost {
 	f(text)
 	var before, after runtime.MemStats
 	runtime.GC()
 	runtime.ReadMemStats(&before)
-	start := time.Now()
 	f(text)
-	elapsed := time.Since(start)
 	runtime.ReadMemStats(&after)
 	n := float64(len(text))
-	return cost{float64(after.TotalAlloc-before.TotalAlloc) / n, float64(elapsed.Nanoseconds()) / n}
+	least := time.Duration(1 << 62)
+	for range 3 {
+		if !timed {
+			break
+		}
+		start := time.Now()
+		f(text)
+		least = min(least, time.Since(start))
+	}
+	if !timed {
+		least = 0
+	}
+	return cost{float64(after.TotalAlloc-before.TotalAlloc) / n, float64(least.Nanoseconds()) / n}
 }
 
 // nameOf joins a label with itself until the name holds at least n octets.
@@ -46,31 +57,40 @@ func nameOf(label string, n int) string {
 	return strings.TrimSuffix(strings.Repeat(label+".", n/(len(label)+1)+1), ".")
 }
 
-// labelOf is the label of k of the character c, as a U-label or as an A-label, or "" where the
-// label is not read.
-func labelOf(c string, k int, a bool) string {
-	l := strings.Repeat(c, k)
-	if a {
-		p, err := internet.EncodePunycode(l)
-		if err != nil {
-			return ""
+// labelOf is the label of n of the character c, as a U-label or as an A-label, or "" where the
+// label is not read. Where n is 0 it is the longest that is read, which for an A-label is the one
+// whose Punycode fills the 63 octets a label holds.
+func labelOf(c string, n int, a bool) string {
+	from, to := n, n
+	if n == 0 {
+		from, to = 59, 1
+	}
+	for k := from; k >= to; k-- {
+		l := strings.Repeat(c, k)
+		if a {
+			p, err := internet.EncodePunycode(l)
+			if err != nil {
+				continue
+			}
+			l = "xn--" + p
 		}
-		l = "xn--" + p
+		if internet.ValidHostName(l) {
+			return l
+		}
 	}
-	if !internet.ValidHostName(l) {
-		return ""
-	}
-	return l
+	return ""
 }
 
 // TestNoTextIsDearerThanTheCeiling searches for the dearest name: for the characters that stand
-// out and for a sample of every code point that a label may hold, a label of 1 to 59 of it, as a
-// U-label and as an A-label, joined into a name of 16 KB. Each name is read by each read that reads
-// one, and none costs more than the ceilings. With LTR8_COST set it tries many more code points,
-// and logs the dearest.
+// out and for a sample of every code point that a label may hold, a label of 1 to 59 of it and the
+// longest that is read, as a U-label and as an A-label, joined into a name of 16 KB. Each name is
+// read by each read that reads one. None allocates more than the ceiling, which is exact. With
+// LTR8_COST set it tries many more code points, holds the time to its ceiling too, and logs the
+// dearest by bytes and by time: a clock is no part of a test that runs everywhere.
 func TestNoTextIsDearerThanTheCeiling(t *testing.T) {
+	timed := os.Getenv("LTR8_COST") != ""
 	step := 1499
-	if os.Getenv("LTR8_COST") != "" {
+	if timed {
 		step = 61
 	}
 	named := []string{"\u00e9", "\u0645", "\u05d0", "\u4e2d", "\u30fb\u3042", "\u0915\u094d\u200c", "\u0061\u0301",
@@ -88,14 +108,15 @@ func TestNoTextIsDearerThanTheCeiling(t *testing.T) {
 		t.Fatal(err)
 	}
 	size := 16 << 10
-	var worst struct {
+	type found struct {
 		name string
 		c    cost
 	}
+	var byBytes, byTime found
 	for ci, c := range chars {
 		for _, a := range []bool{false, true} {
-			for _, n := range []int{1, 2, 4, 8, 16, 32, 59} {
-				if ci >= len(named) && n != 1 && n != 59 {
+			for _, n := range []int{1, 2, 4, 8, 16, 32, 59, 0} {
+				if ci >= len(named) && n != 1 && n != 0 {
 					continue
 				}
 				l := labelOf(c, n, a)
@@ -113,23 +134,32 @@ func TestNoTextIsDearerThanTheCeiling(t *testing.T) {
 					{"ParseHost", ceilingParseBytesPerOctet, func(s string) { _, _ = internet.ParseHost(s) }},
 					{"ParseHostPort", ceilingParseBytesPerOctet, func(s string) { _, _ = internet.ParseHostPort(s + ":80") }},
 					{"ParseMailbox", ceilingParseBytesPerOctet, func(s string) { _, _ = mp.Parse("a@" + s) }},
+					{"ParseMailbox, ASCII", ceilingParseBytesPerOctet, func(s string) { _, _ = internet.ParseMailbox("a@" + s) }},
 				} {
 					if ci >= len(named) && !strings.HasSuffix(rd.name, "HostName") {
 						continue // the other reads call these two; the characters that stand out try each
 					}
-					k := costOf(rd.f, name)
-					if k.bytes > rd.ceiling || k.nanos > ceilingNanosPerOctet {
-						t.Errorf("%s of %q labels (A-label %v): %.0f B and %.0f ns an octet, ceilings %.0f and %d", rd.name,
-							c, a, k.bytes, k.nanos, rd.ceiling, ceilingNanosPerOctet)
+					k := costOf(rd.f, name, timed)
+					where := rd.name + " " + strconv.QuoteToASCII(c) + " A-label=" + strconv.FormatBool(a) + " labels of " + strconv.Itoa(n)
+					if k.bytes > rd.ceiling {
+						t.Errorf("%s: %.0f B an octet, ceiling %.0f", where, k.bytes, rd.ceiling)
 					}
-					if k.bytes > worst.c.bytes {
-						worst.name, worst.c = rd.name+" "+strconv.QuoteToASCII(c)+" A-label="+strconv.FormatBool(a)+" labels of "+strconv.Itoa(n), k
+					if timed && k.nanos > ceilingNanosPerOctet {
+						t.Errorf("%s: %.0f ns an octet, ceiling %d", where, k.nanos, ceilingNanosPerOctet)
+					}
+					if k.bytes > byBytes.c.bytes {
+						byBytes = found{where, k}
+					}
+					if k.nanos > byTime.c.nanos {
+						byTime = found{where, k}
 					}
 				}
 			}
 		}
 	}
-	t.Logf("the dearest of %d characters: %s, %.0f B an octet, %.0f ns an octet", len(chars), worst.name, worst.c.bytes, worst.c.nanos)
+	t.Logf("%d characters tried", len(chars))
+	t.Logf("the dearest by bytes: %s, %.0f B an octet, %.0f ns", byBytes.name, byBytes.c.bytes, byBytes.c.nanos)
+	t.Logf("the dearest by time: %s, %.0f B an octet, %.0f ns", byTime.name, byTime.c.bytes, byTime.c.nanos)
 }
 
 // TestCostReport prints the time and allocation per megabyte of a fixed list of the texts that each

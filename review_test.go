@@ -2,8 +2,13 @@ package internet_test
 
 import (
 	"errors"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"net/netip"
+	"path/filepath"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -97,10 +102,23 @@ func TestHostTooLongUnwrapsToNameTooLong(t *testing.T) {
 
 // A text of Punycode that is too long to write is refused before it is read, at no place.
 func TestEncodePunycodeTooLongHasNoIndex(t *testing.T) {
-	_, err := internet.EncodePunycode(strings.Repeat("é", 300))
-	var p *internet.PunycodeError
-	if !errors.As(err, &p) || p.Reason != internet.ReasonTooLong || p.Index != -1 {
-		t.Errorf("%#v", err)
+	// Past 256 code points, by each way the text is long: under 1,024 octets, where the points are
+	// counted, and over it, where they are not, as of 1 octet, 2 and 4 each.
+	for _, text := range []string{strings.Repeat("a", 257), strings.Repeat("\u00e9", 300), strings.Repeat("\U0001f600", 257),
+		strings.Repeat("a", 1025), strings.Repeat("\u00e9", 600), strings.Repeat("\U0001f600", 300), strings.Repeat("\u4e2d", 2000)} {
+		_, err := internet.EncodePunycode(text)
+		var p *internet.PunycodeError
+		if !errors.As(err, &p) || p.Reason != internet.ReasonTooLong || p.Index != -1 {
+			t.Errorf("%d octets: %#v", len(text), err)
+		}
+	}
+	// An octet that is no character is found first, at its place, in a text that is as long.
+	for _, text := range []string{strings.Repeat("a", 3) + "\xff" + strings.Repeat("a", 2000), strings.Repeat("a", 2000) + "\xff"} {
+		_, err := internet.EncodePunycode(text)
+		var p *internet.PunycodeError
+		if !errors.As(err, &p) || p.Reason != internet.ReasonNotUnicode || p.Index != strings.IndexByte(text, 0xff) {
+			t.Errorf("%#v", err)
+		}
 	}
 }
 
@@ -238,15 +256,21 @@ func TestUnmarshalTextJudgesTheLengthFirst(t *testing.T) {
 	if err := r.UnmarshalText(long); !errors.As(err, &ce) || ce.Constraint != internet.ConstraintMaxLength {
 		t.Errorf("%v", err)
 	}
+	longTemplate := []byte(strings.Repeat("a", internet.DefaultTemplateMaxLength+1))
 	var tp internet.URITemplate
 	var te *internet.URITemplateConstraintError
-	if err := tp.UnmarshalText([]byte(strings.Repeat("a", internet.DefaultTemplateMaxLength+1))); !errors.As(err, &te) ||
-		te.Constraint != internet.ConstraintMaxLength {
+	if err := tp.UnmarshalText(longTemplate); !errors.As(err, &te) || te.Constraint != internet.ConstraintMaxLength {
 		t.Errorf("%v", err)
 	}
-	allocs := testing.AllocsPerRun(10, func() { _ = r.UnmarshalText(long) })
-	if allocs > 1 {
-		t.Errorf("%v allocations, for the error alone", allocs)
+	// Refusing is the same answer with or without the check; the check is that the text is not
+	// copied first, so each refusal is the one allocation of the error.
+	for name, f := range map[string]func(){
+		"IRI":         func() { _ = r.UnmarshalText(long) },
+		"URITemplate": func() { _ = tp.UnmarshalText(longTemplate) },
+	} {
+		if allocs := testing.AllocsPerRun(10, f); allocs > 1 {
+			t.Errorf("%s: %v allocations, for the error alone", name, allocs)
+		}
 	}
 }
 
@@ -283,10 +307,72 @@ func TestTheKindsOfTheSurface(t *testing.T) {
 			}
 		}
 	}
-	// The members of a kind are the ones the hub names.
-	if got := len(allReasons()); got != 68 {
-		t.Errorf("%d reasons", got)
+	// The members of a kind are the ones the package declares, read from its source.
+	declared := declaredReasons(t)
+	if len(declared) < 60 {
+		t.Fatalf("%d reasons declared", len(declared))
 	}
+	listed := map[string]bool{}
+	for _, r := range allReasons() {
+		listed[string(r)] = true
+	}
+	for v, name := range declared {
+		if !listed[v] {
+			t.Errorf("%s (%s) is declared and listed by no test of the kinds", name, v)
+		}
+	}
+	for v := range listed {
+		if _, ok := declared[v]; !ok {
+			t.Errorf("%s is listed and not declared", v)
+		}
+	}
+	if len(declared) != len(allReasons()) {
+		t.Errorf("%d reasons declared, %d listed", len(declared), len(allReasons()))
+	}
+}
+
+// declaredReasons is each constant of the type Reason that a file of the package declares, by its
+// value, with its name; two that share a value are a fault.
+func declaredReasons(t *testing.T) map[string]string {
+	t.Helper()
+	out := map[string]string{}
+	fset := token.NewFileSet()
+	files, err := filepath.Glob("*.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range files {
+		if strings.HasSuffix(name, "_test.go") {
+			continue
+		}
+		file, err := parser.ParseFile(fset, name, nil, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, decl := range file.Decls {
+			gen, ok := decl.(*ast.GenDecl)
+			if !ok || gen.Tok != token.CONST {
+				continue
+			}
+			for _, spec := range gen.Specs {
+				vs := spec.(*ast.ValueSpec)
+				if id, ok := vs.Type.(*ast.Ident); !ok || id.Name != "Reason" {
+					continue
+				}
+				for i, n := range vs.Names {
+					value, err := strconv.Unquote(vs.Values[i].(*ast.BasicLit).Value)
+					if err != nil {
+						t.Fatal(err)
+					}
+					if prev, dup := out[value]; dup {
+						t.Errorf("%s and %s are both %q", prev, n.Name, value)
+					}
+					out[value] = n.Name
+				}
+			}
+		}
+	}
+	return out
 }
 
 func allReasons() []internet.Reason {
@@ -327,5 +413,119 @@ func TestGereshAndGershayimFollowAHebrewLetter(t *testing.T) {
 		if !errors.As(err, &e) || e.Reason != internet.ReasonCharacterNotPermitted || e.Index != at {
 			t.Errorf("%+q: %#v", text, err)
 		}
+	}
+}
+
+// bitsEqual reports whether the first n bits of two addresses of one family are the same.
+func bitsEqual(a, b []byte, n int) bool {
+	for i := 0; i < n; i++ {
+		if (a[i>>3]^b[i>>3])&(0x80>>(i&7)) != 0 {
+			return false
+		}
+	}
+	return true
+}
+
+func edgeAddresses() []netip.Addr {
+	var out []netip.Addr
+	for _, s := range []string{"0.0.0.0", "255.255.255.255", "10.1.2.3", "10.128.0.0", "10.127.255.255", "128.0.0.0", "127.255.255.255",
+		"::", "ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff", "2001:db8::1", "8000::", "7fff:ffff:ffff:ffff:ffff:ffff:ffff:ffff",
+		"::ffff:10.1.2.3", "::1", "2001:db8:0:1::", "2001:db8:0:0:8000::"} {
+		out = append(out, netip.MustParseAddr(s))
+	}
+	return out
+}
+
+// A network contains another of its family that is as long or longer and that begins inside it,
+// host bits meaning nothing, at every length, and none of the other family.
+func TestNetworkContains(t *testing.T) {
+	addrs := edgeAddresses()
+	checked := 0
+	for _, a := range addrs {
+		for la := 0; la <= a.BitLen(); la++ {
+			outer := netip.PrefixFrom(a, la)
+			for _, b := range addrs {
+				for lb := 0; lb <= b.BitLen(); lb++ {
+					inner := netip.PrefixFrom(b, lb)
+					ab, bb := a.AsSlice(), b.AsSlice()
+					if a.Is4In6() {
+						ab = a.AsSlice()
+					}
+					want := a.BitLen() == b.BitLen() && lb >= la && bitsEqual(ab, bb, la)
+					if got := internet.NetworkContains(outer, inner); got != want {
+						t.Fatalf("NetworkContains(%v, %v) = %v", outer, inner, got)
+					}
+					checked++
+				}
+			}
+		}
+	}
+	if checked < 100000 {
+		t.Errorf("%d pairs", checked)
+	}
+	if internet.NetworkContains(netip.Prefix{}, netip.MustParsePrefix("0.0.0.0/0")) ||
+		internet.NetworkContains(netip.MustParsePrefix("0.0.0.0/0"), netip.Prefix{}) {
+		t.Error("the zero Prefix contains or is contained")
+	}
+	if internet.NetworkContains(netip.MustParsePrefix("0.0.0.0/0"), netip.MustParsePrefix("::/0")) ||
+		internet.NetworkContains(netip.MustParsePrefix("::/0"), netip.MustParsePrefix("1.2.3.4/32")) {
+		t.Error("a network contains one of the other family")
+	}
+	if !internet.NetworkContains(netip.MustParsePrefix("::ffff:0:0/96"), netip.MustParsePrefix("::ffff:1.2.3.4/128")) {
+		t.Error("an IPv4-mapped network is of IPv6")
+	}
+}
+
+// The halves of a network are the two of one more bit of prefix, the lower first, with no host bit,
+// and a network of the family's width has none.
+func TestNetworkHalves(t *testing.T) {
+	for _, a := range edgeAddresses() {
+		for l := 0; l <= a.BitLen(); l++ {
+			p := netip.PrefixFrom(a, l)
+			lo, hi, ok := internet.NetworkHalves(p)
+			if l == a.BitLen() {
+				if ok || lo.IsValid() || hi.IsValid() {
+					t.Fatalf("%v has halves %v and %v", p, lo, hi)
+				}
+				continue
+			}
+			base := a.AsSlice()
+			want := make([]byte, len(base))
+			for i := 0; i < l; i++ {
+				want[i>>3] |= base[i>>3] & (0x80 >> (i & 7))
+			}
+			upper := append([]byte(nil), want...)
+			upper[l>>3] |= 0x80 >> (l & 7)
+			wl, _ := netip.AddrFromSlice(want)
+			wu, _ := netip.AddrFromSlice(upper)
+			if !ok || lo != netip.PrefixFrom(wl, l+1) || hi != netip.PrefixFrom(wu, l+1) {
+				t.Fatalf("NetworkHalves(%v) = %v, %v, %v", p, lo, hi, ok)
+			}
+			if !internet.NetworkContains(p, lo) || !internet.NetworkContains(p, hi) || internet.NetworkContains(lo, hi) {
+				t.Fatalf("the halves of %v", p)
+			}
+		}
+	}
+	if _, _, ok := internet.NetworkHalves(netip.Prefix{}); ok {
+		t.Error("the zero Prefix has halves")
+	}
+}
+
+// An octet that is part of no character is a character of its own to NFC, whatever lead octet of
+// UTF-8 it is: the mark after it is judged for itself, so a label of one is not in NFC.
+func TestAnOctetOfNoCharacterBeforeAMarkIsNotNFC(t *testing.T) {
+	for lead := 0x80; lead <= 0xff; lead++ {
+		text := "de" + string([]byte{byte(lead)}) + "̀"
+		_, err := internet.ParseHostName(text)
+		var e *internet.HostParseError
+		if !errors.As(err, &e) || e.Reason != internet.ReasonNotNFC || e.Index != 0 {
+			t.Errorf("%q: %#v, want NOT_NFC at 0", text, err)
+		}
+	}
+	// The octets as the contract's case states them.
+	_, err := internet.ParseHostName("de\xf0\xcd\x80")
+	var e *internet.HostParseError
+	if !errors.As(err, &e) || e.Reason != internet.ReasonNotNFC {
+		t.Errorf("%#v", err)
 	}
 }

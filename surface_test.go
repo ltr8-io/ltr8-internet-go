@@ -72,7 +72,7 @@ var wantSurface = []string{
 	"MailboxParser", "MailboxParser.Equal", "MailboxParser.MarshalText", "MailboxParser.MaxLength",
 	"MailboxParser.Options", "MailboxParser.Parse", "MailboxParser.UnmarshalText",
 	"MailboxParser.Valid", "MailboxParser.Violation", "MaxPunycodeLength", "NetworkConstraintError",
-	"NetworkConstraintError.Constraint", "NetworkConstraintError.Error", "NetworkOptions",
+	"NetworkConstraintError.Constraint", "NetworkConstraintError.Error", "NetworkContains", "NetworkHalves", "NetworkOptions",
 	"NetworkOptions.Excluding", "NetworkOptions.MaxPrefix", "NetworkOptions.MinPrefix",
 	"NetworkOptions.Within", "NetworkParseError", "NetworkParseError.Error",
 	"NetworkParseError.Index", "NetworkParseError.Reason", "NetworkText", "NewHostNameParser",
