@@ -60,13 +60,13 @@ zero `Value` is the empty string, which is defined.
 A value that holds a text implements `MarshalText` and `UnmarshalText`, which changes nothing where
 it refuses. What it reads to differs by type. A reference and a template are read to the default
 length, which is judged before the text is copied. A host name, a host, a host and port and a
-mailbox have no total length by default, so the text is copied and read as long as it is: a 10 MB
-mailbox is copied twice, once to a `string` and once to be kept, and read in about 140 ms. An
-address, a network and an EUI are bounded by their forms.
-A parser and a `Value` answer `ErrNoText`,
-so that `encoding/json` does not write them as `{}`. Under `encoding/json/v2` (Go 1.27), `null`
-sets a value to its zero, a lone surrogate or an octet that is no UTF-8 is refused before the
-library is asked, and a refusal is wrapped in a `*json.SemanticError`; `TestJSONV2` holds each.
+mailbox have no total length by default, so the text is copied once, to a `string`, and read as long
+as it is, and a refusal keeps nothing: a mailbox of 10,485,763 octets was refused with
+`DOMAIN_TOO_LONG` after its labels were read, and allocated 10,493,976 B. An address, a network and
+an EUI are bounded by their forms. A parser and a `Value` answer `ErrNoText`, so that
+`encoding/json` does not write them as `{}`. Under `encoding/json/v2` (Go 1.27), `null` sets a value
+to its zero, a lone surrogate or an octet that is no UTF-8 is refused before the library is asked,
+and a refusal is wrapped in a `*json.SemanticError`; `TestJSONV2` holds each.
 
 ### What the host's parsers read
 
@@ -141,13 +141,18 @@ bounds it first. Reading a megabyte of labels takes:
 
 | Name | Time per MB | Allocated, a multiple of the name |
 |---|---|---|
-| A-labels of 29 Hangul syllables, 63 octets: the dearest by time | 390 to 410 ms | 94 times |
-| labels of one character, `é`: the dearest by memory | 215 ms | 504 times |
-| A-labels of 30 `é` | 265 ms | 55 times |
-| U-labels of 40 `é` | 145 ms | 33 times |
-| U-labels of Hangul | 150 ms | 39 times |
-| labels of Katakana middle dot and a hiragana | 65 ms | 52 times |
-| labels of 30 Arabic letters | 75 ms | 21 times |
+| A-labels of 56 Hangul syllables, 63 octets: the dearest by time | 630 ms | 94 times |
+| A-labels of 29 Hangul syllables, 36 octets | 570 ms | 105 times |
+| labels of one character, `é`: the dearest by memory | 430 ms | 489 times |
+| A-labels of 30 `é`, 36 octets | 420 ms | 67 times |
+| U-labels of 56 Hangul syllables, 168 octets | 260 ms | 39 times |
+| U-labels of 40 `é`, 80 octets | 250 ms | 38 times |
+| labels of 30 Arabic letters, 60 octets | 130 ms | 20 times |
+| labels of Katakana middle dot and a hiragana, 6 octets | 105 ms | 45 times |
+
+The times were taken on a machine under load (a load average of about 95), once each, and are
+about half as long again as on an idle one; the order and the allocations are what to take from the
+table.
 
 `Valid` and `Parse` cost the same to within the copy of the text that `Parse` keeps: each label is
 judged once, and a label of a right-to-left name is judged again for the Bidi rule only. An 8 MB

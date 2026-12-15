@@ -19,7 +19,7 @@ import (
 const (
 	ceilingParseBytesPerOctet = 700
 	ceilingValidBytesPerOctet = 700
-	ceilingNanosPerOctet      = 2000 // 2 s a MB, which is six times the dearest measured
+	ceilingNanosPerOctet      = 2000 // 2 s a MB, which is five times the dearest measured, 400 ms on an idle machine
 )
 
 type cost struct {
@@ -159,7 +159,9 @@ func TestNoTextIsDearerThanTheCeiling(t *testing.T) {
 	}
 	t.Logf("%d characters tried", len(chars))
 	t.Logf("the dearest by bytes: %s, %.0f B an octet, %.0f ns", byBytes.name, byBytes.c.bytes, byBytes.c.nanos)
-	t.Logf("the dearest by time: %s, %.0f B an octet, %.0f ns", byTime.name, byTime.c.bytes, byTime.c.nanos)
+	if timed {
+		t.Logf("the dearest by time: %s, %.0f B an octet, %.0f ns", byTime.name, byTime.c.bytes, byTime.c.nanos)
+	}
 }
 
 // TestCostReport prints the time and allocation per megabyte of a fixed list of the texts that each

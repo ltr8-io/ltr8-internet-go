@@ -448,9 +448,6 @@ func TestNetworkContains(t *testing.T) {
 				for lb := 0; lb <= b.BitLen(); lb++ {
 					inner := netip.PrefixFrom(b, lb)
 					ab, bb := a.AsSlice(), b.AsSlice()
-					if a.Is4In6() {
-						ab = a.AsSlice()
-					}
 					want := a.BitLen() == b.BitLen() && lb >= la && bitsEqual(ab, bb, la)
 					if got := internet.NetworkContains(outer, inner); got != want {
 						t.Fatalf("NetworkContains(%v, %v) = %v", outer, inner, got)
