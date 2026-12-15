@@ -10,28 +10,28 @@ import (
 // It refuses with an *AddressParseError, and answers the zero Addr beside it.
 func ParseIPv4(text string) (netip.Addr, error) {
 	quad, r := scanIPv4(text)
-	if r != nil {
+	if r.reason != "" {
 		return netip.Addr{}, &AddressParseError{r.reason, r.index}
 	}
 	return netip.AddrFrom4(quad), nil
 }
 
-// ParseIPv6 reads an IPv6 address in RFC 4291 section 2.2's text forms, with no zone. It refuses with
-// an *AddressParseError, and answers the zero Addr beside it. An address with an IPv4 address in
-// its last 32 bits under ::ffff:0:0/96 is an Addr for which Is4In6 holds.
+// ParseIPv6 reads an IPv6 address in RFC 4291 section 2.2's text forms, with no zone. It refuses
+// with an *AddressParseError, and answers the zero Addr beside it. An address with an IPv4 address
+// in its last 32 bits under ::ffff:0:0/96 is an Addr for which Is4In6 holds.
 func ParseIPv6(text string) (netip.Addr, error) {
 	octets, r := scanIPv6(text)
-	if r != nil {
+	if r.reason != "" {
 		return netip.Addr{}, &AddressParseError{r.reason, r.index}
 	}
 	return netip.AddrFrom16(octets), nil
 }
 
 // ValidIPv4 reports whether text is an IPv4 address. It allocates nothing.
-func ValidIPv4(text string) bool { _, r := scanIPv4(text); return r == nil }
+func ValidIPv4(text string) bool { _, r := scanIPv4(text); return r.reason == "" }
 
 // ValidIPv6 reports whether text is an IPv6 address. It allocates nothing.
-func ValidIPv6(text string) bool { _, r := scanIPv6(text); return r == nil }
+func ValidIPv6(text string) bool { _, r := scanIPv6(text); return r.reason == "" }
 
 // errNotAValue is what the writes answer for a value that is no address or network of the library:
 // the zero value, or an address with a zone.
@@ -150,13 +150,13 @@ func contains(list []netip.Prefix, a netip.Addr) bool {
 
 func (r addressRules) violation(a netip.Addr, v6 bool) (Constraint, bool) {
 	if !a.IsValid() || a.Zone() != "" || a.Is6() != v6 {
-		return NotAValue, true
+		return ConstraintNotAValue, true
 	}
 	if r.within != nil && !contains(r.within, a) {
-		return Within, true
+		return ConstraintWithin, true
 	}
 	if contains(r.excluding, a) {
-		return Excluding, true
+		return ConstraintExcluding, true
 	}
 	return "", false
 }
@@ -223,31 +223,31 @@ func (p IPv6Parser) Valid(text string) bool { _, err := p.Parse(text); return er
 
 // Networks.
 
-func scanNetwork(text string, v6 bool) (netip.Prefix, *refusal) {
+func scanNetwork(text string, v6 bool) (netip.Prefix, refusal) {
 	slash := -1
 	for i := 0; i < len(text); i++ {
 		if text[i] == '/' {
 			if slash >= 0 {
-				return netip.Prefix{}, &refusal{Slash, i}
+				return netip.Prefix{}, refusal{ReasonSlash, i}
 			}
 			slash = i
 		}
 	}
 	if slash < 0 {
-		return netip.Prefix{}, &refusal{Slash, len(text)}
+		return netip.Prefix{}, refusal{ReasonSlash, len(text)}
 	}
 	digits := text[slash+1:]
 	if digits == "" {
-		return netip.Prefix{}, &refusal{PrefixLength, len(text)}
+		return netip.Prefix{}, refusal{ReasonPrefixLength, len(text)}
 	}
 	length := 0
 	for i := 0; i < len(digits); i++ {
 		c := digits[i]
 		if !isDigit(c) || i == 3 {
-			return netip.Prefix{}, &refusal{PrefixLength, slash + 1 + i}
+			return netip.Prefix{}, refusal{ReasonPrefixLength, slash + 1 + i}
 		}
 		if i == 1 && digits[0] == '0' {
-			return netip.Prefix{}, &refusal{PrefixLength, slash + 1 + i}
+			return netip.Prefix{}, refusal{ReasonPrefixLength, slash + 1 + i}
 		}
 		length = length*10 + int(c-'0')
 	}
@@ -256,10 +256,10 @@ func scanNetwork(text string, v6 bool) (netip.Prefix, *refusal) {
 		width = 128
 	}
 	if length > width {
-		return netip.Prefix{}, &refusal{PrefixAboveWidth, slash + 1}
+		return netip.Prefix{}, refusal{ReasonPrefixAboveWidth, slash + 1}
 	}
 	var a netip.Addr
-	var r *refusal
+	var r refusal
 	if v6 {
 		var o [16]byte
 		o, r = scanIPv6(text[:slash])
@@ -269,10 +269,10 @@ func scanNetwork(text string, v6 bool) (netip.Prefix, *refusal) {
 		o, r = scanIPv4(text[:slash])
 		a = netip.AddrFrom4(o)
 	}
-	if r != nil {
-		return netip.Prefix{}, &refusal{Address, r.index}
+	if r.reason != "" {
+		return netip.Prefix{}, refusal{ReasonAddress, r.index}
 	}
-	return netip.PrefixFrom(a, length), nil
+	return netip.PrefixFrom(a, length), refusal{}
 }
 
 // ParseIPv4Network reads an IPv4 network, RFC 4632's dotted quad, "/" and a length of one to three
@@ -280,7 +280,7 @@ func scanNetwork(text string, v6 bool) (netip.Prefix, *refusal) {
 // *NetworkParseError.
 func ParseIPv4Network(text string) (netip.Prefix, error) {
 	p, r := scanNetwork(text, false)
-	if r != nil {
+	if r.reason != "" {
 		return netip.Prefix{}, &NetworkParseError{r.reason, r.index}
 	}
 	return p, nil
@@ -290,17 +290,17 @@ func ParseIPv4Network(text string) (netip.Prefix, error) {
 // most 128. The host bits are kept. It refuses with a *NetworkParseError.
 func ParseIPv6Network(text string) (netip.Prefix, error) {
 	p, r := scanNetwork(text, true)
-	if r != nil {
+	if r.reason != "" {
 		return netip.Prefix{}, &NetworkParseError{r.reason, r.index}
 	}
 	return p, nil
 }
 
 // ValidIPv4Network reports whether text is an IPv4 network. It allocates nothing.
-func ValidIPv4Network(text string) bool { _, r := scanNetwork(text, false); return r == nil }
+func ValidIPv4Network(text string) bool { _, r := scanNetwork(text, false); return r.reason == "" }
 
 // ValidIPv6Network reports whether text is an IPv6 network. It allocates nothing.
-func ValidIPv6Network(text string) bool { _, r := scanNetwork(text, true); return r == nil }
+func ValidIPv6Network(text string) bool { _, r := scanNetwork(text, true); return r.reason == "" }
 
 // NetworkOptions are the options of a network parser. A nil pointer is unset. A nil list is unset
 // and admits everything; one that is empty and not nil admits nothing, and is refused.
@@ -394,16 +394,16 @@ func NewIPv6NetworkParser(o NetworkOptions) (IPv6NetworkParser, error) {
 
 func (r networkRules) violation(p netip.Prefix, v6 bool) (Constraint, bool) {
 	if !p.IsValid() || p.Addr().Zone() != "" || p.Addr().Is6() != v6 {
-		return NotAValue, true
+		return ConstraintNotAValue, true
 	}
 	if p.Masked().Addr() != p.Addr() {
-		return ZeroHostBits, true
+		return ConstraintZeroHostBits, true
 	}
 	if r.min > 0 && p.Bits() < r.min-1 {
-		return MinPrefix, true
+		return ConstraintMinPrefix, true
 	}
 	if r.max > 0 && p.Bits() > r.max-1 {
-		return MaxPrefix, true
+		return ConstraintMaxPrefix, true
 	}
 	if r.within != nil {
 		ok := false
@@ -414,12 +414,12 @@ func (r networkRules) violation(p netip.Prefix, v6 bool) (Constraint, bool) {
 			}
 		}
 		if !ok {
-			return Within, true
+			return ConstraintWithin, true
 		}
 	}
 	for _, x := range r.excluding {
 		if x.Masked().Overlaps(p.Masked()) {
-			return Excluding, true
+			return ConstraintExcluding, true
 		}
 	}
 	return "", false
@@ -469,7 +469,7 @@ func (p IPv6NetworkParser) Equal(o IPv6NetworkParser) bool { return p.equal(o.ne
 
 func (r networkRules) parse(text string, v6 bool) (netip.Prefix, error) {
 	p, rf := scanNetwork(text, v6)
-	if rf != nil {
+	if rf.reason != "" {
 		return netip.Prefix{}, &NetworkParseError{rf.reason, rf.index}
 	}
 	if c, bad := r.violation(p, v6); bad {
@@ -494,7 +494,7 @@ func (p IPv6NetworkParser) Valid(text string) bool { _, err := p.Parse(text); re
 
 // EUIs.
 
-func scanEUI(text string, n int) ([8]byte, *refusal) {
+func scanEUI(text string, n int) ([8]byte, refusal) {
 	var out [8]byte
 	form := 3*n - 1
 	var sep byte
@@ -502,13 +502,13 @@ func scanEUI(text string, n int) ([8]byte, *refusal) {
 		c := text[i]
 		if i%3 == 2 {
 			if i == 2 && c != '-' && c != ':' || i != 2 && c != sep {
-				return out, &refusal{Separator, i}
+				return out, refusal{ReasonSeparator, i}
 			}
 			sep = c
 			continue
 		}
 		if hexValue(c) < 0 {
-			return out, &refusal{Digit, i}
+			return out, refusal{ReasonDigit, i}
 		}
 		if i%3 == 0 {
 			out[i/3] = byte(hexValue(c) << 4)
@@ -517,19 +517,19 @@ func scanEUI(text string, n int) ([8]byte, *refusal) {
 		}
 	}
 	if len(text) < form {
-		return out, &refusal{Length, len(text)}
+		return out, refusal{ReasonLength, len(text)}
 	}
 	if len(text) > form {
-		return out, &refusal{Length, form}
+		return out, refusal{ReasonLength, form}
 	}
-	return out, nil
+	return out, refusal{}
 }
 
 // ParseEUI48 reads an EUI-48: six octets of two hexadecimal digits in either case, separated by
 // "-" throughout or by ":" throughout. It refuses with an *EUIParseError.
 func ParseEUI48(text string) ([6]byte, error) {
 	o, r := scanEUI(text, 6)
-	if r != nil {
+	if r.reason != "" {
 		return [6]byte{}, &EUIParseError{r.reason, r.index}
 	}
 	return [6]byte(o[:6]), nil
@@ -538,17 +538,17 @@ func ParseEUI48(text string) ([6]byte, error) {
 // ParseEUI64 reads an EUI-64 as ParseEUI48 reads an EUI-48, with eight octets.
 func ParseEUI64(text string) ([8]byte, error) {
 	o, r := scanEUI(text, 8)
-	if r != nil {
+	if r.reason != "" {
 		return [8]byte{}, &EUIParseError{r.reason, r.index}
 	}
 	return o, nil
 }
 
 // ValidEUI48 reports whether text is an EUI-48.
-func ValidEUI48(text string) bool { _, r := scanEUI(text, 6); return r == nil }
+func ValidEUI48(text string) bool { _, r := scanEUI(text, 6); return r.reason == "" }
 
 // ValidEUI64 reports whether text is an EUI-64.
-func ValidEUI64(text string) bool { _, r := scanEUI(text, 8); return r == nil }
+func ValidEUI64(text string) bool { _, r := scanEUI(text, 8); return r.reason == "" }
 
 const upperHex = "0123456789ABCDEF"
 

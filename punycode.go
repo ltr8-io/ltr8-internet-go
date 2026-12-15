@@ -69,9 +69,9 @@ func threshold(k, bias int64) int64 {
 }
 
 // decodePunycode is RFC 3492 section 6.2, with the library's limits and refusals.
-func decodePunycode(s string) ([]rune, *refusal) {
+func decodePunycode(s string) ([]rune, refusal) {
 	if len(s) > MaxPunycodeLength {
-		return nil, &refusal{TooLong, 0}
+		return nil, refusal{ReasonTooLong, 0}
 	}
 	out := make([]rune, 0, len(s))
 	b := strings.LastIndexByte(s, '-')
@@ -80,7 +80,7 @@ func decodePunycode(s string) ([]rune, *refusal) {
 		for i := 0; i < b; {
 			c := s[i]
 			if c >= 0x80 {
-				return nil, &refusal{NotBasic, i}
+				return nil, refusal{ReasonNotBasic, i}
 			}
 			out = append(out, rune(c))
 			i++
@@ -93,15 +93,15 @@ func decodePunycode(s string) ([]rune, *refusal) {
 		old, w := i, int64(1)
 		for k := int64(pcBase); ; k += pcBase {
 			if pos == len(s) {
-				return nil, &refusal{Truncated, len(s)}
+				return nil, refusal{ReasonTruncated, len(s)}
 			}
 			d := digitValue(s[pos])
 			if d < 0 {
-				return nil, &refusal{Digit, pos}
+				return nil, refusal{ReasonDigit, pos}
 			}
 			pos++
 			if d > (pcMaxInt-i)/w {
-				return nil, &refusal{Overflow, start}
+				return nil, refusal{ReasonOverflow, start}
 			}
 			i += d * w
 			t := threshold(k, bias)
@@ -109,32 +109,32 @@ func decodePunycode(s string) ([]rune, *refusal) {
 				break
 			}
 			if w > pcMaxInt/(pcBase-t) {
-				return nil, &refusal{Overflow, start}
+				return nil, refusal{ReasonOverflow, start}
 			}
 			w *= pcBase - t
 		}
 		count := int64(len(out)) + 1
 		bias = adapt(i-old, count, old == 0)
 		if i/count > pcMaxInt-n {
-			return nil, &refusal{Overflow, start}
+			return nil, refusal{ReasonOverflow, start}
 		}
 		n += i / count
 		i %= count
 		if n > utf8.MaxRune || 0xd800 <= n && n <= 0xdfff {
-			return nil, &refusal{CodePoint, start}
+			return nil, refusal{ReasonCodePoint, start}
 		}
 		out = append(out, 0)
 		copy(out[i+1:], out[i:])
 		out[i] = rune(n)
 		i++
 	}
-	return out, nil
+	return out, refusal{}
 }
 
 // encodePunycode is RFC 3492 section 6.3's, which the caller holds to 256 code points first.
-func encodePunycode(in []rune) (string, *refusal) {
+func encodePunycode(in []rune) (string, refusal) {
 	if len(in) > MaxPunycodeLength {
-		return "", &refusal{TooLong, -1}
+		return "", refusal{ReasonTooLong, -1}
 	}
 	var out []byte
 	for _, r := range in {
@@ -181,9 +181,9 @@ func encodePunycode(in []rune) (string, *refusal) {
 		n++
 	}
 	if len(out) > MaxPunycodeLength {
-		return "", &refusal{TooLong, -1}
+		return "", refusal{ReasonTooLong, -1}
 	}
-	return string(out), nil
+	return string(out), refusal{}
 }
 
 // DecodePunycode reads the Punycode that an A-label carries after its "xn--", RFC 3492 with IDNA's
@@ -193,7 +193,7 @@ func encodePunycode(in []rune) (string, *refusal) {
 // *PunycodeError.
 func DecodePunycode(text string) (string, error) {
 	r, f := decodePunycode(text)
-	if f != nil {
+	if f.reason != "" {
 		return "", &PunycodeError{f.reason, f.index}
 	}
 	return string(r), nil
@@ -210,26 +210,26 @@ func EncodePunycode(text string) (string, error) {
 		for i := 0; i < len(text); {
 			r, n := decode(text, i)
 			if r == noChar {
-				return "", &PunycodeError{NotUnicode, i}
+				return "", &PunycodeError{ReasonNotUnicode, i}
 			}
 			i += n
 		}
-		return "", &PunycodeError{TooLong, -1}
+		return "", &PunycodeError{ReasonTooLong, -1}
 	}
 	points := make([]rune, 0, len(text))
 	for i := 0; i < len(text); {
 		r, n := decode(text, i)
 		if r == noChar {
-			return "", &PunycodeError{NotUnicode, i}
+			return "", &PunycodeError{ReasonNotUnicode, i}
 		}
 		points = append(points, r)
 		if len(points) > MaxPunycodeLength {
-			return "", &PunycodeError{TooLong, -1}
+			return "", &PunycodeError{ReasonTooLong, -1}
 		}
 		i += n
 	}
 	s, f := encodePunycode(points)
-	if f != nil {
+	if f.reason != "" {
 		return "", &PunycodeError{f.reason, f.index}
 	}
 	return s, nil

@@ -1,0 +1,131 @@
+# ltr8-internet-go - the network identifiers
+
+A Go package, `internet`, that reads IP addresses and networks, EUI-48 and EUI-64, host names by
+IDNA2008 and Punycode, hosts and ports, mailboxes, URI and IRI references, and URI Templates,
+strictly, and holds a read to options and to a length.
+
+`scan.go`, `addr.go`, `punycode.go`, `idna.go`, `hostname.go`, `hostport.go`, `mailbox.go`,
+`reference.go` and `template.go` each read one family and answer a reason and an index, with no
+allocation on the way. `errors.go` holds the refusals and `text.go` the text and JSON forms.
+`README.md` is the account a consumer reads.
+
+This repository is the Go port of the ltr8-internet project, one library in several languages,
+managed from its hub, `../ltr8-internet` ([ltr8-io/ltr8-internet](https://github.com/ltr8-io/ltr8-internet)).
+The hub holds the issues for every port, `conformance/` (the suite), `docs/surface.md`,
+`docs/differences.md` and `docs/releasing.md`.
+
+Five rules are the project's:
+
+- **No port is the reference.** Where two ports differ is settled by the RFCs, never by what another
+  port answers.
+- **The value's type is the host's, where it has one**: `net/netip.Addr` and `net/netip.Prefix`.
+  The package defines a type where the host has none that holds the value exactly.
+- **A read refuses with a typed error** that carries a stable reason and an index, or the option
+  broken.
+- **A change starts from an issue at the hub**, which a commit and a pull request name as
+  `Refs ltr8-io/ltr8-internet#N`. No issue is opened here, and no pull request is taken from outside
+  the project.
+- **The version is the project's.** No file here holds one: a Go module's version is its tag,
+  and the owner agrees one first.
+
+## The one dependency
+
+The package depends on ltr8-unicode-identifier-go, for Bidi_Class, Joining_Type, Script, Virama,
+NFKC_Casefold, Default_Ignorable and White_Space. It carries no Unicode table of its own and never
+asks `golang.org/x/text` for a form. `go.mod` names the library by the pseudo-version of its `main`
+at the merge of its first implementation (`v0.0.0-20261215060704-7784ab3bcfd1`). It is not released
+or tagged, so CI fetches it from its repository, with `GOPRIVATE=github.com/ltr8-io/*` and no
+proxy. **It moves to its released version before this port is released.**
+
+## Build
+
+**This list is the CI job, in order** (`.github/workflows/ci.yml`).
+
+```bash
+./scripts/fetch-references.sh      # the hub's suite, at its pinned commit
+test -z "$(gofmt -l .)"
+go mod tidy -diff
+go vet ./...
+go test ./...
+go test -race -run 'TestShared' .
+go test -run '^$' -fuzz FuzzRead -fuzztime 30s -fuzzminimizetime 10x .
+GOARCH=386 go test ./...           # where an int has 32 bits; it runs on x86 alone
+```
+
+CI runs the job on Go 1.26.0, named `Go 1.26`, and on the newest 1.27, named `Go 1.27`.
+`GOTOOLCHAIN=go1.26.0 go test ./...` runs another Go than the one installed. The suite is pinned by
+its commit in `scripts/fetch-references.sh`. **A suite that is not fetched fails the tests**, and is
+never skipped. `LTR8_HUB_INTERNET` names another checkout of the hub. `LTR8_COST=1 go test -run
+TestCostSearch -v` searches for the dearest texts. A text that the fuzzing finds at fault is
+written to `testdata/fuzz/`, and is committed with the fix.
+
+## A change
+
+All work goes through a pull request: a branch off `main`, and nothing committed to `main`
+directly. A pull request of code is assessed by an agent that did not write it. The manager merges
+it. Before a pull request, run the CI job on both Gos and count the cases the suite's reader ran and
+skipped. A rule that an invariant names is broken in a copy, in a directory named for this port,
+and its test is seen to fail. A change to the surface is a change to the hub's `docs/surface.md`.
+
+A commit ends with `Refs ltr8-io/ltr8-internet#N`, then the co-author line. CI is matched to the
+head commit: `gh run list --commit "$(git rev-parse HEAD)"`.
+
+## Releasing
+
+A release waits for the owner's word. **A tag `vX.Y.Z` is the release.** No tag is made here before
+that word, and nothing asks the proxy or pkg.go.dev for this module or for
+ltr8-unicode-identifier-go: no `go get`, `go install`, `go list -m` or `go mod download` of an ltr8
+path without `GOPRIVATE=github.com/ltr8-io/*` set. A Go port is tagged only when every port of the
+project is ready.
+
+
+
+## Conventions
+
+- Go 1.26.0, and the one dependency. No `unsafe` but in `guard_test.go`, and no `reflect`
+  outside the tests.
+- **A comment says why, never what**, in the present tense. A doc comment of the public surface is
+  the one place a comment says what.
+- A behaviour is pinned by a test that asserts results exactly, and a message is compared whole.
+- No test reads a clock: a rule that a read looks no further than a place is held by a text that
+  faults where it is read.
+- No literal control, BOM, NEL, LS or PS character in source or tests: an escape.
+- Prose wraps at 100 columns, tables and URLs apart.
+- The least is public: a function can be added after 1.0.0 and not removed.
+
+## Invariants
+
+Each is easy to break silently; the test that holds it is named.
+
+- **Every case of the hub's suite runs and passes**, but the 114 of a lone surrogate (`TestHub`).
+  The port lacks `lone_surrogates` and `NOT_UNICODE`: its text is bytes, and the 5 of the second
+  fall within the 114. It has `octets`, and runs those 1,511. The counts are asserted, by family, by
+  format and in all, against the hub's README. `TestTheSuiteIsAtItsPin` holds the suite to the
+  pin, and `TestAMissingSuiteFails` holds a suite that is not there to a failure.
+- **A wrong answer in a case fails the reader** (`TestAPlantedWrongAnswerFailsTheReader`), and a
+  fault of the suite is a failure (`TestAFaultOfTheSuiteIsAFailure`).
+- **The public surface is what the hub lists, documented, and has no dependency outside the
+  family** (`TestThePublicSurface`, `TestNoDependencyOutsideTheFamily`).
+- **Every code point has RFC 5892's derived property, and the contextual rules apply per
+  occurrence** (`TestEveryCodePointHasItsDerivedProperty`,
+  `TestContextRulesApplyPerOccurrence`), and each of RFC 5893's six Bidi rules has a label that
+  breaks it (`TestEachBidiRule`).
+- **Zero values are as documented, and equal options make equal parsers**
+  (`TestZeroValues`, `TestEqualParsers`).
+- **No refusal shows the text, and its message is held whole** (`TestNoRefusalShowsTheText`,
+  `TestMessages`). A host and port unwraps to the host's refusal (`TestHostPortUnwraps`).
+- **An octet that is no UTF-8 is a character no format admits** (`TestOctetsThatAreNoUTF8`).
+- **A value holds its own copy and no more than its text** (`TestValuesAreCopies`,
+  `TestKeptValuesHoldNoLargerText`, `TestKeptValueSizes`), and an index counts from the start of the
+  slice read (`TestIndexOfASlice`).
+- **A read allocates only what it answers, and `Valid` nothing**
+  (`TestNoReadAllocatesWhereItNeedNot`).
+- **A text past a length is refused before it is read** (`TestNoTextThatTheLengthRefusesIsRead`).
+- **A parser and a template are shared between goroutines** (`TestShared`, run with `-race`).
+- **JSON and text forms** are as the README says (`TestJSON`, `TestJSONV2`).
+- **The README's lengths are the constants** (`TestReadmeLengths`).
+- **The dearest texts are searched for, not guessed** (`TestCostSearch`, with `LTR8_COST=1`), and
+  `BenchmarkRead` and `BenchmarkExpand` check the answer before the clock.
+- **Every read agrees with itself, and no byte panics one** (`FuzzRead`).
+- **Source and prose are clean** (`TestNoLiteralControlCharacters`, `TestLinesAreWithin100Columns`,
+  `TestEveryTestThatClaudeMdNamesExists`).

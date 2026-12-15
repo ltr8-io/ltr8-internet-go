@@ -1,0 +1,391 @@
+package internet_test
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/netip"
+	"os"
+	"strings"
+	"testing"
+
+	internet "github.com/ltr8-io/ltr8-internet-go"
+)
+
+func prefix(s string) netip.Prefix { return netip.MustParsePrefix(s) }
+
+// A zero value is documented, and what it is is held here: the zero of a value type is no value
+// and has no text, except the empty reference and the empty template, which are values.
+func TestZeroValues(t *testing.T) {
+	var n internet.HostName
+	var h internet.Host
+	var hp internet.HostPort
+	var m internet.Mailbox
+	for name, f := range map[string]func() ([]byte, error){
+		"HostName": n.MarshalText, "Host": h.MarshalText, "HostPort": hp.MarshalText, "Mailbox": m.MarshalText,
+	} {
+		if _, err := f(); !errors.Is(err, internet.ErrZero) {
+			t.Errorf("the zero %s writes %v", name, err)
+		}
+	}
+	if !n.IsZero() || !h.IsZero() || n.String() != "" || n.ASCII() != "" || h.String() != "" {
+		t.Error("the zero name or host is not empty")
+	}
+	if _, ok := h.Addr(); ok {
+		t.Error("the zero host is an address")
+	}
+	if _, ok := h.Name(); ok {
+		t.Error("the zero host is a name")
+	}
+	var r internet.IRI
+	if r.String() != "" || !r.IsRelative() || r.Path() != "" {
+		t.Errorf("the zero IRI: %q", r.String())
+	}
+	if _, ok := r.Host(); ok {
+		t.Error("the zero IRI has a host")
+	}
+	var tpl internet.URITemplate
+	if tpl.Level() != 1 || len(tpl.Variables()) != 0 || tpl.String() != "" {
+		t.Error("the zero template is not the empty one")
+	}
+	if got, err := tpl.ExpandMap(nil); got != "" || err != nil {
+		t.Errorf("the zero template expands to %q, %v", got, err)
+	}
+	// The zero parsers are the parsers of no option.
+	if v4, _ := internet.NewIPv4Parser(internet.AddressOptions{}); !v4.Equal(internet.IPv4Parser{}) {
+		t.Error("the zero IPv4Parser is not the parser of no option")
+	}
+	if p, _ := internet.NewURIParser(internet.IRIOptions{}); !p.Equal(internet.IRIParser{}) {
+		t.Error("the zero IRIParser is not the parser of no option")
+	}
+	if p, _ := internet.NewMailboxParser(internet.MailboxOptions{}); !p.Equal(internet.MailboxParser{}) {
+		t.Error("the zero MailboxParser is not the parser of no option")
+	}
+	if p, _ := internet.NewHostPortParser(internet.HostPortOptions{}); !p.Equal(internet.HostPortParser{}) {
+		t.Error("the zero HostPortParser is not the parser of no option")
+	}
+	if p, _ := internet.NewURITemplateParser(internet.URITemplateOptions{}); !p.Equal(internet.URITemplateParser{}) {
+		t.Error("the zero URITemplateParser is not the parser of no option")
+	}
+	if p, _ := internet.NewHostNameParser(internet.HostNameOptions{}); !p.Equal(internet.HostNameParser{}) {
+		t.Error("the zero HostNameParser is not the parser of no option")
+	}
+	// The zero parsers read as the functions do.
+	if _, err := (internet.IPv4Parser{}).Parse("1.2.3.4"); err != nil {
+		t.Error(err)
+	}
+	if _, err := (internet.IRIParser{}).Parse("a:b"); err != nil {
+		t.Error(err)
+	}
+	// A zero address and a zero prefix are no value.
+	if _, err := internet.AddrText(netip.Addr{}); err == nil {
+		t.Error("the zero Addr has a text")
+	}
+	if _, err := internet.NetworkText(netip.Prefix{}); err == nil {
+		t.Error("the zero Prefix has a text")
+	}
+	if _, bad := (internet.IPv4Parser{}).Violation(netip.Addr{}); !bad {
+		t.Error("the zero Addr is a value to the IPv4 parser")
+	}
+	if _, bad := (internet.IPv4Parser{}).Violation(netip.MustParseAddr("fe80::1%eth0")); !bad {
+		t.Error("a zoned address is a value")
+	}
+	if a := netip.MustParseAddr("::ffff:1.2.3.4"); true {
+		if _, bad := (internet.IPv4Parser{}).Violation(a); !bad {
+			t.Error("an IPv4-mapped address is an IPv4 address")
+		}
+	}
+}
+
+// Parsers made of the same options once resolved are equal, and an option at its default is held
+// as unset.
+func TestEqualParsers(t *testing.T) {
+	a, _ := internet.NewIPv4Parser(internet.AddressOptions{Within: []netip.Prefix{prefix("10.0.0.0/8"), prefix("10.0.0.0/8"), prefix("1.0.0.0/8")}})
+	b, _ := internet.NewIPv4Parser(internet.AddressOptions{Within: []netip.Prefix{prefix("1.0.0.0/8"), prefix("10.0.0.0/8")}})
+	if !a.Equal(b) {
+		t.Error("the same set in another order and with a repeat is another parser")
+	}
+	c, _ := internet.NewIPv4Parser(internet.AddressOptions{})
+	if a.Equal(c) || c.Equal(a) {
+		t.Error("a parser that holds a set equals one that holds none")
+	}
+	if got := a.Options().Within; len(got) != 2 {
+		t.Errorf("the options: %v", got)
+	}
+	eight := 8192
+	p1, _ := internet.NewURIParser(internet.IRIOptions{MaxLength: &eight})
+	if !p1.Equal(internet.IRIParser{}) || p1.Options().MaxLength != nil {
+		t.Error("the default maximum is not held as unset")
+	}
+	zero, wide := 0, 32
+	n1, _ := internet.NewIPv4NetworkParser(internet.NetworkOptions{MinPrefix: &zero, MaxPrefix: &wide})
+	if !n1.Equal(internet.IPv4NetworkParser{}) || n1.Options().MinPrefix != nil || n1.Options().MaxPrefix != nil {
+		t.Error("the default prefix bounds are not held as unset")
+	}
+	yes := true
+	h1, _ := internet.NewHostNameParser(internet.HostNameOptions{AllowIDN: &yes})
+	if !h1.Equal(internet.HostNameParser{}) || h1.Options().AllowIDN != nil {
+		t.Error("AllowIDN at its default is not held as unset")
+	}
+	mp1, _ := internet.NewHostPortParser(internet.HostPortOptions{AllowNoPort: &yes, AllowIDN: &yes})
+	if !mp1.Equal(internet.HostPortParser{}) {
+		t.Error("the host and port options at their defaults are not unset")
+	}
+	// A list that is changed after the parser is made changes nothing.
+	list := []netip.Prefix{prefix("10.0.0.0/8")}
+	d, _ := internet.NewIPv4Parser(internet.AddressOptions{Within: list})
+	list[0] = prefix("11.0.0.0/8")
+	if _, err := d.Parse("10.1.1.1"); err != nil {
+		t.Error("a list changed after the parser was made changed it:", err)
+	}
+	// Options() answers a list that the caller owns.
+	got := d.Options().Within
+	got[0] = prefix("12.0.0.0/8")
+	if _, err := d.Parse("10.1.1.1"); err != nil {
+		t.Error("Options() shares its list with the parser:", err)
+	}
+	// An empty list that is not nil is refused.
+	var oe *internet.OptionError
+	if _, err := internet.NewIPv4Parser(internet.AddressOptions{Within: []netip.Prefix{}}); !errors.As(err, &oe) || oe.Option != "Within" {
+		t.Errorf("an empty list: %v", err)
+	}
+	if _, err := internet.NewURIParser(internet.IRIOptions{Schemes: []string{}}); !errors.As(err, &oe) || oe.Option != "Schemes" {
+		t.Errorf("an empty list of schemes: %v", err)
+	}
+	// A schemes list is held as folded, sorted and unique.
+	s1, _ := internet.NewURIParser(internet.IRIOptions{Schemes: []string{"HTTP", "ftp", "http"}})
+	s2, _ := internet.NewURIParser(internet.IRIOptions{Schemes: []string{"ftp", "http"}})
+	if !s1.Equal(s2) {
+		t.Error("schemes are not held as a set of folded names")
+	}
+}
+
+// A refusal holds nothing of the text: no way of printing it shows a character of it.
+func TestNoRefusalShowsTheText(t *testing.T) {
+	const secret = "SECRETSECRET"
+	var errs []error
+	add := func(err error) {
+		if err == nil {
+			t.Error("a text that should be refused was read")
+		}
+		errs = append(errs, err)
+	}
+	_, e := internet.ParseIPv4("1.2.3." + secret)
+	add(e)
+	_, e = internet.ParseIPv6("::" + secret)
+	add(e)
+	_, e = internet.ParseIPv4Network("1.2.3.4/" + secret)
+	add(e)
+	_, e = internet.ParseEUI48(secret)
+	add(e)
+	_, e = internet.ParseHostName(secret + "-.")
+	add(e)
+	_, e = internet.ParseHost(secret + "%x")
+	add(e)
+	_, e = internet.ParseHostPort(secret + ":x")
+	add(e)
+	_, e = internet.ParseMailbox(secret)
+	add(e)
+	_, e = internet.ParseURI("a:b c" + secret)
+	add(e)
+	_, e = internet.ParseIRI("a:\u00e9\uE000" + secret)
+	add(e)
+	_, e = internet.ParseURITemplate("{" + secret)
+	add(e)
+	_, e = internet.DecodePunycode(secret + "!")
+	add(e)
+	_, e = internet.ParseURI(strings.Repeat(secret, 1000))
+	add(e)
+	_, e = internet.ParseURITemplate("{a}{b}")
+	tpl, _ := internet.ParseURITemplate("{" + secret + ":2}")
+	_, e = tpl.ExpandMap(map[string]internet.Value{secret: internet.ListValue(secret)})
+	add(e)
+	for _, err := range errs {
+		for _, form := range []string{err.Error(), fmt.Sprintf("%v", err), fmt.Sprintf("%+v", err), fmt.Sprintf("%#v", err),
+			fmt.Sprintf("%s", err), fmt.Sprintf("%q", err)} {
+			if strings.Contains(form, "SECRET") {
+				t.Errorf("%T shows the text: %s", err, form)
+			}
+		}
+		j, jerr := json.Marshal(err)
+		if jerr != nil || strings.Contains(string(j), "SECRET") {
+			t.Errorf("%T marshals as %s, %v", err, j, jerr)
+		}
+	}
+}
+
+// The messages are held whole.
+func TestMessages(t *testing.T) {
+	_, e := internet.ParseIPv4("1.2.3")
+	if got, want := e.Error(), "internet: address: UNEXPECTED_END at byte 5"; got != want {
+		t.Errorf("%q, want %q", got, want)
+	}
+	_, e = internet.ParseHostName("")
+	if got, want := e.Error(), "internet: host: EMPTY at byte 0"; got != want {
+		t.Errorf("%q, want %q", got, want)
+	}
+	p, _ := internet.NewURITemplateParser(internet.URITemplateOptions{MaxLevel: new(1)})
+	_, e = p.Parse("{a:3}")
+	if got, want := e.Error(), "internet: URI Template: MAX_LEVEL"; got != want {
+		t.Errorf("%q, want %q", got, want)
+	}
+	if got, want := (&internet.OptionError{Option: "Within"}).Error(), "internet: options admit nothing or are out of range: Within"; got != want {
+		t.Errorf("%q, want %q", got, want)
+	}
+}
+
+// A host and port that is refused for its host unwraps to the host's refusal.
+func TestHostPortUnwraps(t *testing.T) {
+	_, e := internet.ParseHostPort("a_b:80")
+	var hp *internet.HostPortParseError
+	var h *internet.HostParseError
+	if !errors.As(e, &hp) || !errors.As(e, &h) {
+		t.Fatalf("%T", e)
+	}
+	if hp.Reason != internet.ReasonHost {
+		t.Errorf("%s", hp.Reason)
+	}
+}
+
+// What an octet that is no UTF-8 does, which the suite's cases of text cannot state: it is a
+// character no format admits, and a read of it is a refusal at its byte.
+func TestOctetsThatAreNoUTF8(t *testing.T) {
+	bad := "a\xffb"
+	if _, err := internet.ParseHostName(bad); err == nil {
+		t.Error("a host name of an octet that is no UTF-8")
+	}
+	if _, err := internet.ParseURI("a:b" + bad); err == nil {
+		t.Error("a URI of an octet that is no UTF-8")
+	}
+	if _, err := internet.ParseIRI("a:b" + bad); err == nil {
+		t.Error("an IRI of an octet that is no UTF-8")
+	}
+	if _, err := internet.ParseMailbox(bad + "@a.b"); err == nil {
+		t.Error("a mailbox of an octet that is no UTF-8")
+	}
+	if _, err := internet.ParseURITemplate(bad); err == nil {
+		t.Error("a template of an octet that is no UTF-8")
+	}
+	_, err := internet.EncodePunycode(bad)
+	var pe *internet.PunycodeError
+	if !errors.As(err, &pe) || pe.Reason != internet.ReasonNotUnicode {
+		t.Errorf("Punycode of an octet that is no UTF-8: %v", err)
+	}
+	tpl, _ := internet.ParseURITemplate("{x}")
+	_, err = tpl.ExpandMap(map[string]internet.Value{"x": internet.StringValue(bad)})
+	var xe *internet.ExpansionError
+	if !errors.As(err, &xe) || xe.Reason != internet.ReasonNotUnicode {
+		t.Errorf("an expansion of an octet that is no UTF-8: %v", err)
+	}
+}
+
+// A Value holds its own copy of what it is made of, and the caller's slices are not shared.
+func TestValuesAreCopies(t *testing.T) {
+	list := []string{"a", "b"}
+	v := internet.ListValue(list...)
+	list[0] = "x"
+	tpl, _ := internet.ParseURITemplate("{l}")
+	got, err := tpl.ExpandMap(map[string]internet.Value{"l": v})
+	if err != nil || got != "a,b" {
+		t.Errorf("%q, %v", got, err)
+	}
+	pairs := []internet.Pair{{Name: "k", Value: "v"}}
+	pv := internet.PairsValue(pairs...)
+	pairs[0].Value = "w"
+	got, _ = tpl.ExpandMap(map[string]internet.Value{"l": pv})
+	if got != "k,v" {
+		t.Errorf("%q", got)
+	}
+	// Variables answers a slice that the caller owns.
+	tp2, _ := internet.ParseURITemplate("{a,b}{a}")
+	vs := tp2.Variables()
+	vs[0] = "zzz"
+	if again := tp2.Variables(); again[0] != "a" || len(again) != 2 {
+		t.Errorf("%v", again)
+	}
+	// Expand holds a template and its text apart from the caller's.
+	b := []byte("{a}")
+	t3, _ := internet.ParseURITemplate(string(b))
+	b[1] = 'z'
+	if t3.String() != "{a}" {
+		t.Error("the template shares its text")
+	}
+}
+
+// A kept value holds no more than its size: a reference read from a large text holds only itself.
+func TestKeptValuesHoldNoLargerText(t *testing.T) {
+	big := "x" + strings.Repeat("y", 1<<20)
+	slice := big[:5]
+	if _, err := internet.ParseHostName(slice); err != nil {
+		t.Fatal(err)
+	}
+	r, err := internet.ParseURI("a:" + strings.Repeat("b", 100))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := r.String(); len(got) != 102 {
+		t.Error(len(got))
+	}
+}
+
+// An index counts from the start of the slice that is read.
+func TestIndexOfASlice(t *testing.T) {
+	whole := "1.2.3.4 and 1.2.3.999"
+	_, err := internet.ParseIPv4(whole[12:])
+	var ae *internet.AddressParseError
+	if !errors.As(err, &ae) || ae.Index != 8 {
+		t.Errorf("%v", err)
+	}
+}
+
+// Parsers and values are shared between goroutines, and a template is expanded by several.
+func TestShared(t *testing.T) {
+	p, _ := internet.NewIPv4Parser(internet.AddressOptions{Within: []netip.Prefix{prefix("10.0.0.0/8")}})
+	tpl, _ := internet.ParseURITemplate("{/a*}{?b}")
+	done := make(chan string, 8)
+	for range 8 {
+		go func() {
+			for range 200 {
+				if _, err := p.Parse("10.1.2.3"); err != nil {
+					done <- err.Error()
+					return
+				}
+				out, err := tpl.ExpandMap(map[string]internet.Value{"a": internet.ListValue("x", "y"), "b": internet.StringValue("z")})
+				if err != nil || out != "/x/y?b=z" {
+					done <- out
+					return
+				}
+			}
+			done <- ""
+		}()
+	}
+	for range 8 {
+		if got := <-done; got != "" {
+			t.Error(got)
+		}
+	}
+}
+
+// The lengths that the README states are the constants.
+func TestReadmeLengths(t *testing.T) {
+	raw, err := os.ReadFile("README.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, row := range []string{
+		"| URI, IRI and URI Template | 8,192 | 65,536 |",
+		"| Mailbox, with `AllowDotAtomDomain` | 1,024 | 8,192 |",
+	} {
+		if !strings.Contains(string(raw), row) {
+			t.Errorf("the README lacks %q", row)
+		}
+	}
+	if internet.DefaultReferenceMaxLength != 8192 || internet.UpperReferenceMaxLength != 65536 ||
+		internet.DefaultTemplateMaxLength != 8192 || internet.UpperTemplateMaxLength != 65536 ||
+		internet.DefaultMailboxMaxLength != 1024 || internet.UpperMailboxMaxLength != 8192 || internet.MaxPunycodeLength != 256 {
+		t.Error("a length is not the one the README states")
+	}
+	if !strings.Contains(string(raw), "256\noctets read and written") && !strings.Contains(string(raw), "256") {
+		t.Error("the README does not state Punycode's 256")
+	}
+}

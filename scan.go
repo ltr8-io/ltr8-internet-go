@@ -33,26 +33,26 @@ func hexValue(c byte) int {
 }
 
 // scanIPv4 reads a dotted quad that fills s.
-func scanIPv4(s string) ([4]byte, *refusal) {
+func scanIPv4(s string) ([4]byte, refusal) {
 	var out [4]byte
 	i := 0
 	for part := 0; part < 4; part++ {
 		if i == len(s) {
-			return out, &refusal{UnexpectedEnd, len(s)}
+			return out, refusal{ReasonUnexpectedEnd, len(s)}
 		}
 		if !isDigit(s[i]) {
-			return out, &refusal{UnexpectedCharacter, i}
+			return out, refusal{ReasonUnexpectedCharacter, i}
 		}
 		v := int(s[i] - '0')
 		first := i
 		i++
 		if v == 0 && i < len(s) && isDigit(s[i]) {
-			return out, &refusal{LeadingZero, i}
+			return out, refusal{ReasonLeadingZero, i}
 		}
 		for i < len(s) && isDigit(s[i]) {
 			v = v*10 + int(s[i]-'0')
 			if v > 255 {
-				return out, &refusal{OctetAbove255, i}
+				return out, refusal{ReasonOctetAbove255, i}
 			}
 			i++
 		}
@@ -62,38 +62,38 @@ func scanIPv4(s string) ([4]byte, *refusal) {
 			break
 		}
 		if i == len(s) {
-			return out, &refusal{UnexpectedEnd, len(s)}
+			return out, refusal{ReasonUnexpectedEnd, len(s)}
 		}
 		if s[i] != '.' {
-			return out, &refusal{UnexpectedCharacter, i}
+			return out, refusal{ReasonUnexpectedCharacter, i}
 		}
 		i++
 	}
 	if i < len(s) {
 		if s[i] == '.' {
-			return out, &refusal{OctetCount, i}
+			return out, refusal{ReasonOctetCount, i}
 		}
-		return out, &refusal{UnexpectedCharacter, i}
+		return out, refusal{ReasonUnexpectedCharacter, i}
 	}
-	return out, nil
+	return out, refusal{}
 }
 
 // scanIPv6 reads RFC 4291 section 2.2's text forms that fill s.
-func scanIPv6(s string) ([16]byte, *refusal) {
+func scanIPv6(s string) ([16]byte, refusal) {
 	var groups [8]uint16
 	n := 0    // groups read
 	gap := -1 // the number of groups before a "::"
 	i := 0
 	var out [16]byte
 	if len(s) == 0 {
-		return out, &refusal{UnexpectedEnd, 0}
+		return out, refusal{ReasonUnexpectedEnd, 0}
 	}
 	if s[0] == ':' {
 		if len(s) == 1 {
-			return out, &refusal{UnexpectedEnd, 1}
+			return out, refusal{ReasonUnexpectedEnd, 1}
 		}
 		if s[1] != ':' {
-			return out, &refusal{UnexpectedCharacter, 1}
+			return out, refusal{ReasonUnexpectedCharacter, 1}
 		}
 		gap = 0
 		i = 2
@@ -104,7 +104,7 @@ func scanIPv6(s string) ([16]byte, *refusal) {
 		v, digits := 0, 0
 		for i < len(s) && hexValue(s[i]) >= 0 {
 			if digits == 4 {
-				return out, &refusal{GroupTooLong, i}
+				return out, refusal{ReasonGroupTooLong, i}
 			}
 			v = v<<4 | hexValue(s[i])
 			digits++
@@ -112,25 +112,25 @@ func scanIPv6(s string) ([16]byte, *refusal) {
 		}
 		if digits == 0 {
 			if i < len(s) {
-				return out, &refusal{UnexpectedCharacter, i}
+				return out, refusal{ReasonUnexpectedCharacter, i}
 			}
-			return out, &refusal{UnexpectedEnd, len(s)}
+			return out, refusal{ReasonUnexpectedEnd, len(s)}
 		}
 		if i < len(s) && s[i] == '.' {
 			room := 6
 			if n > room || gap < 0 && n != room {
-				return out, &refusal{GroupCount, i}
+				return out, refusal{ReasonGroupCount, i}
 			}
 			if gap >= 0 && n > 5 {
-				return out, &refusal{GroupCount, i}
+				return out, refusal{ReasonGroupCount, i}
 			}
 			quad, r := scanIPv4(s[start:])
-			if r != nil {
+			if r.reason != "" {
 				// A refusal of the first dec-octet, which was read as a group, is at its dot.
 				if start+r.index < i {
-					return out, &refusal{r.reason, i}
+					return out, refusal{r.reason, i}
 				}
-				return out, &refusal{r.reason, start + r.index}
+				return out, refusal{r.reason, start + r.index}
 			}
 			groups[n] = uint16(quad[0])<<8 | uint16(quad[1])
 			groups[n+1] = uint16(quad[2])<<8 | uint16(quad[3])
@@ -139,7 +139,7 @@ func scanIPv6(s string) ([16]byte, *refusal) {
 			break
 		}
 		if n == 8 || gap >= 0 && n == 7 {
-			return out, &refusal{GroupCount, start}
+			return out, refusal{ReasonGroupCount, start}
 		}
 		groups[n] = uint16(v)
 		n++
@@ -147,22 +147,22 @@ func scanIPv6(s string) ([16]byte, *refusal) {
 			break
 		}
 		if s[i] != ':' {
-			return out, &refusal{UnexpectedCharacter, i}
+			return out, refusal{ReasonUnexpectedCharacter, i}
 		}
 		// A group with no room for another, or for the zero groups of a "::".
 		if n == 8 || gap >= 0 && n == 7 {
-			return out, &refusal{GroupCount, i}
+			return out, refusal{ReasonGroupCount, i}
 		}
 		i++
 		if i == len(s) {
-			return out, &refusal{UnexpectedEnd, len(s)}
+			return out, refusal{ReasonUnexpectedEnd, len(s)}
 		}
 		if s[i] == ':' {
 			if gap >= 0 {
-				return out, &refusal{SecondCompression, i}
+				return out, refusal{ReasonSecondCompression, i}
 			}
 			if n > 7 {
-				return out, &refusal{GroupCount, i - 1}
+				return out, refusal{ReasonGroupCount, i - 1}
 			}
 			gap = n
 			i++
@@ -170,9 +170,9 @@ func scanIPv6(s string) ([16]byte, *refusal) {
 	}
 	switch {
 	case gap < 0 && n < 8:
-		return out, &refusal{UnexpectedEnd, len(s)}
+		return out, refusal{ReasonUnexpectedEnd, len(s)}
 	case gap >= 0 && n > 7:
-		return out, &refusal{GroupCount, len(s)}
+		return out, refusal{ReasonGroupCount, len(s)}
 	}
 	var full [8]uint16
 	if gap < 0 {
@@ -184,5 +184,5 @@ func scanIPv6(s string) ([16]byte, *refusal) {
 	for k, g := range full {
 		out[2*k], out[2*k+1] = byte(g>>8), byte(g)
 	}
-	return out, nil
+	return out, refusal{}
 }

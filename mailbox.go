@@ -2,7 +2,6 @@ package internet
 
 import (
 	"strings"
-	"unicode"
 )
 
 // The lengths of a mailbox whose domain is any dot-atom, in octets of UTF-8. The default is the
@@ -21,7 +20,7 @@ func isAtext(c byte) bool {
 // answers where it stopped. i is the index of its first byte; an empty atom is refused at the
 // place the contract names. Atoms are read as RFC 5322 section 3.2.3's, and as RFC 6532 section
 // 3.1's where international is true.
-func scanAtoms(s string, i int, international, domain bool) (int, *refusal) {
+func scanAtoms(s string, i int, international, domain bool) (int, refusal) {
 	atoms := 0 // atoms read since the last dot
 	afterDot := false
 	for i < len(s) {
@@ -29,12 +28,12 @@ func scanAtoms(s string, i int, international, domain bool) (int, *refusal) {
 		switch {
 		case c == '@':
 			if afterDot {
-				return i, &refusal{EmptyAtom, i}
+				return i, refusal{ReasonEmptyAtom, i}
 			}
-			return i, nil
+			return i, refusal{}
 		case c == '.':
 			if atoms == 0 {
-				return i, &refusal{EmptyAtom, i}
+				return i, refusal{ReasonEmptyAtom, i}
 			}
 			atoms, afterDot = 0, true
 			i++
@@ -45,68 +44,68 @@ func scanAtoms(s string, i int, international, domain bool) (int, *refusal) {
 		case c >= 0x80 && international:
 			r, n := decode(s, i)
 			if r == noChar || 0xd800 <= r && r <= 0xdfff {
-				return i, &refusal{Character, i}
+				return i, refusal{ReasonCharacter, i}
 			}
 			atoms++
 			afterDot = false
 			i += n
 		default:
-			return i, &refusal{Character, i}
+			return i, refusal{ReasonCharacter, i}
 		}
 	}
 	if afterDot && domain {
-		return i, &refusal{EmptyAtom, len(s)}
+		return i, refusal{ReasonEmptyAtom, len(s)}
 	}
-	return i, nil
+	return i, refusal{}
 }
 
 type mailboxMode struct{ dotAtom, international bool }
 
-func scanMailbox(s string, m mailboxMode) (int, *refusal) {
+func scanMailbox(s string, m mailboxMode) (int, refusal) {
 	if len(s) > 0 && s[0] == '@' {
-		return 0, &refusal{EmptyLocalPart, 0}
+		return 0, refusal{ReasonEmptyLocalPart, 0}
 	}
 	at, r := scanAtoms(s, 0, m.international, false)
-	if r != nil {
+	if r.reason != "" {
 		return 0, r
 	}
 	if at == len(s) {
-		return 0, &refusal{MissingAt, len(s)}
+		return 0, refusal{ReasonMissingAt, len(s)}
 	}
 	if !m.dotAtom && at > maxLocalPartOctets {
-		return 0, &refusal{LocalPartTooLong, -1}
+		return 0, refusal{ReasonLocalPartTooLong, -1}
 	}
 	if at+1 == len(s) {
-		return 0, &refusal{EmptyDomain, len(s)}
+		return 0, refusal{ReasonEmptyDomain, len(s)}
 	}
 	domain := s[at+1:]
 	if m.dotAtom {
 		end, r := scanAtoms(s, at+1, m.international, true)
-		if r != nil {
+		if r.reason != "" {
 			return 0, r
 		}
 		if end < len(s) {
-			return 0, &refusal{SecondAt, end}
+			return 0, refusal{ReasonSecondAt, end}
 		}
-		return at, nil
+		return at, refusal{}
 	}
 	if k := strings.IndexByte(domain, '@'); k >= 0 {
-		return 0, &refusal{SecondAt, at + 1 + k}
+		return 0, refusal{ReasonSecondAt, at + 1 + k}
 	}
 	if !m.international {
 		for i := 0; i < len(domain); i++ {
 			if domain[i] >= 0x80 {
-				return 0, &refusal{Character, at + 1 + i}
+				return 0, refusal{ReasonCharacter, at + 1 + i}
 			}
 		}
 	}
-	if _, _, f := scanName(domain); f != nil {
-		if f.reason == NameTooLong {
-			return 0, &refusal{DomainTooLong, -1}
+	if _, _, f := scanName(domain, false); f.reason != "" {
+		if f.reason == ReasonNameTooLong {
+			return 0, refusal{ReasonDomainTooLong, -1}
 		}
-		return 0, &refusal{Domain, at + 1 + f.index}
+		return 0, refusal{ReasonDomain, at + 1 + f.index}
 	}
-	return at, nil
+	return at, refusal{}
 }
 
 // A Mailbox is a local part and a domain: RFC 5321 section 4.1.2's mailbox, with RFC 5322's
@@ -139,15 +138,15 @@ func ParseMailbox(text string) (Mailbox, error) {
 }
 
 // ValidMailbox reports whether text is a mailbox, as ParseMailbox reads it.
-func ValidMailbox(text string) bool { _, r := scanMailbox(text, mailboxMode{}); return r == nil }
+func ValidMailbox(text string) bool { _, r := scanMailbox(text, mailboxMode{}); return r.reason == "" }
 
 // MailboxOptions are the options of a mailbox parser. A nil pointer is unset.
 type MailboxOptions struct {
 	// AllowDotAtomDomain, where true, admits a domain of any dot-atom-text, and neither side's own
 	// limit. MinLength and MaxLength need it.
 	AllowDotAtomDomain *bool
-	// AllowInternationalized, where true, reads RFC 6531's mailbox: any character beyond ASCII but a
-	// surrogate is atext, and a host-name domain may have U-labels.
+	// AllowInternationalized, where true, reads RFC 6531's mailbox: any character beyond ASCII but
+	// a surrogate is atext, and a host-name domain may have U-labels.
 	AllowInternationalized *bool
 	// MinLength admits a text of at least this many octets of UTF-8.
 	MinLength *int
@@ -241,16 +240,16 @@ func (p MailboxParser) MaxLength() int {
 // Mailbox breaks NotAValue.
 func (p MailboxParser) Violation(m Mailbox) (Constraint, bool) {
 	if m.text == "" {
-		return NotAValue, true
+		return ConstraintNotAValue, true
 	}
 	if !p.dotAtom {
 		return "", false
 	}
 	if len(m.text) < p.min {
-		return MinLength, true
+		return ConstraintMinLength, true
 	}
 	if len(m.text) > p.MaxLength() {
-		return MaxLength, true
+		return ConstraintMaxLength, true
 	}
 	return "", false
 }
@@ -261,20 +260,24 @@ func (p MailboxParser) Violation(m Mailbox) (Constraint, bool) {
 func (p MailboxParser) Parse(text string) (Mailbox, error) {
 	if p.dotAtom {
 		if len(text) < p.min {
-			return Mailbox{}, &MailboxConstraintError{MinLength}
+			return Mailbox{}, &MailboxConstraintError{ConstraintMinLength}
 		}
 		if len(text) > p.MaxLength() {
-			return Mailbox{}, &MailboxConstraintError{MaxLength}
+			return Mailbox{}, &MailboxConstraintError{ConstraintMaxLength}
 		}
 	}
 	at, r := scanMailbox(text, p.mailboxMode)
-	if r != nil {
+	if r.reason != "" {
 		return Mailbox{}, &MailboxParseError{r.reason, r.index}
 	}
 	return Mailbox{strings.Clone(text), at}, nil
 }
 
 // Valid reports whether the parser reads text.
-func (p MailboxParser) Valid(text string) bool { _, err := p.Parse(text); return err == nil }
-
-var _ = unicode.MaxRune
+func (p MailboxParser) Valid(text string) bool {
+	if p.dotAtom && (len(text) < p.min || len(text) > p.MaxLength()) {
+		return false
+	}
+	_, r := scanMailbox(text, p.mailboxMode)
+	return r.reason == ""
+}

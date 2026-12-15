@@ -29,10 +29,10 @@ func isOperator(c byte) bool { return strings.IndexByte("+#./;?&", c) >= 0 }
 // scanExpression reads the expression whose "{" is at open, and answers where it ends, after its
 // "}", its operator or 0, its level, and the refusal where it is none. Where specs is not nil the
 // varspecs are appended to it.
-func scanExpression(s string, open int, specs *[]varspec) (end int, op byte, level int, r *refusal) {
+func scanExpression(s string, open int, specs *[]varspec) (end int, op byte, level int, r refusal) {
 	closeAt := strings.IndexByte(s[open:], '}')
 	if closeAt < 0 {
-		return 0, 0, 0, &refusal{UnclosedExpression, open}
+		return 0, 0, 0, refusal{ReasonUnclosedExpression, open}
 	}
 	closeAt += open
 	i := open + 1
@@ -48,10 +48,10 @@ func scanExpression(s string, open int, specs *[]varspec) (end int, op byte, lev
 				level = 3
 			}
 		case c == '=' || c == ',' || c == '!' || c == '@' || c == '|':
-			return 0, 0, 0, &refusal{ReservedOperator, i}
+			return 0, 0, 0, refusal{ReasonReservedOperator, i}
 		}
 	}
-	for first := true; ; first = false {
+	for {
 		start := i
 		prevDot := true // a '.' may not be first
 		for i < closeAt {
@@ -62,13 +62,13 @@ func scanExpression(s string, open int, specs *[]varspec) (end int, op byte, lev
 				i++
 			case c == '%':
 				if i+2 >= closeAt || hexValue(s[i+1]) < 0 || hexValue(s[i+2]) < 0 {
-					return 0, 0, 0, &refusal{PercentEncoding, i}
+					return 0, 0, 0, refusal{ReasonPercentEncoding, i}
 				}
 				prevDot = false
 				i += 3
 			case c == '.':
 				if prevDot {
-					return 0, 0, 0, &refusal{VariableName, i}
+					return 0, 0, 0, refusal{ReasonVariableName, i}
 				}
 				prevDot = true
 				i++
@@ -78,10 +78,10 @@ func scanExpression(s string, open int, specs *[]varspec) (end int, op byte, lev
 		}
 	nameEnd:
 		if i == start {
-			return 0, 0, 0, &refusal{VariableName, i}
+			return 0, 0, 0, refusal{ReasonVariableName, i}
 		}
 		if prevDot {
-			return 0, 0, 0, &refusal{VariableName, i - 1}
+			return 0, 0, 0, refusal{ReasonVariableName, i - 1}
 		}
 		vs := varspec{start: start, end: i}
 		if i < closeAt {
@@ -89,12 +89,12 @@ func scanExpression(s string, open int, specs *[]varspec) (end int, op byte, lev
 			case ':':
 				i++
 				if i >= closeAt || s[i] < '1' || s[i] > '9' {
-					return 0, 0, 0, &refusal{Modifier, i}
+					return 0, 0, 0, refusal{ReasonModifier, i}
 				}
 				n := 0
 				for digits := 0; i < closeAt && isDigit(s[i]); i++ {
 					if digits == 4 {
-						return 0, 0, 0, &refusal{Modifier, i}
+						return 0, 0, 0, refusal{ReasonModifier, i}
 					}
 					n = n*10 + int(s[i]-'0')
 					digits++
@@ -107,11 +107,11 @@ func scanExpression(s string, open int, specs *[]varspec) (end int, op byte, lev
 				level = 4
 			case ',':
 			default:
-				return 0, 0, 0, &refusal{VariableName, i}
+				return 0, 0, 0, refusal{ReasonVariableName, i}
 			}
 		}
 		if i < closeAt && s[i] != ',' {
-			return 0, 0, 0, &refusal{Modifier, i}
+			return 0, 0, 0, refusal{ReasonModifier, i}
 		}
 		if specs != nil {
 			*specs = append(*specs, vs)
@@ -120,60 +120,48 @@ func scanExpression(s string, open int, specs *[]varspec) (end int, op byte, lev
 			break
 		}
 		i++ // the comma
-		if !first || true {
-			level = max(level, 3)
-		}
-	}
-	if len(*specsOrEmpty(specs)) > 1 {
 		level = max(level, 3)
 	}
-	return closeAt + 1, op, level, nil
-}
-
-func specsOrEmpty(p *[]varspec) *[]varspec {
-	if p == nil {
-		return &[]varspec{}
-	}
-	return p
+	return closeAt + 1, op, level, refusal{}
 }
 
 // scanTemplate reads RFC 6570 section 2's URI-Template, Level 4's grammar, and answers its level.
-func scanTemplate(s string) (int, *refusal) {
+func scanTemplate(s string) (int, refusal) {
 	level := 1
 	for i := 0; i < len(s); {
 		c := s[i]
 		switch {
 		case c == '{':
 			end, _, l, r := scanExpression(s, i, nil)
-			if r != nil {
+			if r.reason != "" {
 				return 0, r
 			}
 			level = max(level, l)
 			i = end
 		case c == '%':
 			if i+2 >= len(s) || hexValue(s[i+1]) < 0 || hexValue(s[i+2]) < 0 {
-				return 0, &refusal{PercentEncoding, i}
+				return 0, refusal{ReasonPercentEncoding, i}
 			}
 			i += 3
 		case c < 0x80:
 			if !isLiteralASCII(c) {
-				return 0, &refusal{Literal, i}
+				return 0, refusal{ReasonLiteral, i}
 			}
 			i++
 		default:
 			r, n := decode(s, i)
 			if r == noChar || !isUCSChar(r) && !isIPrivate(r) {
-				return 0, &refusal{NotUCSChar, i}
+				return 0, refusal{ReasonNotUCSChar, i}
 			}
 			i += n
 		}
 	}
-	return level, nil
+	return level, refusal{}
 }
 
 // A URITemplate is a URI Template of RFC 6570, read by section 2's grammar, Level 4's, and held as
-// its text, which makes two equal. It holds its own copy of the text, and its zero value is the empty
-// template, which has level 1 and no variable.
+// its text, which makes two equal. It holds its own copy of the text, and its zero value is the
+// empty template, which has level 1 and no variable.
 type URITemplate struct {
 	text  string
 	level uint8
@@ -182,9 +170,9 @@ type URITemplate struct {
 // String is the template as written.
 func (t URITemplate) String() string { return t.text }
 
-// Level is the lowest of RFC 6570 section 1.2's levels that holds the template: 1 for expressions of
-// no operator and one name with no modifier, and for a template of no expression; 2 where "+" or "#"
-// is used; 3 for the other operators and more than one name in an expression; 4 for a modifier.
+// Level is the lowest of RFC 6570 section 1.2's levels that holds the template: 1 for expressions
+// of no operator and one name with no modifier, and for a template of no expression; 2 where "+" or
+// "#" is used; 3 for the other operators and more than one name in an expression; 4 for a modifier.
 func (t URITemplate) Level() int {
 	if t.level == 0 {
 		return 1
@@ -320,13 +308,13 @@ func (p URITemplateParser) Equal(o URITemplateParser) bool {
 // MaxLevel, and whether it breaks one. The zero URITemplate, the empty one, is a value.
 func (p URITemplateParser) Violation(t URITemplate) (Constraint, bool) {
 	if p.min > 0 && len(t.text) < p.min-1 {
-		return MinLength, true
+		return ConstraintMinLength, true
 	}
 	if len(t.text) > p.MaxLength() {
-		return MaxLength, true
+		return ConstraintMaxLength, true
 	}
 	if p.level > 0 && t.Level() > p.level {
-		return MaxLevel, true
+		return ConstraintMaxLevel, true
 	}
 	return "", false
 }
@@ -335,13 +323,13 @@ func (p URITemplateParser) Violation(t URITemplate) (Constraint, bool) {
 // once the text is a template.
 func (p URITemplateParser) Parse(text string) (URITemplate, error) {
 	if p.min > 0 && len(text) < p.min-1 {
-		return URITemplate{}, &URITemplateConstraintError{MinLength}
+		return URITemplate{}, &URITemplateConstraintError{ConstraintMinLength}
 	}
 	if len(text) > p.MaxLength() {
-		return URITemplate{}, &URITemplateConstraintError{MaxLength}
+		return URITemplate{}, &URITemplateConstraintError{ConstraintMaxLength}
 	}
 	level, r := scanTemplate(text)
-	if r != nil {
+	if r.reason != "" {
 		return URITemplate{}, &URITemplateParseError{r.reason, r.index}
 	}
 	t := URITemplate{strings.Clone(text), uint8(level)}
@@ -352,7 +340,13 @@ func (p URITemplateParser) Parse(text string) (URITemplate, error) {
 }
 
 // Valid reports whether the parser reads text.
-func (p URITemplateParser) Valid(text string) bool { _, err := p.Parse(text); return err == nil }
+func (p URITemplateParser) Valid(text string) bool {
+	if p.min > 0 && len(text) < p.min-1 || len(text) > p.MaxLength() {
+		return false
+	}
+	level, r := scanTemplate(text)
+	return r.reason == "" && (p.level == 0 || level <= p.level)
+}
 
 // A Value is what a variable stands for in an expansion: a string, a list of strings, or a map of
 // strings in the order the caller gives, which RFC 6570 section 2.4.2 leaves to the caller. A Value
@@ -434,10 +428,10 @@ const hexUpper = "0123456789ABCDEF"
 
 func isReserved(c byte) bool { return strings.IndexByte(":/?#[]@!$&'()*+,;=", c) >= 0 }
 
-// encode appends s to b as RFC 6570 section 3.2.1 says: all but unreserved characters percent-encoded
-// as UTF-8, and under reserved also the reserved characters and percent-encoded triplets left. A
-// prefix, in code points, cuts s first. It answers false where an octet that is no UTF-8 is within
-// what is expanded.
+// encode appends s to b as RFC 6570 section 3.2.1 says: all but unreserved characters
+// percent-encoded as UTF-8, and under reserved also the reserved characters and percent-encoded
+// triplets left. A prefix, in code points, cuts s first. It answers false where an octet that is no
+// UTF-8 is within what is expanded.
 func encode(b []byte, s string, prefix int, reserved bool) ([]byte, bool) {
 	points := 0
 	for i := 0; i < len(s); {
@@ -478,9 +472,9 @@ func encode(b []byte, s string, prefix int, reserved bool) ([]byte, bool) {
 // template in its order, once for each use, and answers its value and whether it is defined. A
 // variable that is not defined, or whose list or map has no member, is left out. The writer is not
 // limited: an expansion is as long as its values make it. It refuses with an *ExpansionError whose
-// reason is PrefixOfComposite, for a prefix on a defined list or map, or NotUnicode, for an octet of
-// no UTF-8 character in what is expanded, and whose index is where the variable's name stands in the
-// template.
+// reason is PrefixOfComposite, for a prefix on a defined list or map, or NotUnicode, for an octet
+// of no UTF-8 character in what is expanded, and whose index is where the variable's name stands in
+// the template.
 func (t URITemplate) Expand(vars func(name string) (Value, bool)) (string, error) {
 	var out []byte
 	var specs []varspec
@@ -491,9 +485,9 @@ func (t URITemplate) Expand(vars func(name string) (Value, bool)) (string, error
 		case c == '{':
 			specs = specs[:0]
 			end, op, _, _ := scanExpression(s, i, &specs)
-			var f *refusal
+			var f refusal
 			out, f = expandExpression(out, s, op, specs, vars)
-			if f != nil {
+			if f.reason != "" {
 				return "", &ExpansionError{f.reason, f.index}
 			}
 			i = end
@@ -514,7 +508,7 @@ func (t URITemplate) Expand(vars func(name string) (Value, bool)) (string, error
 	return string(out), nil
 }
 
-func expandExpression(out []byte, s string, op byte, specs []varspec, vars func(string) (Value, bool)) ([]byte, *refusal) {
+func expandExpression(out []byte, s string, op byte, specs []varspec, vars func(string) (Value, bool)) ([]byte, refusal) {
 	rule := ruleOf(op)
 	started := false
 	for _, vs := range specs {
@@ -524,7 +518,7 @@ func expandExpression(out []byte, s string, op byte, specs []varspec, vars func(
 			continue
 		}
 		if vs.prefix > 0 && v.kind != kindString {
-			return out, &refusal{PrefixOfComposite, vs.start}
+			return out, refusal{ReasonPrefixOfComposite, vs.start}
 		}
 		if started {
 			out = append(out, rule.sep...)
@@ -540,7 +534,7 @@ func expandExpression(out []byte, s string, op byte, specs []varspec, vars func(
 				if v.s == "" || vs.prefix > 0 && prefixEmpty(v.s, vs.prefix) {
 					out = append(out, rule.ifemp...)
 					if _, ok := encode(nil, v.s, vs.prefix, rule.reserved); !ok {
-						return out, &refusal{NotUnicode, vs.start}
+						return out, refusal{ReasonNotUnicode, vs.start}
 					}
 					continue
 				}
@@ -563,7 +557,7 @@ func expandExpression(out []byte, s string, op byte, specs []varspec, vars func(
 					}
 					out, good = encode(out, item, 0, rule.reserved)
 					if !good {
-						return out, &refusal{NotUnicode, vs.start}
+						return out, refusal{ReasonNotUnicode, vs.start}
 					}
 				}
 				good = true
@@ -578,7 +572,7 @@ func expandExpression(out []byte, s string, op byte, specs []varspec, vars func(
 					}
 					out, good = encode(out, item, 0, rule.reserved)
 					if !good {
-						return out, &refusal{NotUnicode, vs.start}
+						return out, refusal{ReasonNotUnicode, vs.start}
 					}
 				}
 				good = true
@@ -590,7 +584,7 @@ func expandExpression(out []byte, s string, op byte, specs []varspec, vars func(
 						out = append(out, rule.sep...)
 					}
 					if out, good = encode(out, p.Name, 0, rule.reserved); !good {
-						return out, &refusal{NotUnicode, vs.start}
+						return out, refusal{ReasonNotUnicode, vs.start}
 					}
 					if p.Value == "" {
 						out = append(out, rule.ifemp...)
@@ -598,7 +592,7 @@ func expandExpression(out []byte, s string, op byte, specs []varspec, vars func(
 					}
 					out = append(out, '=')
 					if out, good = encode(out, p.Value, 0, rule.reserved); !good {
-						return out, &refusal{NotUnicode, vs.start}
+						return out, refusal{ReasonNotUnicode, vs.start}
 					}
 				}
 				good = true
@@ -612,21 +606,21 @@ func expandExpression(out []byte, s string, op byte, specs []varspec, vars func(
 						out = append(out, ',')
 					}
 					if out, good = encode(out, p.Name, 0, rule.reserved); !good {
-						return out, &refusal{NotUnicode, vs.start}
+						return out, refusal{ReasonNotUnicode, vs.start}
 					}
 					out = append(out, ',')
 					if out, good = encode(out, p.Value, 0, rule.reserved); !good {
-						return out, &refusal{NotUnicode, vs.start}
+						return out, refusal{ReasonNotUnicode, vs.start}
 					}
 				}
 				good = true
 			}
 		}
 		if !good {
-			return out, &refusal{NotUnicode, vs.start}
+			return out, refusal{ReasonNotUnicode, vs.start}
 		}
 	}
-	return out, nil
+	return out, refusal{}
 }
 
 func prefixEmpty(s string, n int) bool { return s == "" || n == 0 }

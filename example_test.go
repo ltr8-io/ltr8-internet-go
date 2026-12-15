@@ -1,0 +1,64 @@
+package internet_test
+
+import (
+	"fmt"
+
+	internet "github.com/ltr8-io/ltr8-internet-go"
+)
+
+func ExampleParseIPv6() {
+	a, err := internet.ParseIPv6("2001:DB8:0:0:0:0:0:1")
+	fmt.Println(a, err)
+	_, err = internet.ParseIPv6("1::2::3")
+	fmt.Println(err)
+	// Output:
+	// 2001:db8::1 <nil>
+	// internet: address: SECOND_COMPRESSION at byte 5
+}
+
+func ExampleParseHostName() {
+	n, err := internet.ParseHostName("B\u00fccher.Example")
+	fmt.Println(n.Unicode(), n.ASCII(), err)
+	_, err = internet.ParseHostName("a_b.example")
+	fmt.Println(err)
+	// Output:
+	// bücher.example xn--bcher-kva.example <nil>
+	// internet: host: LABEL_CHARACTER at byte 1
+}
+
+func ExampleParseHostPort() {
+	h, err := internet.ParseHostPort("[::1]:8080")
+	port, _ := h.Port()
+	fmt.Println(h, port, err)
+	// Output:
+	// [::1]:8080 8080 <nil>
+}
+
+func ExampleParseURITemplate() {
+	t, err := internet.ParseURITemplate("/users{/id}{?q,page}")
+	fmt.Println(t.Level(), t.Variables(), err)
+	out, _ := t.ExpandMap(map[string]internet.Value{
+		"id": internet.StringValue("a b"), "q": internet.ListValue("x", "y"), "page": internet.StringValue("2"),
+	})
+	fmt.Println(out)
+	// Output:
+	// 3 [id q page] <nil>
+	// /users/a%20b?q=x,y&page=2
+}
+
+func ExampleParseIRI() {
+	r, err := internet.ParseIRI("https://user@example.org:8443/a/b?c#d")
+	scheme, _ := r.Scheme()
+	host, _ := r.Host()
+	port, _ := r.Port()
+	fmt.Println(scheme, host, port, r.Path(), err)
+	// Output:
+	// https example.org 8443 /a/b <nil>
+}
+
+func ExampleParseMailbox() {
+	m, err := internet.ParseMailbox("user.name@example.com")
+	fmt.Println(m.LocalPart(), m.Domain(), err)
+	// Output:
+	// user.name example.com <nil>
+}

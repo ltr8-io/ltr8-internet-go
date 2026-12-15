@@ -60,7 +60,8 @@ func (h HostPort) MarshalText() ([]byte, error) {
 	return []byte(h.String()), nil
 }
 
-// UnmarshalText reads a host and a port, as ParseHostPort does. It changes nothing where it refuses.
+// UnmarshalText reads a host and a port, as ParseHostPort does. It changes nothing where it
+// refuses.
 func (h *HostPort) UnmarshalText(text []byte) error {
 	v, err := ParseHostPort(string(text))
 	if err != nil {

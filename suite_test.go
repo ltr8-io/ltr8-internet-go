@@ -18,7 +18,8 @@ import (
 )
 
 // This file reads the conformance suite of an ltr8 hub, by the contract its
-// conformance/cases/README.md states, and knows nothing of network identifiers. hub_test.go asks the cases.
+// conformance/cases/README.md states, and knows nothing of network identifiers. hub_test.go asks
+// the cases.
 
 const suiteVersion = "2"
 

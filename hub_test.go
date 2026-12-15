@@ -19,8 +19,8 @@ import (
 const hubName = "ltr8-internet"
 const hubVariable = "LTR8_HUB_INTERNET"
 
-// An impl is how one format of the suite is asked of the library: every read it has, the writer, the
-// judgement of a value by the options, and the types of its two refusals.
+// An impl is how one format of the suite is asked of the library: every read it has, the writer,
+// the judgement of a value by the options, and the types of its two refusals.
 type impl struct {
 	// readers makes the reads for a case's options, or says that the parser is refused.
 	readers func(c suiteCase) (rs []reader, optionsRefused bool, err error)

@@ -67,7 +67,7 @@ func isNoncharacter(r rune) bool { return 0xfdd0 <= r && r <= 0xfdef || r&0xfffe
 
 // assigned reports whether the Go's Unicode gives r a General_Category other than Cn.
 func assigned(r rune) bool {
-	return unicode.In(r, unicode.L, unicode.M, unicode.N, unicode.P, unicode.S, unicode.Z, unicode.C)
+	return unicode.In(r, unicode.L, unicode.M, unicode.N, unicode.P, unicode.S, unicode.Z, unicode.Cc, unicode.Cf, unicode.Co, unicode.Cs)
 }
 
 // IDNAPropertyOf is RFC 5892 section 3's derived property of r, calculated from the Exceptions of

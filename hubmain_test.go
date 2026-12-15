@@ -68,10 +68,11 @@ var wantMarked = map[string]int{"lone_surrogates": 114, "octets": 1511, "NOT_UNI
 
 const (
 	wantCasesTotal = 8597
-	// wantSkipped is the cases that the declarations mark, a case that two of them mark counted once.
+	// wantSkipped is the cases that the declarations mark, a case that two of them mark counted
+	// once.
 	wantSkipped = 114
-	// wantOctets is the cases of the capability this port has, which the one read of a string serves.
-	// They are run, and their number is asserted.
+	// wantOctets is the cases of the capability this port has, which the one read of a string
+	// serves. They are run, and their number is asserted.
 	wantOctets = 1511
 )
 
@@ -242,7 +243,8 @@ func TestAMissingSuiteFails(t *testing.T) {
 		t.Error("a suite of no file passed")
 	}
 	if _, err := findHub(hubName, "LTR8_NO_SUCH_VARIABLE_FOR_A_TEST"); err != nil {
-		// Where the references are fetched they are found; where they are not, the error is the failure.
+		// Where the references are fetched they are found; where they are not, the error is the
+		// failure.
 		t.Log("the check answers an error where the suite is not fetched:", err)
 	}
 	dir := t.TempDir()

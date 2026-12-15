@@ -52,22 +52,22 @@ func NewHostNoPort(host Host) (HostPort, error) {
 
 type hostPortFault struct {
 	refusal
-	cause *refusal
+	cause refusal
 }
 
-func scanHostPort(text string) (HostPort, *hostPortFault) {
+func scanHostPort(text string) (HostPort, hostPortFault) {
 	var hostText string
 	portAt := -1
 	switch {
 	case strings.HasPrefix(text, "["):
 		end := strings.IndexByte(text, ']')
 		if end < 0 {
-			return HostPort{}, &hostPortFault{refusal: refusal{UnclosedIPLiteral, 0}}
+			return HostPort{}, hostPortFault{refusal: refusal{ReasonUnclosedIPLiteral, 0}}
 		}
 		hostText = text[:end+1]
 		if end+1 < len(text) {
 			if text[end+1] != ':' {
-				return HostPort{}, &hostPortFault{refusal: refusal{AfterIPLiteral, end + 1}}
+				return HostPort{}, hostPortFault{refusal: refusal{ReasonAfterIPLiteral, end + 1}}
 			}
 			portAt = end + 2
 		}
@@ -77,70 +77,70 @@ func scanHostPort(text string) (HostPort, *hostPortFault) {
 			hostText = text
 		} else {
 			if second := strings.IndexByte(text[colon+1:], ':'); second >= 0 {
-				return HostPort{}, &hostPortFault{refusal: refusal{UnbracketedIPv6, colon + 1 + second}}
+				return HostPort{}, hostPortFault{refusal: refusal{ReasonUnbracketedIPv6, colon + 1 + second}}
 			}
 			hostText, portAt = text[:colon], colon+1
 		}
 	}
 	host, r := scanHost(hostText)
-	if r != nil {
-		if r.reason == NameTooLong {
-			return HostPort{}, &hostPortFault{refusal{HostTooLong, -1}, r}
+	if r.reason != "" {
+		if r.reason == ReasonNameTooLong {
+			return HostPort{}, hostPortFault{refusal{ReasonHostTooLong, -1}, r}
 		}
-		return HostPort{}, &hostPortFault{refusal{HostReason, r.index}, r}
+		return HostPort{}, hostPortFault{refusal{ReasonHost, r.index}, r}
 	}
 	// A host that is an IPv6 address is bracketed alone.
 	if host.addr.Is6() && !strings.HasPrefix(text, "[") {
-		return HostPort{}, &hostPortFault{refusal: refusal{UnbracketedIPv6, strings.IndexByte(text, ':')}}
+		return HostPort{}, hostPortFault{refusal: refusal{ReasonUnbracketedIPv6, strings.IndexByte(text, ':')}}
 	}
 	out := HostPort{host: host}
 	if portAt < 0 || portAt == len(text) {
-		return out, nil
+		return out, hostPortFault{}
 	}
 	port := 0
 	for i := portAt; i < len(text); i++ {
 		if !isDigit(text[i]) {
-			return HostPort{}, &hostPortFault{refusal: refusal{Port, i}}
+			return HostPort{}, hostPortFault{refusal: refusal{ReasonPort, i}}
 		}
 	}
 	digits := strings.TrimLeft(text[portAt:], "0")
 	if len(digits) > 5 {
-		return HostPort{}, &hostPortFault{refusal: refusal{PortRange, portAt}}
+		return HostPort{}, hostPortFault{refusal: refusal{ReasonPortRange, portAt}}
 	}
 	for i := 0; i < len(digits); i++ {
 		port = port*10 + int(digits[i]-'0')
 	}
 	if port > 65535 {
-		return HostPort{}, &hostPortFault{refusal: refusal{PortRange, portAt}}
+		return HostPort{}, hostPortFault{refusal: refusal{ReasonPortRange, portAt}}
 	}
 	out.port, out.hasPort = uint16(port), true
-	return out, nil
+	return out, hostPortFault{}
 }
 
-func hostPortError(f *hostPortFault) *HostPortParseError {
+func hostPortError(f hostPortFault) *HostPortParseError {
 	e := &HostPortParseError{Reason: f.reason, Index: f.index}
-	if f.cause != nil {
+	if f.cause.reason != "" {
 		e.cause = &HostParseError{f.cause.reason, f.cause.index}
 	}
 	return e
 }
 
-// ParseHostPort reads a host and a port. The delimiters are found first: a text that begins "["
-// has its host to the first "]", which only ":" or the end may follow; any other has its host to
-// the first ":", and a second ":" is an IPv6 address written without brackets. The host is then read
-// as ParseHost reads it, and the port is digits alone, 0 to 65535, with leading zeros read as the
+// ParseHostPort reads a host and a port. The delimiters are found first: a text that begins "[" has
+// its host to the first "]", which only ":" or the end may follow; any other has its host to the
+// first ":", and a second ":" is an IPv6 address written without brackets. The host is then read as
+// ParseHost reads it, and the port is digits alone, 0 to 65535, with leading zeros read as the
 // number. An empty port is no port. A host that is empty, an IPvFuture literal and a zone
 // identifier are refused. It refuses with a *HostPortParseError.
 func ParseHostPort(text string) (HostPort, error) {
 	h, f := scanHostPort(text)
-	if f != nil {
+	if f.reason != "" {
 		return HostPort{}, hostPortError(f)
 	}
 	return h, nil
 }
 
 // ValidHostPort reports whether text is a host and a port.
-func ValidHostPort(text string) bool { _, f := scanHostPort(text); return f == nil }
+func ValidHostPort(text string) bool { _, f := scanHostPort(text); return f.reason == "" }
 
 // HostPortOptions are the options of a host and port parser. A nil pointer is unset.
 type HostPortOptions struct {
@@ -156,10 +156,12 @@ type HostPortOptions struct {
 	MaxPort *int
 }
 
-// A HostPortParser reads hosts and ports held to options. Its zero value is the parser of no option.
+// A HostPortParser reads hosts and ports held to options. Its zero value is the parser of no
+// option.
 type HostPortParser struct {
 	_ [0]func()
-	// noIDN and noNoPort hold a default as false; the ports are the bound plus 1, and 0 where unset.
+	// noIDN and noNoPort hold a default as false; the ports are the bound plus 1, and 0 where
+	// unset.
 	noIDN, noNoPort bool
 	min, max        int
 }
@@ -225,20 +227,20 @@ func (p HostPortParser) Equal(o HostPortParser) bool {
 // MinPort, MaxPort, and whether it breaks one. The zero HostPort breaks NotAValue.
 func (p HostPortParser) Violation(h HostPort) (Constraint, bool) {
 	if h.host.IsZero() {
-		return NotAValue, true
+		return ConstraintNotAValue, true
 	}
 	if n, ok := h.host.Name(); p.noIDN && ok && n.hasIDN() {
-		return AllowIDN, true
+		return ConstraintAllowIDN, true
 	}
 	if p.noNoPort && !h.hasPort {
-		return AllowNoPort, true
+		return ConstraintAllowNoPort, true
 	}
 	if h.hasPort {
 		if p.min > 0 && int(h.port) < p.min-1 {
-			return MinPort, true
+			return ConstraintMinPort, true
 		}
 		if p.max > 0 && int(h.port) > p.max-1 {
-			return MaxPort, true
+			return ConstraintMaxPort, true
 		}
 	}
 	return "", false

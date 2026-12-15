@@ -5,9 +5,9 @@ import (
 	"strings"
 )
 
-// The lengths of a URI, an IRI and a URI Template, in octets of UTF-8. The default is the library's,
-// above the 8,000 octets that RFC 9110 section 4.1 recommends a URI be read to, and the upper bound
-// is eight times it.
+// The lengths of a URI, an IRI and a URI Template, in octets of UTF-8. The default is the
+// library's, above the 8,000 octets that RFC 9110 section 4.1 recommends a URI be read to, and the
+// upper bound is eight times it.
 const (
 	DefaultReferenceMaxLength = 8192
 	UpperReferenceMaxLength   = 65536
@@ -48,32 +48,32 @@ func queryChar(c byte) bool { return pathChar(c) || c == '?' }
 // span judges s[from:to] by a set of ASCII characters, with percent-encoded triplets and, under the
 // IRI grammar, ucschar, and iprivate where the component is the query. onColon, where not nil, is
 // asked of a ':' before it is judged.
-func span(s string, from, to int, set charSet, iri, query bool) *refusal {
+func span(s string, from, to int, set charSet, iri, query bool) refusal {
 	for i := from; i < to; {
 		c := s[i]
 		switch {
 		case c == '%':
 			if i+2 >= to || hexValue(s[i+1]) < 0 || hexValue(s[i+2]) < 0 {
-				return &refusal{PercentEncoding, i}
+				return refusal{ReasonPercentEncoding, i}
 			}
 			i += 3
 		case c < 0x80:
 			if !set(c) {
-				return &refusal{Character, i}
+				return refusal{ReasonCharacter, i}
 			}
 			i++
 		default:
 			r, n := decode(s, i)
 			switch {
 			case r == noChar || !isUCSChar(r) && !isIPrivate(r):
-				return &refusal{NotUCSChar, i}
+				return refusal{ReasonNotUCSChar, i}
 			case isIPrivate(r) && !query:
-				return &refusal{PrivateUse, i}
+				return refusal{ReasonPrivateUse, i}
 			}
 			i += n
 		}
 	}
-	return nil
+	return refusal{}
 }
 
 // A reference's parts, as offsets into its text; -1 where a part is absent.
@@ -119,12 +119,12 @@ func isIPFuture(s string) bool {
 	return true
 }
 
-func scanReference(s string, iri bool) (refParts, *refusal) {
+func scanReference(s string, iri bool) (refParts, refusal) {
 	p := refParts{authStart: -1, schemeEnd: -1, userinfoEnd: -1, hostStart: -1, hostEnd: -1, portStart: -1, queryStart: -1, fragStart: -1}
 	if !iri {
 		for i := 0; i < len(s); i++ {
 			if s[i] >= 0x80 {
-				return p, &refusal{NonASCII, i}
+				return p, refusal{ReasonNonASCII, i}
 			}
 		}
 	}
@@ -154,7 +154,7 @@ func scanReference(s string, iri bool) (refParts, *refusal) {
 		for aEnd < end && s[aEnd] != '/' {
 			aEnd++
 		}
-		if r := scanAuthority(s, aStart, aEnd, iri, &p); r != nil {
+		if r := scanAuthority(s, aStart, aEnd, iri, &p); r.reason != "" {
 			return p, r
 		}
 		pos = aEnd
@@ -169,10 +169,10 @@ func scanReference(s string, iri bool) (refParts, *refusal) {
 		// The colon of the first segment is refused where it stands, before a character that comes
 		// earlier in the segment.
 		if k := strings.IndexByte(s[pos:first], ':'); k >= 0 {
-			return p, &refusal{ColonInFirstSegment, pos + k}
+			return p, refusal{ReasonColonInFirstSegment, pos + k}
 		}
 	}
-	if r := span(s, p.pathStart, p.pathEnd, pathChar, iri, false); r != nil {
+	if r := span(s, p.pathStart, p.pathEnd, pathChar, iri, false); r.reason != "" {
 		return p, r
 	}
 	if p.queryStart >= 0 {
@@ -180,23 +180,23 @@ func scanReference(s string, iri bool) (refParts, *refusal) {
 		if p.fragStart >= 0 {
 			qEnd = p.fragStart
 		}
-		if r := span(s, p.queryStart+1, qEnd, queryChar, iri, true); r != nil {
+		if r := span(s, p.queryStart+1, qEnd, queryChar, iri, true); r.reason != "" {
 			return p, r
 		}
 	}
 	if p.fragStart >= 0 {
-		if r := span(s, p.fragStart+1, len(s), queryChar, iri, false); r != nil {
+		if r := span(s, p.fragStart+1, len(s), queryChar, iri, false); r.reason != "" {
 			return p, r
 		}
 	}
-	return p, nil
+	return p, refusal{}
 }
 
-func scanAuthority(s string, from, to int, iri bool, p *refParts) *refusal {
+func scanAuthority(s string, from, to int, iri bool, p *refParts) refusal {
 	hostFrom := from
 	if at := strings.IndexByte(s[from:to], '@'); at >= 0 {
 		p.userinfoEnd = from + at
-		if r := span(s, from, p.userinfoEnd, userinfoChar, iri, false); r != nil {
+		if r := span(s, from, p.userinfoEnd, userinfoChar, iri, false); r.reason != "" {
 			return r
 		}
 		hostFrom = p.userinfoEnd + 1
@@ -207,24 +207,24 @@ func scanAuthority(s string, from, to int, iri bool, p *refParts) *refusal {
 		p.bracket = true
 		close := strings.IndexByte(s[hostFrom:to], ']')
 		if close < 0 {
-			return &refusal{UnclosedIPLiteral, hostFrom}
+			return refusal{ReasonUnclosedIPLiteral, hostFrom}
 		}
 		close += hostFrom
 		if close+1 < to {
 			if s[close+1] != ':' {
-				return &refusal{AfterIPLiteral, close + 1}
+				return refusal{ReasonAfterIPLiteral, close + 1}
 			}
 			portAt = close + 1
 		}
 		inner := s[hostFrom+1 : close]
 		if len(inner) > 0 && (inner[0] == 'v' || inner[0] == 'V') {
 			if !isIPFuture(inner) {
-				return &refusal{IPFuture, hostFrom + 1}
+				return refusal{ReasonIPFuture, hostFrom + 1}
 			}
 			p.kind = hostFuture
 		} else {
-			if _, r := scanIPv6(inner); r != nil {
-				return &refusal{IPv6Address, hostFrom + 1}
+			if _, r := scanIPv6(inner); r.reason != "" {
+				return refusal{ReasonIPv6Address, hostFrom + 1}
 			}
 			p.kind = hostIPv6
 		}
@@ -236,11 +236,11 @@ func scanAuthority(s string, from, to int, iri bool, p *refParts) *refusal {
 			hostTo = hostFrom + colon
 			portAt = hostTo
 		}
-		if r := span(s, hostFrom, hostTo, regNameChar, iri, false); r != nil {
+		if r := span(s, hostFrom, hostTo, regNameChar, iri, false); r.reason != "" {
 			return r
 		}
 		p.hostEnd = hostTo
-		if _, r := scanIPv4(s[hostFrom:hostTo]); r == nil {
+		if _, r := scanIPv4(s[hostFrom:hostTo]); r.reason == "" {
 			p.kind = hostIPv4
 		}
 	}
@@ -248,12 +248,12 @@ func scanAuthority(s string, from, to int, iri bool, p *refParts) *refusal {
 		p.portStart = portAt + 1
 		for i := portAt + 1; i < to; {
 			if !isDigit(s[i]) {
-				return &refusal{Port, i}
+				return refusal{ReasonPort, i}
 			}
 			i++
 		}
 	}
-	return nil
+	return refusal{}
 }
 
 // An IRI is a URI reference or an IRI reference, which RFC 3986 section 4.1 and RFC 3987 section
@@ -271,9 +271,12 @@ type IRI struct {
 	hasAuthority                                                                                                bool
 }
 
-func makeIRI(text string, p refParts) IRI {
+func makeIRI(text string, p refParts) IRI { return makeIRIOf(strings.Clone(text), p) }
+
+// makeIRIOf holds the text itself, and no copy of it.
+func makeIRIOf(text string, p refParts) IRI {
 	o := func(n int) int32 { return int32(n + 1) }
-	return IRI{text: strings.Clone(text), authStart: o(p.authStart), schemeEnd: o(p.schemeEnd), userinfoEnd: o(p.userinfoEnd),
+	return IRI{text: text, authStart: o(p.authStart), schemeEnd: o(p.schemeEnd), userinfoEnd: o(p.userinfoEnd),
 		hostStart: o(p.hostStart), hostEnd: o(p.hostEnd), portStart: o(p.portStart), pathStart: o(p.pathStart),
 		pathEnd: o(p.pathEnd), queryStart: o(p.queryStart), fragStart: o(p.fragStart), kind: p.kind,
 		hasAuthority: p.hasAuthority}
@@ -347,8 +350,8 @@ func (r IRI) Fragment() (string, bool) {
 // IsRelative reports whether the reference has no scheme.
 func (r IRI) IsRelative() bool { return r.schemeEnd == 0 }
 
-// ParseURI reads a URI reference by RFC 3986 Appendix A's URI-reference. A character beyond ASCII is
-// refused first. It refuses with an *IRIParseError.
+// ParseURI reads a URI reference by RFC 3986 Appendix A's URI-reference. A character beyond ASCII
+// is refused first. It refuses with an *IRIParseError.
 func ParseURI(text string) (IRI, error) { return IRIParser{}.parse(text, false) }
 
 // ParseIRI reads an IRI reference by RFC 3987 section 2.2's IRI-reference, which adds ucschar where
@@ -479,26 +482,26 @@ func (p IRIParser) Equal(o IRIParser) bool {
 // text in octets.
 func (p IRIParser) Violation(r IRI) (Constraint, bool) {
 	if len(r.text) < p.min-1 && p.min > 0 {
-		return MinLength, true
+		return ConstraintMinLength, true
 	}
 	if len(r.text) > p.MaxLength() {
-		return MaxLength, true
+		return ConstraintMaxLength, true
 	}
 	if p.noRelative && r.IsRelative() {
-		return AllowRelative, true
+		return ConstraintAllowRelative, true
 	}
 	if p.schemes != nil {
 		s, ok := r.Scheme()
 		if !ok {
-			return Schemes, true
+			return ConstraintSchemes, true
 		}
 		if _, found := slices.BinarySearch(p.schemes, foldScheme(s)); !found {
-			return Schemes, true
+			return ConstraintSchemes, true
 		}
 	}
 	if p.noFragment {
 		if _, ok := r.Fragment(); ok {
-			return AllowFragment, true
+			return ConstraintAllowFragment, true
 		}
 	}
 	return "", false
@@ -506,13 +509,13 @@ func (p IRIParser) Violation(r IRI) (Constraint, bool) {
 
 func (p IRIParser) parse(text string, iri bool) (IRI, error) {
 	if p.min > 0 && len(text) < p.min-1 {
-		return IRI{}, &IRIConstraintError{MinLength}
+		return IRI{}, &IRIConstraintError{ConstraintMinLength}
 	}
 	if len(text) > p.MaxLength() {
-		return IRI{}, &IRIConstraintError{MaxLength}
+		return IRI{}, &IRIConstraintError{ConstraintMaxLength}
 	}
 	parts, f := scanReference(text, iri)
-	if f != nil {
+	if f.reason != "" {
 		return IRI{}, &IRIParseError{f.reason, f.index}
 	}
 	r := makeIRI(text, parts)
@@ -528,4 +531,14 @@ func (p IRIParser) parse(text string, iri bool) (IRI, error) {
 func (p IRIParser) Parse(text string) (IRI, error) { return p.parse(text, p.iri) }
 
 // Valid reports whether the parser reads text.
-func (p IRIParser) Valid(text string) bool { _, err := p.Parse(text); return err == nil }
+func (p IRIParser) Valid(text string) bool {
+	if p.min > 0 && len(text) < p.min-1 || len(text) > p.MaxLength() {
+		return false
+	}
+	parts, f := scanReference(text, p.iri)
+	if f.reason != "" {
+		return false
+	}
+	_, bad := p.Violation(makeIRIOf(text, parts))
+	return !bad
+}
