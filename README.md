@@ -46,7 +46,8 @@ or `*URITemplateParseError`. Each has a `Reason`, the stable code the hub's suit
 port counts bytes: the two agree on ASCII. A text refused by an option is refused with the
 `*...ConstraintError` of its type, which names the `Constraint` and has no index. An error holds
 nothing of the text: `%v`, `%+v`, `%#v` and `encoding/json` show a reason and an index and no
-character of it.
+character of it. A minor version may add a reason or a constraint; a caller that matches every
+one keeps a default arm.
 
 ### Zero values
 

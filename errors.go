@@ -5,7 +5,8 @@ import "strconv"
 // A Reason is the stable code of why a text is refused, the contract between the ports of the
 // library: the name the hub's suite gives it. A Reason is a string, so that a code the library adds
 // needs no change of a type. The reasons of each format are listed in the hub's
-// conformance/cases/README.md.
+// conformance/cases/README.md. A minor version may add a reason, so a switch over a Reason has a
+// default.
 type Reason string
 
 // The reasons of every format. A format has the ones its refusals use, and no other.
@@ -84,7 +85,8 @@ const (
 )
 
 // A Constraint is the option, or the rule, that refused a text or a value, named as the hub's suite
-// names it, in upper case: MAX_LENGTH is the option max_length.
+// names it, in upper case: MAX_LENGTH is the option max_length. A minor version may add a
+// constraint, so a switch over a Constraint has a default.
 type Constraint string
 
 // The constraints.
