@@ -1,14 +1,230 @@
 # ltr8-internet-go
 
-Network identifiers for Go: read URIs and IRIs, IP addresses, CIDR networks, MAC addresses, host
-names and mailboxes.
+Network identifiers for Go, read strictly to their RFCs: IP addresses and networks, EUI-48 and
+EUI-64 addresses, host names with IDNA2008 and Punycode, hosts and ports, mailboxes, URI and IRI
+references, and URI Templates. A text that is no identifier is refused with an error that carries a
+stable reason and the byte where the text goes wrong.
 
 It is the Go port of the ltr8-internet project, one library in several languages, whose hub is
-[ltr8-io/ltr8-internet](https://github.com/ltr8-io/ltr8-internet). The documentation of the ltr8
-libraries is published at https://ltr8.io.
+[ltr8-io/ltr8-internet](https://github.com/ltr8-io/ltr8-internet). The documentation of the
+ltr8 libraries is published at https://ltr8.io. Nothing is released.
 
-The library is not written yet, and nothing is released.
+## Use
+
+```go
+import internet "ltr8.io/internet"
+
+a, err := internet.ParseIPv6("2001:DB8::1")           // a netip.Addr
+n, err := internet.ParseIPv4Network("10.1.2.3/8")     // a netip.Prefix; the host bits are kept
+name, err := internet.ParseHostName("Bücher.Example")
+name.Unicode()                                        // "bücher.example"
+name.ASCII()                                          // "xn--bcher-kva.example"
+hp, err := internet.ParseHostPort("[::1]:8080")
+m, err := internet.ParseMailbox("user@example.com")
+r, err := internet.ParseIRI("https://example.org/a?b#c")
+t, err := internet.ParseURITemplate("/users{/id}{?q,page}")
+out, err := t.ExpandMap(map[string]internet.Value{"id": internet.StringValue("a b")})
+```
+
+Each read has a `Valid` form that allocates nothing for an address, a network, an EUI, an ASCII
+host name and a template. A parser holds the read to options: `NewIPv4Parser(AddressOptions{Within:
+...})`, `NewIPv4NetworkParser`, `NewHostNameParser`, `NewHostPortParser`, `NewMailboxParser`,
+`NewURIParser`, `NewIRIParser`, `NewURITemplateParser`. Each has `Parse`, `Valid`, `Violation`,
+`Options` and `Equal`. Options are a struct, with a pointer where zero is a value of its own and a
+nil list for none; an option that admits nothing is refused with an `*OptionError`.
+
+An address is a `net/netip.Addr` and a network a `net/netip.Prefix`, the host's own types. An EUI is
+a `[6]byte` or a `[8]byte`. A host name, a host, a host and port, a mailbox, a reference and a
+template are types of the package, since the standard library has none that holds them exactly.
+
+### Errors
+
+A read refuses with a typed error: `*AddressParseError`, `*NetworkParseError`, `*EUIParseError`,
+`*HostParseError`, `*HostPortParseError`, `*PunycodeError`, `*IRIParseError`, `*MailboxParseError`
+or `*URITemplateParseError`. Each has a `Reason`, the stable code the hub's suite names, and an
+`Index`, the byte of the text where it goes wrong, or -1. The suite counts code points, and this
+port counts bytes: the two agree on ASCII. A text refused by an option is refused with the
+`*...ConstraintError` of its type, which names the `Constraint` and has no index. An error holds
+nothing of the text: `%v`, `%+v`, `%#v` and `encoding/json` show a reason and an index and no
+character of it.
+
+### Zero values
+
+The zero `HostName`, `Host`, `HostPort` and `Mailbox` are no value: they are empty, `IsZero` says
+so, and `MarshalText` answers `ErrZero`. The zero `IRI` and the zero `URITemplate` are the empty
+reference and the empty template, which are values. A zero parser is the parser of no option. A
+zero `Value` is the empty string, which is defined.
+
+### Text and JSON
+
+A value that holds a text implements `MarshalText` and `UnmarshalText`, which changes nothing where
+it refuses. What it reads to differs by type. A reference and a template are read to the default
+length, which is judged before the text is copied. A host name, a host, a host and port and a
+mailbox have no total length by default, so the text is copied once, to a `string`, and read as long
+as it is, and a refusal keeps nothing: a mailbox of 10,485,763 octets was refused with
+`DOMAIN_TOO_LONG` after its labels were read, and allocated 10,493,976 B. An address, a network and
+an EUI are bounded by their forms. A parser and a `Value` answer `ErrNoText`, so that
+`encoding/json` does not write them as `{}`. Under `encoding/json/v2` (Go 1.27), `null` sets a value
+to its zero, a lone surrogate or an octet that is no UTF-8 is refused before the library is asked,
+and a refusal is wrapped in a `*json.SemanticError`; `TestJSONV2` holds each.
+
+### What the host's parsers read
+
+Each of these was run, on Go 1.27.5. `netip.ParseAddr` takes a zone (`fe80::1%eth0`), which is no
+part of an address here. `net.ParseMAC` takes the dotted form `0000.5e00.5301` and addresses of 20
+octets, which RFC 9542 does not write. `net.SplitHostPort` takes `a_b!:80`, a host that is no name.
+`net/url.Parse` takes `http://a_b!/p q` and writes the space as `%20`, and `net/mail.ParseAddress`
+reads a display name. This library hands none of its reads to them. `netip` is used for the value.
+
+## Host names
+
+A name is judged by IDNA2008 (RFC 5890 to 5893): a label of ASCII is letters, digits and hyphens, an
+A-label (`xn--`) is decoded and must be the A-label of a valid U-label, and a U-label is judged by
+RFC 5892's derived property of each code point, its contextual rules for each occurrence of one
+(RFC 5892 erratum 3312), and RFC 5893's six Bidi rules for a name that holds a right-to-left label.
+ASCII letters are folded to lower case and nothing else is mapped: UTS #46 is not applied.
+
+**The Unicode is the host's.** The port carries no Unicode table. `unicode` (the Go's own) gives
+General_Category, and ltr8-unicode-identifier-go gives NFKC_Casefold, Default_Ignorable_Code_Point,
+White_Space, Script, Joining_Type, Bidi_Class and Virama. A name that is valid under one version of
+Unicode may be refused under an older one, for a code point assigned between them. Go 1.26 has
+Unicode 15.0 and Go 1.27 has 17.0.
+
+**The dependency is pinned by a pseudo-version.** `go.mod` requires `ltr8.io/unicode-identifier`
+(the repository ltr8-io/ltr8-unicode-identifier-go) at `v0.0.0-20261215083704-7690c3e09ecf`, the
+commit of its pull request 4, which mends its normalization of text with an octet that is part of no
+character. That commit is not released or tagged. The module path `ltr8.io` is served by go-import
+tags, and CI fetches the library from its repository with
+`GOPRIVATE=github.com/ltr8-io/*,ltr8.io/*`, never from a proxy. It moves to its released version
+before this port is released. That library brings `golang.org/x/text` in, for normalization. This
+package imports it nowhere, and the sources, the tests and a test of the imports say so; it reaches
+it only through that library.
+
+## Lengths
+
+A text past a length is refused before any byte of it is read, with a constraint error that names
+`MaxLength` and has no index. The lengths are in octets of UTF-8.
+
+| Type | Default | Upper bound | Whose |
+|---|---|---|---|
+| URI, IRI and URI Template | 8,192 | 65,536 | the library's |
+| Mailbox, with `AllowDotAtomDomain` | 1,024 | 8,192 | the library's |
+
+The default is above the 8,000 octets that RFC 9110 section 4.1 asks every recipient to take. A
+text longer than the upper bound is work for a parser of one's own. To raise the default:
+
+```go
+n := 65536
+p, err := internet.NewURIParser(internet.IRIOptions{MaxLength: &n})
+```
+
+Nothing else has an option: a host name is refused past RFC 1035's 253 octets and 63 a label, but
+only after its labels are read (Cost), an address, a network and an EUI are bounded by their
+formats, a host and port by the two, a mailbox without a dot-atom domain by RFC 5321's 64 octets of
+a local part and its domain, judged the same way, and Punycode is held to 256 octets read and
+written (`MaxPunycodeLength`), the library's own limit. A writer is not limited: `Expand` writes as
+long a text as its values make it, and a caller who expands a large value is the one who holds it.
+
+## Cost
+
+Measured on an Apple M-series machine, Go 1.27.5, one thread, one read of each text. Times are no
+promise. `LTR8_COST=1 go test -run 'TestCostReport|TestNoTextIsDearer' -v` prints them.
+
+**A host name has no bound on its cost but the text's length.** The contract judges `NAME_TOO_LONG`
+after the labels, so every label of a name of any length is read, and a name has no maximum length
+here. This reaches `ParseHostName`, `ParseHost`, `ParseHostPort`, `UnmarshalText` of each and
+`encoding/json`, and `ParseMailbox`, whose domain is read as a host name before `DOMAIN_TOO_LONG` is
+judged: a 1 MB domain of A-labels is read in the time of the table, with or without
+`AllowInternationalized`. A mailbox with `AllowDotAtomDomain` is bounded at 1,024 octets by default.
+Cost grows with the text, linearly, and a caller who takes a name from a source that is not bounded
+bounds it first. Reading a megabyte of labels takes:
+
+| Name | Time per MB | Allocated, a multiple of the name |
+|---|---|---|
+| A-labels of 56 of 한, 63 octets: the dearest by time | 630 ms | 94 times |
+| A-labels of 29 of 한, 36 octets | 570 ms | 105 times |
+| labels of one character, `é`: the dearest by memory | 430 ms | 489 times |
+| A-labels of 30 `é`, 36 octets | 420 ms | 67 times |
+| U-labels of 56 of 한, 168 octets | 260 ms | 39 times |
+| U-labels of 40 `é`, 80 octets | 250 ms | 38 times |
+| labels of 30 Arabic letters, 60 octets | 130 ms | 20 times |
+| labels of Katakana middle dot and a hiragana, 6 octets | 105 ms | 45 times |
+
+한 is a syllable with a final consonant. A syllable without one, such as 가, is cheaper, at 74, 83 and
+31 times in the same three rows. The times were taken on a machine under load (a load average of
+about 95), once each, and are about half as long again as on an idle one; the order and the
+allocations are what to take from the table.
+
+`Valid` and `Parse` cost the same to within the copy of the text that `Parse` keeps: each label is
+judged once, and a label of a right-to-left name is judged again for the Bidi rule only. An 8 MB
+name costs eight times a megabyte, and its GC adds to that on a small machine. The cost is the
+normalization of a label, `NFKC_Casefold`, which ltr8-unicode-identifier asks of
+`golang.org/x/text`: about three quarters of the time. A label of ASCII allocates nothing in
+`Valid`.
+
+`TestNoTextIsDearerThanTheCeiling` is the search. It builds names from a sample of the code points
+that a label may hold, with labels of 1 to 59 of each and the longest that is read, as U-labels and
+as A-labels, and reads each through each read that takes a name. It asserts, always, that none
+allocates more than 700 bytes an octet, which is exact. With `LTR8_COST=1` it samples every 61st
+code point, where it otherwise takes every 1,499th, and asserts that none takes more than 2
+microseconds an octet, and it logs the dearest by bytes and by time. A clock is no part of a test
+that runs everywhere. It does not prove that no dearer text exists.
+
+The other reads, measured at their greatest length (`TestCostReport`):
+
+| Dearest text | Time per MB | Memory, as a multiple of the text |
+|---|---|---|
+| a URI of 65,536 octets of `?` in a query | 5.7 ms | none for `Valid`, the text once for `Parse` |
+| a URI of 65,536 octets of `:` | 4.9 ms | as above |
+| a template of 65,536 octets | 3.2 ms | as above |
+| a dot-atom mailbox of 8,192 octets (`AllowDotAtomDomain`) | 1.3 to 1.7 ms | as above |
+| Punycode of 256 octets | 3 microseconds a read | 6 times |
+
+The writer of an expansion is not limited: one 2 MB value of a two-octet character expands to 6 MB
+in 9 ms and allocates about 19 times the value.
+
+## Standards read
+
+RFC 3986 and 3987 (URI, IRI), RFC 4291, 4632, 5952 and 3986 section 3.2.2 (addresses), RFC 9542
+(EUI), RFC 1035 and 1123 (host names), RFC 5890 to 5894 (IDNA2008) and RFC 3492 (Punycode), RFC
+5321, 5322, 6531 and 6532 (mailboxes), RFC 9110 section 4.1 (lengths) and RFC 6570 (URI Templates),
+with the errata of RFC 3986 5428, RFC 4291 6596, RFC 3492 265, RFC 5892 3312, RFC 5890 4823 and
+4824, and RFC 6570 6937. The hub's conformance suite, at the commit `scripts/fetch-references.sh`
+pins, holds the answers they leave open.
+
+
+## Requirements
+
+Go 1.26 or later. The module's one dependency is ltr8-unicode-identifier-go.
+
+## Building
+
+```sh
+./scripts/fetch-references.sh    # the conformance suite the tests read, from the hub
+test -z "$(gofmt -l .)"
+go mod tidy -diff
+go vet ./...
+go test ./...
+go test -race -run 'TestShared' .
+go test -run '^$' -fuzz FuzzRead -fuzztime 30s -fuzzminimizetime 10x .
+GOARCH=386 go test ./...         # where an int has 32 bits; it runs on x86 alone
+```
+
+## Issues and contributions
+
+Every port of the project answers the same questions, and the same version number means the same
+answers in each, but for the
+[differences the hub lists](https://github.com/ltr8-io/ltr8-internet/blob/main/docs/differences.md).
+
+A problem with this library, or with the project, is reported at the hub's
+[issues](https://github.com/ltr8-io/ltr8-internet/issues), whichever port it concerns. Pull requests
+are not accepted here: the ports must answer alike, so a change is made by the project across every
+port at once, from an issue at the hub, which a pull request to one port cannot do. The hub's
+[CONTRIBUTING.md](https://github.com/ltr8-io/ltr8-internet/blob/main/CONTRIBUTING.md) gives the
+policy in full.
 
 ## Licence
 
-Apache-2.0. See [`LICENSE`](LICENSE).
+Copyright (c) 2026, [Litterat Pty Ltd](https://litterat.io).
+
+Apache License 2.0; see [LICENSE](LICENSE).

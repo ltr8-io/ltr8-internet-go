@@ -1,0 +1,200 @@
+package internet
+
+import "unicode/utf8"
+
+// noChar stands for an octet that is part of no UTF-8 character. No format admits it, as none
+// admits a lone surrogate.
+const noChar rune = -1
+
+// decode is the character at i and its size in bytes. An octet of no character is noChar, of
+// size 1, and so is a continuation octet that no lead octet owns. A real U+FFFD is of size 3.
+func decode(s string, i int) (rune, int) {
+	r, n := utf8.DecodeRuneInString(s[i:])
+	if r == utf8.RuneError && n <= 1 {
+		return noChar, 1
+	}
+	return r, n
+}
+
+func isDigit(c byte) bool { return '0' <= c && c <= '9' }
+
+func isALPHA(c byte) bool { return 'a' <= c|0x20 && c|0x20 <= 'z' }
+
+func hexValue(c byte) int {
+	switch {
+	case '0' <= c && c <= '9':
+		return int(c - '0')
+	case 'a' <= c && c <= 'f':
+		return int(c-'a') + 10
+	case 'A' <= c && c <= 'F':
+		return int(c-'A') + 10
+	}
+	return -1
+}
+
+// scanIPv4 reads a dotted quad that fills s.
+func scanIPv4(s string) ([4]byte, refusal) {
+	var out [4]byte
+	i := 0
+	for part := 0; part < 4; part++ {
+		if i == len(s) {
+			return out, refusal{ReasonUnexpectedEnd, len(s)}
+		}
+		if !isDigit(s[i]) {
+			return out, refusal{ReasonUnexpectedCharacter, i}
+		}
+		v := int(s[i] - '0')
+		i++
+		if v == 0 && i < len(s) && isDigit(s[i]) {
+			return out, refusal{ReasonLeadingZero, i}
+		}
+		for i < len(s) && isDigit(s[i]) {
+			v = v*10 + int(s[i]-'0')
+			if v > 255 {
+				return out, refusal{ReasonOctetAbove255, i}
+			}
+			i++
+		}
+		out[part] = byte(v)
+		if part == 3 {
+			break
+		}
+		if i == len(s) {
+			return out, refusal{ReasonUnexpectedEnd, len(s)}
+		}
+		if s[i] != '.' {
+			return out, refusal{ReasonUnexpectedCharacter, i}
+		}
+		i++
+	}
+	if i < len(s) {
+		if s[i] == '.' {
+			return out, refusal{ReasonOctetCount, i}
+		}
+		return out, refusal{ReasonUnexpectedCharacter, i}
+	}
+	return out, refusal{}
+}
+
+// scanIPv6 reads RFC 4291 section 2.2's text forms that fill s.
+func scanIPv6(s string) ([16]byte, refusal) {
+	var groups [8]uint16
+	n := 0    // groups read
+	gap := -1 // the number of groups before a "::"
+	i := 0
+	var out [16]byte
+	if len(s) == 0 {
+		return out, refusal{ReasonUnexpectedEnd, 0}
+	}
+	if s[0] == ':' {
+		if len(s) == 1 {
+			return out, refusal{ReasonUnexpectedEnd, 1}
+		}
+		if s[1] != ':' {
+			return out, refusal{ReasonUnexpectedCharacter, 1}
+		}
+		gap = 0
+		i = 2
+	}
+	for i < len(s) {
+		// A group, or the first dec-octet of a dotted quad, which is read as a group until its dot.
+		// A place for it is judged before its character: none is left after eight groups, or after
+		// seven and a "::".
+		if n == 8 || gap >= 0 && n == 7 {
+			return out, refusal{ReasonGroupCount, i}
+		}
+		start := i
+		v, digits := 0, 0
+		for i < len(s) && hexValue(s[i]) >= 0 {
+			if digits == 4 {
+				return out, refusal{ReasonGroupTooLong, i}
+			}
+			v = v<<4 | hexValue(s[i])
+			digits++
+			i++
+		}
+		if digits == 0 {
+			if i < len(s) {
+				return out, refusal{ReasonUnexpectedCharacter, i}
+			}
+			return out, refusal{ReasonUnexpectedEnd, len(s)}
+		}
+		if i < len(s) && s[i] == '.' {
+			room := 6
+			if n > room || gap < 0 && n != room {
+				return out, refusal{ReasonGroupCount, i}
+			}
+			if gap >= 0 && n > 5 {
+				return out, refusal{ReasonGroupCount, i}
+			}
+			for j := start; j < i; j++ {
+				if !isDigit(s[j]) {
+					return out, refusal{ReasonUnexpectedCharacter, i}
+				}
+			}
+			quad, r := scanIPv4(s[start:])
+			if r.reason != "" {
+				// A refusal of the first dec-octet, which was read as a group, is at its dot.
+				if start+r.index < i {
+					return out, refusal{r.reason, i}
+				}
+				return out, refusal{r.reason, start + r.index}
+			}
+			groups[n] = uint16(quad[0])<<8 | uint16(quad[1])
+			groups[n+1] = uint16(quad[2])<<8 | uint16(quad[3])
+			n += 2
+			i = len(s)
+			break
+		}
+		if n == 8 || gap >= 0 && n == 7 {
+			return out, refusal{ReasonGroupCount, start}
+		}
+		groups[n] = uint16(v)
+		n++
+		if i == len(s) {
+			break
+		}
+		if s[i] != ':' {
+			return out, refusal{ReasonUnexpectedCharacter, i}
+		}
+		// A group with no room for another, or for the zero groups of a "::". A second "::" is
+		// found first, where it stands.
+		if n == 8 || gap >= 0 && n == 7 {
+			if gap >= 0 && i+1 < len(s) && s[i+1] == ':' {
+				return out, refusal{ReasonSecondCompression, i + 1}
+			}
+			return out, refusal{ReasonGroupCount, i}
+		}
+		i++
+		if i == len(s) {
+			return out, refusal{ReasonUnexpectedEnd, len(s)}
+		}
+		if s[i] == ':' {
+			if gap >= 0 {
+				return out, refusal{ReasonSecondCompression, i}
+			}
+			if n > 7 {
+				return out, refusal{ReasonGroupCount, i - 1}
+			}
+			gap = n
+			i++
+		}
+	}
+	switch {
+	case gap < 0 && n < 8:
+		return out, refusal{ReasonUnexpectedEnd, len(s)}
+	case gap >= 0 && n > 7:
+		return out, refusal{ReasonGroupCount, len(s)}
+	}
+	var full [8]uint16
+	if gap < 0 {
+		full = groups
+	} else {
+		copy(full[:gap], groups[:gap])
+		copy(full[8-(n-gap):], groups[gap:n])
+	}
+	for k, g := range full {
+		out[2*k], out[2*k+1] = byte(g>>8), byte(g)
+	}
+	return out, refusal{}
+}

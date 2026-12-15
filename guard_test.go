@@ -1,0 +1,61 @@
+//go:build darwin || linux
+
+package internet_test
+
+import (
+	"runtime/debug"
+	"syscall"
+	"testing"
+	"unsafe"
+
+	internet "ltr8.io/internet"
+)
+
+// guardedText answers a text of n bytes, none of which can be read: they are in memory that a read
+// faults on. A string's length is in its header, so a judgement by the length alone reads nothing.
+func guardedText(t *testing.T, n int) string {
+	t.Helper()
+	page := syscall.Getpagesize()
+	mem, err := syscall.Mmap(-1, 0, (n+page-1)/page*page, syscall.PROT_NONE, syscall.MAP_ANON|syscall.MAP_PRIVATE)
+	if err != nil {
+		t.Fatalf("no memory to map: %v", err)
+	}
+	t.Cleanup(func() { _ = syscall.Munmap(mem) })
+	return unsafe.String(&mem[0], n)
+}
+
+// The length is judged before any byte of the text is read. Every text here is of memory that
+// faults, so a scan before the judgement is a failed test and no crash.
+func TestNoTextThatTheLengthRefusesIsRead(t *testing.T) {
+	debug.SetPanicOnFault(true)
+	t.Cleanup(func() { debug.SetPanicOnFault(false) })
+	small, large := 100, 65536
+	p1, _ := internet.NewURIParser(internet.IRIOptions{MaxLength: &small})
+	p2, _ := internet.NewIRIParser(internet.IRIOptions{MaxLength: &large})
+	tp, _ := internet.NewURITemplateParser(internet.URITemplateOptions{MaxLength: &small})
+	dot := true
+	mp, _ := internet.NewMailboxParser(internet.MailboxOptions{AllowDotAtomDomain: &dot})
+	for _, tc := range []struct {
+		name  string
+		n     int
+		parse func(string) error
+		valid func(string) bool
+	}{
+		{"ParseURI", 8193, func(s string) error { _, err := internet.ParseURI(s); return err }, internet.ValidURI},
+		{"ParseIRI", 8193, func(s string) error { _, err := internet.ParseIRI(s); return err }, internet.ValidIRI},
+		{"ParseURITemplate", 8193, func(s string) error { _, err := internet.ParseURITemplate(s); return err }, internet.ValidURITemplate},
+		{"URI parser, a maximum", 101, func(s string) error { _, err := p1.Parse(s); return err }, p1.Valid},
+		{"IRI parser, the upper bound", 65537, func(s string) error { _, err := p2.Parse(s); return err }, p2.Valid},
+		{"template parser, a maximum", 101, func(s string) error { _, err := tp.Parse(s); return err }, tp.Valid},
+		{"mailbox parser, dot-atom", 1025, func(s string) error { _, err := mp.Parse(s); return err }, mp.Valid},
+		{"mailbox parser, dot-atom, far", 100000, func(s string) error { _, err := mp.Parse(s); return err }, mp.Valid},
+	} {
+		text := guardedText(t, tc.n)
+		if err := tc.parse(text); err == nil {
+			t.Errorf("%s: a text over its length was read", tc.name)
+		}
+		if tc.valid(text) {
+			t.Errorf("%s: Valid admitted a text over its length", tc.name)
+		}
+	}
+}
