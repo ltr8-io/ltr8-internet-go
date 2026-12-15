@@ -210,12 +210,6 @@ func scanAuthority(s string, from, to int, iri bool, p *refParts) refusal {
 			return refusal{ReasonUnclosedIPLiteral, hostFrom}
 		}
 		close += hostFrom
-		if close+1 < to {
-			if s[close+1] != ':' {
-				return refusal{ReasonAfterIPLiteral, close + 1}
-			}
-			portAt = close + 1
-		}
 		inner := s[hostFrom+1 : close]
 		if len(inner) > 0 && (inner[0] == 'v' || inner[0] == 'V') {
 			if !isIPFuture(inner) {
@@ -227,6 +221,13 @@ func scanAuthority(s string, from, to int, iri bool, p *refParts) refusal {
 				return refusal{ReasonIPv6Address, hostFrom + 1}
 			}
 			p.kind = hostIPv6
+		}
+		// The literal is the host and is judged first; what follows its "]" is judged after.
+		if close+1 < to {
+			if s[close+1] != ':' {
+				return refusal{ReasonAfterIPLiteral, close + 1}
+			}
+			portAt = close + 1
 		}
 		p.hostStart, p.hostEnd = hostFrom+1, close
 	} else {

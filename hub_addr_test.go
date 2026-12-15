@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"net/netip"
 	"reflect"
 	"strings"
@@ -37,10 +38,13 @@ func optInt(c suiteCase, key string) (*int, error) {
 	if !ok {
 		return nil, nil
 	}
-	var n int
-	if err := json.Unmarshal(raw, &n); err != nil {
+	var wide int64
+	if err := json.Unmarshal(raw, &wide); err != nil {
 		return nil, err
 	}
+	// The suite's numbers reach 2^53 - 1, which a 32-bit int does not hold. One that it does not
+	// hold is as far past every bound as the greatest int is, so the parser refuses it alike.
+	n := int(max(math.MinInt, min(math.MaxInt, wide)))
 	return &n, nil
 }
 

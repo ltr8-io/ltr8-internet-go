@@ -115,6 +115,8 @@ Each is easy to break silently; the test that holds it is named.
 - **No refusal shows the text, and its message is held whole** (`TestNoRefusalShowsTheText`,
   `TestMessages`). A host and port unwraps to the host's refusal (`TestHostPortUnwraps`).
 - **An octet that is no UTF-8 is a character no format admits** (`TestOctetsThatAreNoUTF8`).
+- **A text of two faults is refused for the first the reads find**: the literal of a host before
+  what follows its `]`, and a second `::` before a group count (`TestTheFirstFaultOfATextOfTwo`).
 - **A value holds its own copy and no more than its text** (`TestValuesAreCopies`,
   `TestKeptValuesHoldNoLargerText`, `TestKeptValueSizes`), and an index counts from the start of the
   slice read (`TestIndexOfASlice`).

@@ -389,3 +389,40 @@ func TestReadmeLengths(t *testing.T) {
 		t.Error("the README does not state Punycode's 256")
 	}
 }
+
+// Where a text has two faults, the order of the reads decides which is told. The suite states one
+// fault in each text, and these texts hold two.
+func TestTheFirstFaultOfATextOfTwo(t *testing.T) {
+	for _, tc := range []struct {
+		text   string
+		reason internet.Reason
+		index  int
+	}{
+		{"1:2:3:4:5:6::7::9", internet.ReasonSecondCompression, 15},
+		{"1:2:3:44:5:6:7::\u03c2", internet.ReasonGroupCount, 16},
+		{"1:2:3:4:5:6:7:8:9", internet.ReasonGroupCount, 15},
+	} {
+		_, err := internet.ParseIPv6(tc.text)
+		var ae *internet.AddressParseError
+		if !errors.As(err, &ae) || ae.Reason != tc.reason || ae.Index != tc.index {
+			t.Errorf("%+q: %v, want %s at %d", tc.text, err, tc.reason, tc.index)
+		}
+	}
+	// The IP literal of a host is judged before what follows its "]".
+	for _, tc := range []struct {
+		text   string
+		reason internet.Reason
+		index  int
+	}{
+		{"//[:!11]]a", internet.ReasonIPv6Address, 3},
+		{"s://u@[:]]:1/p", internet.ReasonIPv6Address, 7},
+		{"//[vg-a]-", internet.ReasonIPFuture, 3},
+		{"//[::1]x", internet.ReasonAfterIPLiteral, 7},
+	} {
+		_, err := internet.ParseURI(tc.text)
+		var ie *internet.IRIParseError
+		if !errors.As(err, &ie) || ie.Reason != tc.reason || ie.Index != tc.index {
+			t.Errorf("%+q: %v, want %s at %d", tc.text, err, tc.reason, tc.index)
+		}
+	}
+}

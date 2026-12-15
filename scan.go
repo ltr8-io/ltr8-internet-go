@@ -100,6 +100,11 @@ func scanIPv6(s string) ([16]byte, refusal) {
 	}
 	for i < len(s) {
 		// A group, or the first dec-octet of a dotted quad, which is read as a group until its dot.
+		// A place for it is judged before its character: none is left after eight groups, or after
+		// seven and a "::".
+		if n == 8 || gap >= 0 && n == 7 {
+			return out, refusal{ReasonGroupCount, i}
+		}
 		start := i
 		v, digits := 0, 0
 		for i < len(s) && hexValue(s[i]) >= 0 {
@@ -149,8 +154,12 @@ func scanIPv6(s string) ([16]byte, refusal) {
 		if s[i] != ':' {
 			return out, refusal{ReasonUnexpectedCharacter, i}
 		}
-		// A group with no room for another, or for the zero groups of a "::".
+		// A group with no room for another, or for the zero groups of a "::". A second "::" is
+		// found first, where it stands.
 		if n == 8 || gap >= 0 && n == 7 {
+			if gap >= 0 && i+1 < len(s) && s[i+1] == ':' {
+				return out, refusal{ReasonSecondCompression, i + 1}
+			}
 			return out, refusal{ReasonGroupCount, i}
 		}
 		i++
