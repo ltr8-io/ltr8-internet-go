@@ -1,0 +1,188 @@
+package internet
+
+import "unicode/utf8"
+
+// noChar stands for an octet that is part of no UTF-8 character. No format admits it, as none
+// admits a lone surrogate.
+const noChar rune = -1
+
+// decode is the character at i and its size in bytes. An octet of no character is noChar, of
+// size 1, and so is a continuation octet that no lead octet owns. A real U+FFFD is of size 3.
+func decode(s string, i int) (rune, int) {
+	r, n := utf8.DecodeRuneInString(s[i:])
+	if r == utf8.RuneError && n <= 1 {
+		return noChar, 1
+	}
+	return r, n
+}
+
+func isDigit(c byte) bool { return '0' <= c && c <= '9' }
+
+func isALPHA(c byte) bool { return 'a' <= c|0x20 && c|0x20 <= 'z' }
+
+func hexValue(c byte) int {
+	switch {
+	case '0' <= c && c <= '9':
+		return int(c - '0')
+	case 'a' <= c && c <= 'f':
+		return int(c-'a') + 10
+	case 'A' <= c && c <= 'F':
+		return int(c-'A') + 10
+	}
+	return -1
+}
+
+// scanIPv4 reads a dotted quad that fills s.
+func scanIPv4(s string) ([4]byte, *refusal) {
+	var out [4]byte
+	i := 0
+	for part := 0; part < 4; part++ {
+		if i == len(s) {
+			return out, &refusal{UnexpectedEnd, len(s)}
+		}
+		if !isDigit(s[i]) {
+			return out, &refusal{UnexpectedCharacter, i}
+		}
+		v := int(s[i] - '0')
+		first := i
+		i++
+		if v == 0 && i < len(s) && isDigit(s[i]) {
+			return out, &refusal{LeadingZero, i}
+		}
+		for i < len(s) && isDigit(s[i]) {
+			v = v*10 + int(s[i]-'0')
+			if v > 255 {
+				return out, &refusal{OctetAbove255, i}
+			}
+			i++
+		}
+		_ = first
+		out[part] = byte(v)
+		if part == 3 {
+			break
+		}
+		if i == len(s) {
+			return out, &refusal{UnexpectedEnd, len(s)}
+		}
+		if s[i] != '.' {
+			return out, &refusal{UnexpectedCharacter, i}
+		}
+		i++
+	}
+	if i < len(s) {
+		if s[i] == '.' {
+			return out, &refusal{OctetCount, i}
+		}
+		return out, &refusal{UnexpectedCharacter, i}
+	}
+	return out, nil
+}
+
+// scanIPv6 reads RFC 4291 section 2.2's text forms that fill s.
+func scanIPv6(s string) ([16]byte, *refusal) {
+	var groups [8]uint16
+	n := 0    // groups read
+	gap := -1 // the number of groups before a "::"
+	i := 0
+	var out [16]byte
+	if len(s) == 0 {
+		return out, &refusal{UnexpectedEnd, 0}
+	}
+	if s[0] == ':' {
+		if len(s) == 1 {
+			return out, &refusal{UnexpectedEnd, 1}
+		}
+		if s[1] != ':' {
+			return out, &refusal{UnexpectedCharacter, 1}
+		}
+		gap = 0
+		i = 2
+	}
+	for i < len(s) {
+		// A group, or the first dec-octet of a dotted quad, which is read as a group until its dot.
+		start := i
+		v, digits := 0, 0
+		for i < len(s) && hexValue(s[i]) >= 0 {
+			if digits == 4 {
+				return out, &refusal{GroupTooLong, i}
+			}
+			v = v<<4 | hexValue(s[i])
+			digits++
+			i++
+		}
+		if digits == 0 {
+			if i < len(s) {
+				return out, &refusal{UnexpectedCharacter, i}
+			}
+			return out, &refusal{UnexpectedEnd, len(s)}
+		}
+		if i < len(s) && s[i] == '.' {
+			room := 6
+			if n > room || gap < 0 && n != room {
+				return out, &refusal{GroupCount, i}
+			}
+			if gap >= 0 && n > 5 {
+				return out, &refusal{GroupCount, i}
+			}
+			quad, r := scanIPv4(s[start:])
+			if r != nil {
+				// A refusal of the first dec-octet, which was read as a group, is at its dot.
+				if start+r.index < i {
+					return out, &refusal{r.reason, i}
+				}
+				return out, &refusal{r.reason, start + r.index}
+			}
+			groups[n] = uint16(quad[0])<<8 | uint16(quad[1])
+			groups[n+1] = uint16(quad[2])<<8 | uint16(quad[3])
+			n += 2
+			i = len(s)
+			break
+		}
+		if n == 8 || gap >= 0 && n == 7 {
+			return out, &refusal{GroupCount, start}
+		}
+		groups[n] = uint16(v)
+		n++
+		if i == len(s) {
+			break
+		}
+		if s[i] != ':' {
+			return out, &refusal{UnexpectedCharacter, i}
+		}
+		// A group with no room for another, or for the zero groups of a "::".
+		if n == 8 || gap >= 0 && n == 7 {
+			return out, &refusal{GroupCount, i}
+		}
+		i++
+		if i == len(s) {
+			return out, &refusal{UnexpectedEnd, len(s)}
+		}
+		if s[i] == ':' {
+			if gap >= 0 {
+				return out, &refusal{SecondCompression, i}
+			}
+			if n > 7 {
+				return out, &refusal{GroupCount, i - 1}
+			}
+			gap = n
+			i++
+		}
+	}
+	switch {
+	case gap < 0 && n < 8:
+		return out, &refusal{UnexpectedEnd, len(s)}
+	case gap >= 0 && n > 7:
+		return out, &refusal{GroupCount, len(s)}
+	}
+	var full [8]uint16
+	if gap < 0 {
+		full = groups
+	} else {
+		copy(full[:gap], groups[:gap])
+		copy(full[8-(n-gap):], groups[gap:n])
+	}
+	for k, g := range full {
+		out[2*k], out[2*k+1] = byte(g>>8), byte(g)
+	}
+	return out, nil
+}

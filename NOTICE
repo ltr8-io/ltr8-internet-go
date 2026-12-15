@@ -1,2 +1,11 @@
-ltr8-internet
+ltr8-internet-go
 Copyright (c) 2026, Litterat Pty Ltd.
+
+The ABNF productions that the grammars follow are quoted from RFC 3986, RFC 3987, RFC 4291, RFC
+5322, RFC 6531, RFC 6532 and RFC 6570, and the algorithms of RFC 3492 and RFC 5892 and the rule of
+RFC 5893 are implemented from them. Each is Copyright (c) the IETF Trust and the persons identified
+as the document authors, and is used under the IETF Trust's Legal Provisions Relating to IETF
+Documents.
+
+This library carries no table of Unicode and no Unicode data file. A host name is judged by the
+tables of the Go's own unicode package and by ltr8-unicode-identifier-go, which carries its own.
