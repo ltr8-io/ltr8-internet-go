@@ -63,17 +63,17 @@ func otherFamily(c suiteCase) bool {
 
 // The cases of the suite at the commit that scripts/fetch-references.sh pins, as the hub's README
 // counts them. A moved pin changes them, and shows here what it brings.
-var wantMarked = map[string]int{"lone_surrogates": 114, "octets": 1511, "NOT_UNICODE": 5, "TOO_LONG": 8,
+var wantMarked = map[string]int{"lone_surrogates": 114, "octets": 1539, "NOT_UNICODE": 5, "TOO_LONG": 8,
 	"PREFIX_OF_COMPOSITE": 20, "other_family_network": 14}
 
 const (
-	wantCasesTotal = 8597
+	wantCasesTotal = 8655
 	// wantSkipped is the cases that the declarations mark, a case that two of them mark counted
 	// once.
 	wantSkipped = 114
 	// wantOctets is the cases of the capability this port has, which the one read of a string
 	// serves. They are run, and their number is asserted.
-	wantOctets = 1511
+	wantOctets = 1539
 )
 
 type result struct {

@@ -141,18 +141,19 @@ bounds it first. Reading a megabyte of labels takes:
 
 | Name | Time per MB | Allocated, a multiple of the name |
 |---|---|---|
-| A-labels of 56 Hangul syllables, 63 octets: the dearest by time | 630 ms | 94 times |
-| A-labels of 29 Hangul syllables, 36 octets | 570 ms | 105 times |
+| A-labels of 56 of 한, 63 octets: the dearest by time | 630 ms | 94 times |
+| A-labels of 29 of 한, 36 octets | 570 ms | 105 times |
 | labels of one character, `é`: the dearest by memory | 430 ms | 489 times |
 | A-labels of 30 `é`, 36 octets | 420 ms | 67 times |
-| U-labels of 56 Hangul syllables, 168 octets | 260 ms | 39 times |
+| U-labels of 56 of 한, 168 octets | 260 ms | 39 times |
 | U-labels of 40 `é`, 80 octets | 250 ms | 38 times |
 | labels of 30 Arabic letters, 60 octets | 130 ms | 20 times |
 | labels of Katakana middle dot and a hiragana, 6 octets | 105 ms | 45 times |
 
-The times were taken on a machine under load (a load average of about 95), once each, and are
-about half as long again as on an idle one; the order and the allocations are what to take from the
-table.
+한 is a syllable with a final consonant. A syllable without one, such as 가, is cheaper, at 74, 83 and
+31 times in the same three rows. The times were taken on a machine under load (a load average of
+about 95), once each, and are about half as long again as on an idle one; the order and the
+allocations are what to take from the table.
 
 `Valid` and `Parse` cost the same to within the copy of the text that `Parse` keeps: each label is
 judged once, and a label of a right-to-left name is judged again for the Bidi rule only. An 8 MB
