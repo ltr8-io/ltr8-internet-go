@@ -77,6 +77,9 @@ func (r IRI) MarshalText() ([]byte, error) { return []byte(r.text), nil }
 // UnmarshalText reads an IRI reference, as ParseIRI does, which reads every URI reference too. It
 // changes nothing where it refuses.
 func (r *IRI) UnmarshalText(text []byte) error {
+	if len(text) > DefaultReferenceMaxLength {
+		return &IRIConstraintError{ConstraintMaxLength}
+	}
 	v, err := ParseIRI(string(text))
 	if err != nil {
 		return err
@@ -109,6 +112,9 @@ func (t URITemplate) MarshalText() ([]byte, error) { return []byte(t.text), nil 
 
 // UnmarshalText reads a template, as ParseURITemplate does. It changes nothing where it refuses.
 func (t *URITemplate) UnmarshalText(text []byte) error {
+	if len(text) > DefaultTemplateMaxLength {
+		return &URITemplateConstraintError{ConstraintMaxLength}
+	}
 	v, err := ParseURITemplate(string(text))
 	if err != nil {
 		return err

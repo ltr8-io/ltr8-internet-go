@@ -1,8 +1,6 @@
 package internet
 
 import (
-	"net/netip"
-	"slices"
 	"strconv"
 	"strings"
 )
@@ -88,10 +86,6 @@ func scanHostPort(text string) (HostPort, hostPortFault) {
 			return HostPort{}, hostPortFault{refusal{ReasonHostTooLong, -1}, r}
 		}
 		return HostPort{}, hostPortFault{refusal{ReasonHost, r.index}, r}
-	}
-	// A host that is an IPv6 address is bracketed alone.
-	if host.addr.Is6() && !strings.HasPrefix(text, "[") {
-		return HostPort{}, hostPortFault{refusal: refusal{ReasonUnbracketedIPv6, strings.IndexByte(text, ':')}}
 	}
 	out := HostPort{host: host}
 	if portAt < 0 || portAt == len(text) {
@@ -261,6 +255,3 @@ func (p HostPortParser) Parse(text string) (HostPort, error) {
 
 // Valid reports whether the parser reads text.
 func (p HostPortParser) Valid(text string) bool { _, err := p.Parse(text); return err == nil }
-
-var _ = slices.Equal[[]int]
-var _ netip.Addr

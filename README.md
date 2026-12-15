@@ -11,7 +11,7 @@ It is the Go port of the ltr8-internet project, one library in several languages
 ## Use
 
 ```go
-import internet "github.com/ltr8-io/ltr8-internet-go"
+import internet "ltr8.io/internet"
 
 a, err := internet.ParseIPv6("2001:DB8::1")           // a netip.Addr
 n, err := internet.ParseIPv4Network("10.1.2.3/8")     // a netip.Prefix; the host bits are kept
@@ -84,11 +84,14 @@ White_Space, Script, Joining_Type, Bidi_Class and Virama. A name that is valid u
 Unicode may be refused under an older one, for a code point assigned between them. Go 1.26 has
 Unicode 15.0 and Go 1.27 has 17.0.
 
-**The dependency is pinned by a pseudo-version.** `go.mod` requires ltr8-unicode-identifier-go at
-`v0.0.0-20261215060704-7784ab3bcfd1`, its `main` at the merge of its first implementation, which is
-not yet released or tagged. CI fetches it from its repository with `GOPRIVATE=github.com/ltr8-io/*`
-and never from a proxy. It moves to its released version before this port is released. That library
-brings `golang.org/x/text` in; this one never asks it for a form.
+**The dependency is pinned by a pseudo-version.** `go.mod` requires `ltr8.io/unicode-identifier`
+(the repository ltr8-io/ltr8-unicode-identifier-go) at `v0.0.0-20261215080232-1be76a3b33eb`, its
+`main` at the commit that moved it to that module path, which is not yet released or tagged. The
+module path `ltr8.io` is served by go-import tags, and CI fetches the library from its repository
+with `GOPRIVATE=github.com/ltr8-io/*,ltr8.io/*`, never from a proxy. It moves to its released
+version before this port is released. That library brings `golang.org/x/text` in, for normalization.
+This package imports it nowhere, and the sources, the tests and a test of the imports say so; it
+reaches it only through that library.
 
 ## Lengths
 
@@ -117,22 +120,52 @@ the one who holds it.
 
 ## Cost
 
-Measured by `LTR8_COST=1 go test -run TestCostSearch -v` on an Apple M-series machine, Go 1.27.5,
-over the texts that each read admits at its greatest, one read of each text, counting what the read
-allocates. Times are of one thread and are no promise.
+Measured on an Apple M-series machine, Go 1.27.5, one thread, one read of each text. Times are no
+promise. `LTR8_COST=1 go test -run 'TestCostReport|TestNoTextIsDearer' -v` prints them.
+
+**A host name has no bound on its cost but the text's length.** The contract judges `NAME_TOO_LONG`
+after the labels, so every label of a name of any length is read, and a name has no maximum length
+here. This reaches `ParseHostName`, `ParseHost`, `ParseHostPort`, `UnmarshalText` and
+`encoding/json`,
+and `ParseMailbox` with `AllowInternationalized`, whose domain has no total length. Cost grows with
+the text, linearly, and a caller who takes a name from a source that is not bounded
+bounds it first. Reading a megabyte of labels takes:
+
+| Name | Time per MB | Allocated, a multiple of the name |
+|---|---|---|
+| labels of one character, `é`: the dearest found | 215 ms | 504 times |
+| A-labels of 30 `é` | 225 ms | 67 times |
+| A-labels of one `é` (`xn--9ca`) | 83 ms | 184 times |
+| U-labels of 40 `é` | 135 ms | 39 times |
+| labels of Katakana middle dot and a hiragana | 65 ms | 52 times |
+| labels of 30 Arabic letters | 75 ms | 21 times |
+
+`Valid` and `Parse` cost the same to within the copy of the text that `Parse` keeps: each label is
+judged once, and a label of a right-to-left name is judged again for the Bidi rule only. An 8 MB
+name
+costs eight times a megabyte, and its GC adds to that on a small machine. The cost is the
+normalization of a label, `NFKC_Casefold`, which ltr8-unicode-identifier-go asks of
+`golang.org/x/text`:
+about three quarters of the time. A label of ASCII allocates nothing in `Valid`.
+
+`TestNoTextIsDearerThanTheCeiling` is the search: it builds names from a sample of the code points
+that a label may hold (every 61st with `LTR8_COST=1`, every 1,499th without), with labels of 1 to 59
+of each, as U-labels and as A-labels, and reads each through each read that takes a name. It asserts
+that none allocates more than 700 bytes an octet, or takes more than 2 microseconds an octet. It
+does not prove that no dearer text exists.
+
+The other reads, measured at their greatest length (`TestCostReport`):
 
 | Dearest text | Time per MB | Memory, as a multiple of the text |
 |---|---|---|
 | a URI of 65,536 octets of `?` in a query | 5.7 ms | none for `Valid`, the text once for `Parse` |
 | a URI of 65,536 octets of `:` | 4.9 ms | as above |
 | a template of 65,536 octets | 3.2 ms | as above |
-| a mailbox of 8,192 octets | 1.3 to 1.7 ms | as above |
-| a host name of U-labels, 412 octets | 250 ms | 594 times (245 KB per name) |
-| a host name of Arabic labels, 412 octets | 167 ms | 33 times |
+| a dot-atom mailbox of 8,192 octets (`AllowDotAtomDomain`) | 1.3 to 1.7 ms | as above |
+| Punycode of 256 octets | 3 microseconds a read | 6 times |
 
-A host name is the dearest read per octet, and it is bounded at 253 octets of ASCII, so a name costs
-at most about 105 microseconds. The writer of an expansion is not limited: one 2 MB value of a
-two-octet character expands to 6 MB in 9 ms and allocates about 19 times the value.
+The writer of an expansion is not limited: one 2 MB value of a two-octet character expands to 6 MB
+in 9 ms and allocates about 19 times the value.
 
 ## Standards read
 
@@ -142,7 +175,6 @@ RFC 3986 and 3987 (URI, IRI), RFC 4291, 4632, 5952 and 3986 section 3.2.2 (addre
 with the errata of RFC 3986 5428, RFC 4291 6596, RFC 3492 265, RFC 5892 3312, RFC 5890 4823 and
 4824, and RFC 6570 6937. The hub's conformance suite, at the commit `scripts/fetch-references.sh`
 pins, holds the answers they leave open.
-
 
 
 ## Requirements
@@ -157,6 +189,7 @@ test -z "$(gofmt -l .)"
 go mod tidy -diff
 go vet ./...
 go test ./...
+go test -race -run 'TestShared' .
 go test -run '^$' -fuzz FuzzRead -fuzztime 30s -fuzzminimizetime 10x .
 GOARCH=386 go test ./...         # where an int has 32 bits; it runs on x86 alone
 ```

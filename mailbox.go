@@ -28,6 +28,9 @@ func scanAtoms(s string, i int, international, domain bool) (int, refusal) {
 		switch {
 		case c == '@':
 			if afterDot {
+				if domain {
+					return i, refusal{ReasonSecondAt, i}
+				}
 				return i, refusal{ReasonEmptyAtom, i}
 			}
 			return i, refusal{}
@@ -43,7 +46,7 @@ func scanAtoms(s string, i int, international, domain bool) (int, refusal) {
 			i++
 		case c >= 0x80 && international:
 			r, n := decode(s, i)
-			if r == noChar || 0xd800 <= r && r <= 0xdfff {
+			if r == noChar {
 				return i, refusal{ReasonCharacter, i}
 			}
 			atoms++

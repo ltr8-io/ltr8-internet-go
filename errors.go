@@ -212,7 +212,8 @@ func (e *URITemplateParseError) Error() string {
 }
 
 // A HostPortParseError is the refusal of a text read as a host and a port. For every reason but
-// HostReason and HostTooLong it holds no host's refusal; for those two, Unwrap gives the host's.
+// ReasonHost and ReasonHostTooLong it holds no host's refusal; for those two, Unwrap gives the
+// host's.
 type HostPortParseError struct {
 	Reason Reason
 	Index  int
@@ -224,7 +225,8 @@ func (e *HostPortParseError) Error() string {
 	return refusal{e.Reason, e.Index}.message("internet: host and port")
 }
 
-// Unwrap is the host's refusal where the reason is HostReason or HostTooLong, and nil otherwise.
+// Unwrap is the host's refusal where the reason is ReasonHost or ReasonHostTooLong, and nil
+// otherwise.
 func (e *HostPortParseError) Unwrap() error {
 	if e.cause == nil {
 		return nil

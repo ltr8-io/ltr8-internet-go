@@ -44,7 +44,6 @@ func scanIPv4(s string) ([4]byte, refusal) {
 			return out, refusal{ReasonUnexpectedCharacter, i}
 		}
 		v := int(s[i] - '0')
-		first := i
 		i++
 		if v == 0 && i < len(s) && isDigit(s[i]) {
 			return out, refusal{ReasonLeadingZero, i}
@@ -56,7 +55,6 @@ func scanIPv4(s string) ([4]byte, refusal) {
 			}
 			i++
 		}
-		_ = first
 		out[part] = byte(v)
 		if part == 3 {
 			break
@@ -128,6 +126,11 @@ func scanIPv6(s string) ([16]byte, refusal) {
 			}
 			if gap >= 0 && n > 5 {
 				return out, refusal{ReasonGroupCount, i}
+			}
+			for j := start; j < i; j++ {
+				if !isDigit(s[j]) {
+					return out, refusal{ReasonUnexpectedCharacter, i}
+				}
 			}
 			quad, r := scanIPv4(s[start:])
 			if r.reason != "" {

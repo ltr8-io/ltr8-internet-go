@@ -3,7 +3,7 @@ package internet
 import (
 	"unicode"
 
-	identifier "github.com/ltr8-io/ltr8-unicode-identifier-go"
+	identifier "ltr8.io/unicode-identifier"
 )
 
 // An IDNAProperty is RFC 5892's derived property of a code point.
@@ -74,7 +74,12 @@ func assigned(r rune) bool {
 // section 2.6, the properties of the Go's Unicode, and what ltr8-unicode-identifier answers:
 // NFKC_Casefold, Default_Ignorable_Code_Point and White_Space. A rune that is no code point is
 // IDNADisallowed. It is of the Unicode that the Go carries.
-func IDNAPropertyOf(r rune) IDNAProperty {
+func IDNAPropertyOf(r rune) IDNAProperty { return propertyOf(r, false) }
+
+// propertyOf is IDNAPropertyOf. Where stable is true the caller has seen that NFKC_Casefold leaves
+// the whole label as it is, which it does only where it leaves each code point as it is, and the
+// question is not asked of r alone: it is the one question that allocates for each code point.
+func propertyOf(r rune, stable bool) IDNAProperty {
 	switch r {
 	case 0x00df, 0x03c2, 0x06fd, 0x06fe, 0x0f0b, 0x3007:
 		return IDNAPValid
@@ -98,7 +103,7 @@ func IDNAPropertyOf(r rune) IDNAProperty {
 	if r == 0x200c || r == 0x200d {
 		return IDNAContextJ
 	}
-	if identifier.NFKCCasefold.Apply(string(r)) != string(r) {
+	if !stable && identifier.NFKCCasefold.Apply(string(r)) != string(r) {
 		return IDNADisallowed
 	}
 	if identifier.IsDefaultIgnorable(r) || identifier.IsWhitespace(r) || isNoncharacter(r) {
@@ -207,12 +212,12 @@ func contextOK(l []rune, i int) bool {
 
 // characterViolation is the index in runes of the first code point of l that RFC 5892 does not
 // permit where it stands, or -1.
-func characterViolation(l []rune) int {
+func characterViolation(l []rune, stable bool) int {
 	for i, r := range l {
 		if r == noChar {
 			return i
 		}
-		switch IDNAPropertyOf(r) {
+		switch propertyOf(r, stable) {
 		case IDNAPValid:
 		case IDNAContextJ, IDNAContextO:
 			if !contextOK(l, i) {
@@ -240,7 +245,7 @@ func runesOf(label string) []rune {
 // no UTF-8 character is one that no label holds.
 func IDNACharacterViolation(label string) (int, bool) {
 	l := runesOf(label)
-	v := characterViolation(l)
+	v := characterViolation(l, false)
 	if v < 0 {
 		return -1, false
 	}

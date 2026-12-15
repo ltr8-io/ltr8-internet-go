@@ -9,7 +9,7 @@ import (
 	"reflect"
 	"strings"
 
-	internet "github.com/ltr8-io/ltr8-internet-go"
+	internet "ltr8.io/internet"
 )
 
 func prefixes(raw json.RawMessage, parse func(string) (netip.Prefix, error)) ([]netip.Prefix, error) {

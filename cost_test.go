@@ -3,17 +3,140 @@ package internet_test
 import (
 	"os"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
+	"unicode"
 
-	internet "github.com/ltr8-io/ltr8-internet-go"
+	internet "ltr8.io/internet"
 )
 
-// TestCostSearch measures the dearest texts that each read admits, and prints time and allocation
-// per megabyte of the text read, and the allocation as a multiple of the text. It reads the clock
-// to report and asserts nothing of it, so it runs where LTR8_COST is set and nowhere else.
-func TestCostSearch(t *testing.T) {
+// A name is read to its end before its length is judged, so a name of any length costs what its
+// labels cost. These are the ceilings of what a read allocates for each octet of a name, in bytes,
+// and of the time it takes for each octet, in nanoseconds. TestNoTextIsDearerThanTheCeiling holds
+// every text it tries to them, and the README quotes what the dearest of them cost.
+const (
+	ceilingParseBytesPerOctet = 700
+	ceilingValidBytesPerOctet = 700
+	ceilingNanosPerOctet      = 2000 // 2 s a MB, which is six times the dearest measured
+)
+
+type cost struct {
+	bytes float64 // allocated for each octet
+	nanos float64 // time for each octet
+}
+
+// costOf runs f once on text, after one run to warm what it reads, and answers its cost per octet.
+func costOf(f func(string), text string) cost {
+	f(text)
+	var before, after runtime.MemStats
+	runtime.GC()
+	runtime.ReadMemStats(&before)
+	start := time.Now()
+	f(text)
+	elapsed := time.Since(start)
+	runtime.ReadMemStats(&after)
+	n := float64(len(text))
+	return cost{float64(after.TotalAlloc-before.TotalAlloc) / n, float64(elapsed.Nanoseconds()) / n}
+}
+
+// nameOf joins a label with itself until the name holds at least n octets.
+func nameOf(label string, n int) string {
+	return strings.TrimSuffix(strings.Repeat(label+".", n/(len(label)+1)+1), ".")
+}
+
+// labelOf is the label of k of the character c, as a U-label or as an A-label, or "" where the
+// label is not read.
+func labelOf(c string, k int, a bool) string {
+	l := strings.Repeat(c, k)
+	if a {
+		p, err := internet.EncodePunycode(l)
+		if err != nil {
+			return ""
+		}
+		l = "xn--" + p
+	}
+	if !internet.ValidHostName(l) {
+		return ""
+	}
+	return l
+}
+
+// TestNoTextIsDearerThanTheCeiling searches for the dearest name: for the characters that stand
+// out and for a sample of every code point that a label may hold, a label of 1 to 59 of it, as a
+// U-label and as an A-label, joined into a name of 16 KB. Each name is read by each read that reads
+// one, and none costs more than the ceilings. With LTR8_COST set it tries many more code points,
+// and logs the dearest.
+func TestNoTextIsDearerThanTheCeiling(t *testing.T) {
+	step := 1499
+	if os.Getenv("LTR8_COST") != "" {
+		step = 61
+	}
+	named := []string{"\u00e9", "\u0645", "\u05d0", "\u4e2d", "\u30fb\u3042", "\u0915\u094d\u200c", "\u0061\u0301",
+		"\ud55c", "\u0e01", "\u00b7", "\u0660", "\u06f0", "\u200d", "\U0001f600", "\u1100"}
+	var chars []string
+	chars = append(chars, named...)
+	for r := rune(0x80); r <= unicode.MaxRune; r += rune(step) {
+		if p := internet.IDNAPropertyOf(r); p == internet.IDNAPValid {
+			chars = append(chars, string(r))
+		}
+	}
+	yes := true
+	mp, err := internet.NewMailboxParser(internet.MailboxOptions{AllowInternationalized: &yes})
+	if err != nil {
+		t.Fatal(err)
+	}
+	size := 16 << 10
+	var worst struct {
+		name string
+		c    cost
+	}
+	for ci, c := range chars {
+		for _, a := range []bool{false, true} {
+			for _, n := range []int{1, 2, 4, 8, 16, 32, 59} {
+				if ci >= len(named) && n != 1 && n != 59 {
+					continue
+				}
+				l := labelOf(c, n, a)
+				if l == "" {
+					continue
+				}
+				name := nameOf(l, size)
+				for _, rd := range []struct {
+					name    string
+					ceiling float64
+					f       func(string)
+				}{
+					{"ValidHostName", ceilingValidBytesPerOctet, func(s string) { internet.ValidHostName(s) }},
+					{"ParseHostName", ceilingParseBytesPerOctet, func(s string) { _, _ = internet.ParseHostName(s) }},
+					{"ParseHost", ceilingParseBytesPerOctet, func(s string) { _, _ = internet.ParseHost(s) }},
+					{"ParseHostPort", ceilingParseBytesPerOctet, func(s string) { _, _ = internet.ParseHostPort(s + ":80") }},
+					{"ParseMailbox", ceilingParseBytesPerOctet, func(s string) { _, _ = mp.Parse("a@" + s) }},
+				} {
+					if ci >= len(named) && !strings.HasSuffix(rd.name, "HostName") {
+						continue // the other reads call these two; the characters that stand out try each
+					}
+					k := costOf(rd.f, name)
+					if k.bytes > rd.ceiling || k.nanos > ceilingNanosPerOctet {
+						t.Errorf("%s of %q labels (A-label %v): %.0f B and %.0f ns an octet, ceilings %.0f and %d", rd.name,
+							c, a, k.bytes, k.nanos, rd.ceiling, ceilingNanosPerOctet)
+					}
+					if k.bytes > worst.c.bytes {
+						worst.name, worst.c = rd.name+" "+strconv.QuoteToASCII(c)+" A-label="+strconv.FormatBool(a)+" labels of "+strconv.Itoa(n), k
+					}
+				}
+			}
+		}
+	}
+	t.Logf("the dearest of %d characters: %s, %.0f B an octet, %.0f ns an octet", len(chars), worst.name, worst.c.bytes, worst.c.nanos)
+}
+
+// TestCostReport prints the time and allocation per megabyte of a fixed list of the texts that each
+// read admits at its greatest, and the allocation as a multiple of the text. It reads the clock to
+// report and asserts nothing, so it runs where LTR8_COST is set and nowhere else. The search that
+// asserts is TestNoTextIsDearerThanTheCeiling.
+func TestCostReport(t *testing.T) {
 	if os.Getenv("LTR8_COST") == "" {
 		t.Skip("set LTR8_COST=1 to search for the dearest texts")
 	}

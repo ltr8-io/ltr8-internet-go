@@ -8,7 +8,7 @@ import (
 	"errors"
 	"testing"
 
-	internet "github.com/ltr8-io/ltr8-internet-go"
+	internet "ltr8.io/internet"
 )
 
 // encoding/json/v2 answers otherwise than encoding/json, in three places that the README names. It

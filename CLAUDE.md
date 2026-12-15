@@ -30,12 +30,14 @@ Five rules are the project's:
 
 ## The one dependency
 
-The package depends on ltr8-unicode-identifier-go, for Bidi_Class, Joining_Type, Script, Virama,
-NFKC_Casefold, Default_Ignorable and White_Space. It carries no Unicode table of its own and never
-asks `golang.org/x/text` for a form. `go.mod` names the library by the pseudo-version of its `main`
-at the merge of its first implementation (`v0.0.0-20261215060704-7784ab3bcfd1`). It is not released
-or tagged, so CI fetches it from its repository, with `GOPRIVATE=github.com/ltr8-io/*` and no
-proxy. **It moves to its released version before this port is released.**
+The package depends on ltr8-unicode-identifier-go (the module `ltr8.io/unicode-identifier`), for
+Bidi_Class, Joining_Type, Script, Virama, NFKC_Casefold, Default_Ignorable and White_Space. It
+carries no Unicode table of its own and never imports `golang.org/x/text`: the library does, for
+normalization, and this package reaches it only through that library. `go.mod` names the library by
+the pseudo-version of its `main` at the commit of its move to that path
+(`v0.0.0-20261215080232-1be76a3b33eb`), with no `replace`. It is not released or tagged, so CI
+fetches it from its repository, with `GOPRIVATE=github.com/ltr8-io/*,ltr8.io/*` and no proxy. **It
+moves to its released version before this port is released.**
 
 ## Build
 
@@ -56,8 +58,8 @@ CI runs the job on Go 1.26.0, named `Go 1.26`, and on the newest 1.27, named `Go
 `GOTOOLCHAIN=go1.26.0 go test ./...` runs another Go than the one installed. The suite is pinned by
 its commit in `scripts/fetch-references.sh`. **A suite that is not fetched fails the tests**, and is
 never skipped. `LTR8_HUB_INTERNET` names another checkout of the hub. `LTR8_COST=1 go test -run
-TestCostSearch -v` searches for the dearest texts. A text that the fuzzing finds at fault is
-written to `testdata/fuzz/`, and is committed with the fix.
+'TestCostReport|TestNoTextIsDearer' -v` searches for the dearest texts. A text that the fuzzing
+finds at fault is written to `testdata/fuzz/`, and is committed with the fix.
 
 ## A change
 
@@ -75,10 +77,8 @@ head commit: `gh run list --commit "$(git rev-parse HEAD)"`.
 A release waits for the owner's word. **A tag `vX.Y.Z` is the release.** No tag is made here before
 that word, and nothing asks the proxy or pkg.go.dev for this module or for
 ltr8-unicode-identifier-go: no `go get`, `go install`, `go list -m` or `go mod download` of an ltr8
-path without `GOPRIVATE=github.com/ltr8-io/*` set. A Go port is tagged only when every port of the
-project is ready.
-
-
+path without `GOPRIVATE=github.com/ltr8-io/*,ltr8.io/*` set. A Go port is tagged only when every
+port of the project is ready.
 
 ## Conventions
 
@@ -112,22 +112,36 @@ Each is easy to break silently; the test that holds it is named.
   breaks it (`TestEachBidiRule`).
 - **Zero values are as documented, and equal options make equal parsers**
   (`TestZeroValues`, `TestEqualParsers`).
-- **No refusal shows the text, and its message is held whole** (`TestNoRefusalShowsTheText`,
-  `TestMessages`). A host and port unwraps to the host's refusal (`TestHostPortUnwraps`).
+- **No refusal shows the text, and the message of every kind of error is held whole**
+  (`TestNoRefusalShowsTheText`, `TestMessages`, `TestEveryKindOfMessageIsHeldWhole`). A host and
+  port unwraps to the host's refusal, and `HOST_TOO_LONG` to `NAME_TOO_LONG` (`TestHostPortUnwraps`,
+  `TestHostTooLongUnwrapsToNameTooLong`).
+- **The kinds of the surface are types of their own**, and the errors are pointers that wrap
+  nothing but a host and port's (`TestTheKindsOfTheSurface`). The options a parser answers are
+  copies, in order (`TestOptionsAreCopies`, `TestOptionsAreInOrderByAddressThenLength`).
 - **An octet that is no UTF-8 is a character no format admits** (`TestOctetsThatAreNoUTF8`).
 - **A text of two faults is refused for the first the reads find**: the literal of a host before
   what follows its `]`, and a second `::` before a group count (`TestTheFirstFaultOfATextOfTwo`).
+  More of the same: `TestADotThenAtInADotAtomDomain`, `TestAnEmbeddedQuadAfterAHexLetter`,
+  `TestAnIPvFutureNeedsADigit`, `TestTheTwoKindsOfArabicDigitsAreNotMixed`,
+  `TestGereshAndGershayimFollowAHebrewLetter`, and the index of a prefix on a list
+  (`TestAPrefixOfACompositeIsRefusedAtTheName`, `TestEncodePunycodeTooLongHasNoIndex`).
 - **A value holds its own copy and no more than its text** (`TestValuesAreCopies`,
   `TestKeptValuesHoldNoLargerText`, `TestKeptValueSizes`), and an index counts from the start of the
   slice read (`TestIndexOfASlice`).
 - **A read allocates only what it answers, and `Valid` nothing**
   (`TestNoReadAllocatesWhereItNeedNot`).
-- **A text past a length is refused before it is read** (`TestNoTextThatTheLengthRefusesIsRead`).
+- **A text past a length is refused before it is read**, and before `UnmarshalText` copies it
+  (`TestNoTextThatTheLengthRefusesIsRead`, `TestUnmarshalTextJudgesTheLengthFirst`).
 - **A parser and a template are shared between goroutines** (`TestShared`, run with `-race`).
 - **JSON and text forms** are as the README says (`TestJSON`, `TestJSONV2`).
 - **The README's lengths are the constants** (`TestReadmeLengths`).
-- **The dearest texts are searched for, not guessed** (`TestCostSearch`, with `LTR8_COST=1`), and
-  `BenchmarkRead` and `BenchmarkExpand` check the answer before the clock.
+- **The dearest texts are searched for, not guessed**: no name tried allocates or takes more per
+  octet than the ceilings, and a host name has no maximum length, so the README says what a name
+  costs by its length (`TestNoTextIsDearerThanTheCeiling`; `TestCostReport` prints, with
+  `LTR8_COST=1`). `BenchmarkRead` and `BenchmarkExpand` check the answer before the clock.
+- **A Punycode that decodes encodes to itself**, which is why a label is not encoded again to be
+  judged (`TestADecodedPunycodeEncodesToItself`).
 - **Every read agrees with itself, and no byte panics one** (`FuzzRead`).
 - **Source and prose are clean** (`TestNoLiteralControlCharacters`, `TestLinesAreWithin100Columns`,
   `TestEveryTestThatClaudeMdNamesExists`).

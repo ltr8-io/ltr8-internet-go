@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	internet "github.com/ltr8-io/ltr8-internet-go"
+	internet "ltr8.io/internet"
 )
 
 // Each benchmark checks its answer before the clock starts, so that a benchmark of a refusal that

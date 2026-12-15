@@ -4,7 +4,7 @@ import (
 	"testing"
 	"unicode"
 
-	internet "github.com/ltr8-io/ltr8-internet-go"
+	internet "ltr8.io/internet"
 )
 
 // Every code point has the property RFC 5892 section 3 gives it, held against the invariants of

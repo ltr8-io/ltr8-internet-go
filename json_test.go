@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	internet "github.com/ltr8-io/ltr8-internet-go"
+	internet "ltr8.io/internet"
 )
 
 // A value that holds a text is a JSON string, by MarshalText and UnmarshalText, and a type with no

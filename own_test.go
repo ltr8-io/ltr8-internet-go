@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	internet "github.com/ltr8-io/ltr8-internet-go"
+	internet "ltr8.io/internet"
 )
 
 func prefix(s string) netip.Prefix { return netip.MustParsePrefix(s) }
@@ -424,5 +424,31 @@ func TestTheFirstFaultOfATextOfTwo(t *testing.T) {
 		if !errors.As(err, &ie) || ie.Reason != tc.reason || ie.Index != tc.index {
 			t.Errorf("%+q: %v, want %s at %d", tc.text, err, tc.reason, tc.index)
 		}
+	}
+}
+
+// A Punycode that decodes is the Punycode of what it decodes to, so a reader need not encode the
+// decoded label again to tell that the label is canonical.
+func TestADecodedPunycodeEncodesToItself(t *testing.T) {
+	alphabet := "abz09-"
+	read := 0
+	var try func(prefix string, n int)
+	try = func(prefix string, n int) {
+		if text, err := internet.DecodePunycode(prefix); err == nil {
+			read++
+			if back, err := internet.EncodePunycode(text); err != nil || back != prefix {
+				t.Fatalf("%q decodes to %q, which encodes to %q (%v)", prefix, text, back, err)
+			}
+		}
+		if n == 0 {
+			return
+		}
+		for i := 0; i < len(alphabet); i++ {
+			try(prefix+alphabet[i:i+1], n-1)
+		}
+	}
+	try("", 7)
+	if read == 0 {
+		t.Fatal("no text was read")
 	}
 }

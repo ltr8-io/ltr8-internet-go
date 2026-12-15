@@ -2,7 +2,6 @@ package internet
 
 import (
 	"strings"
-	"unicode/utf8"
 )
 
 func isLiteralASCII(c byte) bool {
@@ -531,7 +530,7 @@ func expandExpression(out []byte, s string, op byte, specs []varspec, vars func(
 		case kindString:
 			if rule.named {
 				out = append(out, name...)
-				if v.s == "" || vs.prefix > 0 && prefixEmpty(v.s, vs.prefix) {
+				if v.s == "" {
 					out = append(out, rule.ifemp...)
 					if _, ok := encode(nil, v.s, vs.prefix, rule.reserved); !ok {
 						return out, refusal{ReasonNotUnicode, vs.start}
@@ -623,11 +622,7 @@ func expandExpression(out []byte, s string, op byte, specs []varspec, vars func(
 	return out, refusal{}
 }
 
-func prefixEmpty(s string, n int) bool { return s == "" || n == 0 }
-
 // ExpandMap expands the template with the variables of a map. A name the map lacks is not defined.
 func (t URITemplate) ExpandMap(vars map[string]Value) (string, error) {
 	return t.Expand(func(name string) (Value, bool) { v, ok := vars[name]; return v, ok })
 }
-
-var _ = utf8.RuneError

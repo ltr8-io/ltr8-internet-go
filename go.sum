@@ -1,4 +1,4 @@
-github.com/ltr8-io/ltr8-unicode-identifier-go v0.0.0-20261215060704-7784ab3bcfd1 h1:NO9O7jXZKtGMbQiGHdg8x390M/kLABlJgrLvmQNj4ws=
-github.com/ltr8-io/ltr8-unicode-identifier-go v0.0.0-20261215060704-7784ab3bcfd1/go.mod h1:rdpx3rVPAux4w3Mrkv15uk4avCIg6XRgAZaKxvbJ16g=
 golang.org/x/text v0.45.0 h1:cld7bVBlRl50y3P0xk8sJHwwJGrV9w1Nl2dBJV9SHvs=
 golang.org/x/text v0.45.0/go.mod h1:HyjXI45nxFL2/k49Jgo8aVuS9htpab6JRFtRaNntmaU=
+ltr8.io/unicode-identifier v0.0.0-20261215080232-1be76a3b33eb h1:0y23sGuC8dx0XSMDUrRKz6L6Wd1zU9pxvwp0uFmpaqM=
+ltr8.io/unicode-identifier v0.0.0-20261215080232-1be76a3b33eb/go.mod h1:ifI6AomBYHE0bPnZopJ/fpOSkw+JeYvhey7ah+8bS74=

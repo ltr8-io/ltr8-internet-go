@@ -5,7 +5,7 @@ import (
 	"strings"
 	"unicode"
 
-	identifier "github.com/ltr8-io/ltr8-unicode-identifier-go"
+	identifier "ltr8.io/unicode-identifier"
 )
 
 // Limits of a host name, which RFC 1035 section 2.3.4 sets and no option changes.
@@ -29,7 +29,10 @@ func isLDH(c byte) bool { return 'a' <= c && c <= 'z' || '0' <= c && c <= '9' ||
 // refusal of the label's start stands; where whole is false the label is the text itself, and a
 // character's refusal is at the character.
 func uLabelFault(label string, at int, whole bool) refusal {
-	if !identifier.NFC.IsNormalized(label) {
+	// A label that NFKC_Casefold leaves as it is is in NFC, since the form is: the second question
+	// is asked of a label that the first changes.
+	stable := identifier.NFKCCasefold.Apply(label) == label
+	if !stable && !identifier.NFC.IsNormalized(label) {
 		return refusal{ReasonNotNFC, at}
 	}
 	l := runesOf(label)
@@ -45,7 +48,7 @@ func uLabelFault(label string, at int, whole bool) refusal {
 	if l[0] != noChar && isMark(l[0]) {
 		return refusal{ReasonLeadingCombiningMark, at}
 	}
-	if v := characterViolation(l); v >= 0 {
+	if v := characterViolation(l, stable); v >= 0 {
 		return refusal{ReasonCharacterNotPermitted, at + indexIf(whole, label, v)}
 	}
 	return refusal{}
@@ -87,9 +90,6 @@ func judgeLabel(label string, start int) (judged, refusal) {
 				ascii = ascii && r < 0x80
 			}
 			if ascii {
-				return judged{}, refusal{ReasonNotAnALabel, start}
-			}
-			if back, f := encodePunycode(points); f.reason != "" || back != label[4:] {
 				return judged{}, refusal{ReasonNotAnALabel, start}
 			}
 			u := string(points)
@@ -156,7 +156,10 @@ func scanName(text string, build bool) (ascii, uni string, f refusal) {
 	lastStart := 0
 	var lastU string
 	rtl := false
-	size, labels := -1, 0
+	size := -1
+	// A label of ASCII that is no A-label is its own two forms, and is not kept. The rest are kept
+	// as they were judged, so that no label is judged twice.
+	var kept []keptLabel
 	for start := 0; start <= len(text); {
 		end := strings.IndexByte(text[start:], '.')
 		if end < 0 {
@@ -171,17 +174,19 @@ func scanName(text string, build bool) (ascii, uni string, f refusal) {
 		if f.reason != "" {
 			return "", "", f
 		}
+		if j.ascii != text[start:end] || j.unicode != text[start:end] {
+			kept = append(kept, keptLabel{start, end, j})
+		}
 		rtl = rtl || IDNAHasRightToLeft(j.unicode)
 		lastStart, lastU = start, j.unicode
 		size += 1 + len(j.ascii)
-		labels++
 		start = end + 1
 	}
 	if r, _ := firstRune(lastU); unicode.Is(unicode.Nd, r) {
 		return "", "", refusal{ReasonLastLabelDigit, lastStart}
 	}
 	if rtl {
-		// The labels are judged again, which a name of a right-to-left label alone costs.
+		k := 0
 		for start := 0; start <= len(text); {
 			end := strings.IndexByte(text[start:], '.')
 			if end < 0 {
@@ -189,8 +194,12 @@ func scanName(text string, build bool) (ascii, uni string, f refusal) {
 			} else {
 				end += start
 			}
-			j, _ := judgeLabel(text[start:end], start)
-			if bidiViolation(runesOf(j.unicode)) != 0 {
+			u := text[start:end]
+			if k < len(kept) && kept[k].start == start {
+				u = kept[k].j.unicode
+				k++
+			}
+			if bidiViolation(runesOf(u)) != 0 {
 				return "", "", refusal{ReasonBidiRule, start}
 			}
 			start = end + 1
@@ -204,6 +213,7 @@ func scanName(text string, build bool) (ascii, uni string, f refusal) {
 	}
 	var as, us strings.Builder
 	as.Grow(size)
+	k := 0
 	for start := 0; start <= len(text); {
 		end := strings.IndexByte(text[start:], '.')
 		if end < 0 {
@@ -211,7 +221,11 @@ func scanName(text string, build bool) (ascii, uni string, f refusal) {
 		} else {
 			end += start
 		}
-		j, _ := judgeLabel(text[start:end], start)
+		j := judged{text[start:end], text[start:end]}
+		if k < len(kept) && kept[k].start == start {
+			j = kept[k].j
+			k++
+		}
 		if start > 0 {
 			as.WriteByte('.')
 			us.WriteByte('.')
@@ -221,6 +235,12 @@ func scanName(text string, build bool) (ascii, uni string, f refusal) {
 		start = end + 1
 	}
 	return as.String(), us.String(), refusal{}
+}
+
+// keptLabel is a label that is not its own two forms, and where it stands.
+type keptLabel struct {
+	start, end int
+	j          judged
 }
 
 func firstRune(s string) (rune, int) {

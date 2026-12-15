@@ -229,7 +229,7 @@ func TestNoDependencyOutsideTheFamily(t *testing.T) {
 		for _, spec := range file.Imports {
 			path, _ := strconv.Unquote(spec.Path.Value)
 			first, _, _ := strings.Cut(path, "/")
-			family := strings.HasPrefix(path, "github.com/ltr8-io/ltr8-")
+			family := strings.HasPrefix(path, "github.com/ltr8-io/ltr8-") || strings.HasPrefix(path, "ltr8.io/")
 			if strings.Contains(first, ".") && !family {
 				t.Errorf("%s imports %s", name, path)
 			}

@@ -8,7 +8,7 @@ import (
 	"testing"
 	"unsafe"
 
-	internet "github.com/ltr8-io/ltr8-internet-go"
+	internet "ltr8.io/internet"
 )
 
 // guardedText answers a text of n bytes, none of which can be read: they are in memory that a read

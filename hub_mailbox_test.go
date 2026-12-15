@@ -3,7 +3,7 @@ package internet_test
 import (
 	"reflect"
 
-	internet "github.com/ltr8-io/ltr8-internet-go"
+	internet "ltr8.io/internet"
 )
 
 func init() {

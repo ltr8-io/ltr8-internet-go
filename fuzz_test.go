@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	internet "github.com/ltr8-io/ltr8-internet-go"
+	internet "ltr8.io/internet"
 )
 
 // index is the index of a refusal, which is -1 or within the text.
