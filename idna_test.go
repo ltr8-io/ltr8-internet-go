@@ -20,7 +20,7 @@ func TestEveryCodePointHasItsDerivedProperty(t *testing.T) {
 		counts[p]++
 		letterDigit := unicode.In(r, unicode.Ll, unicode.Lu, unicode.Lo, unicode.Nd, unicode.Lm, unicode.Mn, unicode.Mc)
 		switch p {
-		case internet.PValid:
+		case internet.IDNAPValid:
 			if !letterDigit && r != '-' && r != 0xdf && r != 0x3c2 && r != 0x6fd && r != 0x6fe && r != 0xf0b && r != 0x3007 &&
 				!(0x30fb == r) {
 				t.Errorf("%U is PVALID and is no letter or digit", r)
@@ -28,29 +28,29 @@ func TestEveryCodePointHasItsDerivedProperty(t *testing.T) {
 			if unicode.IsSpace(r) || unicode.Is(unicode.Cc, r) {
 				t.Errorf("%U is PVALID", r)
 			}
-		case internet.Unassigned:
+		case internet.IDNAUnassigned:
 			if !(unicode.In(r, unicode.L, unicode.M, unicode.N, unicode.P, unicode.S, unicode.Z, unicode.Cc, unicode.Cf, unicode.Co, unicode.Cs) == false) && !(r >= 0xfdd0 && r <= 0xfdef) {
 				t.Errorf("%U is UNASSIGNED but is assigned", r)
 			}
-		case internet.ContextJ:
+		case internet.IDNAContextJ:
 			if r != 0x200c && r != 0x200d {
 				t.Errorf("%U is CONTEXTJ", r)
 			}
 		}
 	}
 	for r, want := range map[rune]internet.IDNAProperty{
-		'a': internet.PValid, '0': internet.PValid, '-': internet.PValid, 'A': internet.Disallowed, ' ': internet.Disallowed,
-		0xdf: internet.PValid, 0x3c2: internet.PValid, 0x6fd: internet.PValid, 0xf0b: internet.PValid,
-		0x200c: internet.ContextJ, 0x200d: internet.ContextJ, 0xb7: internet.ContextO, 0x375: internet.ContextO,
-		0x5f3: internet.ContextO, 0x5f4: internet.ContextO, 0x30fb: internet.ContextO, 0x660: internet.ContextO,
-		0x6f0: internet.ContextO, 0xe0000: internet.Unassigned, 0x378: internet.Unassigned, 0x2028: internet.Disallowed,
-		0x1160: internet.Disallowed, 0x3164: internet.Disallowed, 0x2f800: internet.Disallowed, 0xfffe: internet.Disallowed,
+		'a': internet.IDNAPValid, '0': internet.IDNAPValid, '-': internet.IDNAPValid, 'A': internet.IDNADisallowed, ' ': internet.IDNADisallowed,
+		0xdf: internet.IDNAPValid, 0x3c2: internet.IDNAPValid, 0x6fd: internet.IDNAPValid, 0xf0b: internet.IDNAPValid,
+		0x200c: internet.IDNAContextJ, 0x200d: internet.IDNAContextJ, 0xb7: internet.IDNAContextO, 0x375: internet.IDNAContextO,
+		0x5f3: internet.IDNAContextO, 0x5f4: internet.IDNAContextO, 0x30fb: internet.IDNAContextO, 0x660: internet.IDNAContextO,
+		0x6f0: internet.IDNAContextO, 0xe0000: internet.IDNAUnassigned, 0x378: internet.IDNAUnassigned, 0x2028: internet.IDNADisallowed,
+		0x1160: internet.IDNADisallowed, 0x3164: internet.IDNADisallowed, 0x2f800: internet.IDNADisallowed, 0xfffe: internet.IDNADisallowed,
 	} {
 		if got := internet.IDNAPropertyOf(r); got != want {
 			t.Errorf("%U is %v, want %v", r, got, want)
 		}
 	}
-	if counts[internet.PValid] < 100000 || counts[internet.ContextJ] != 2 || counts[internet.ContextO] != 5+10+10 {
+	if counts[internet.IDNAPValid] < 100000 || counts[internet.IDNAContextJ] != 2 || counts[internet.IDNAContextO] != 5+10+10 {
 		t.Errorf("counts: %v", counts)
 	}
 }

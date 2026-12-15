@@ -11,16 +11,16 @@ type IDNAProperty uint8
 
 // The values of RFC 5892 section 3.
 const (
-	// Disallowed is the zero value: the property of most code points a label may not hold.
-	Disallowed IDNAProperty = iota
-	// Unassigned is a code point that the Go's Unicode does not assign.
-	Unassigned
-	// PValid is a code point that a label may hold wherever it stands.
-	PValid
-	// ContextJ is U+200C and U+200D, which a label holds where Appendix A.1 and A.2 say.
-	ContextJ
-	// ContextO is a code point that a label holds where Appendix A.3 to A.9 say.
-	ContextO
+	// IDNADisallowed is the zero value: the property of most code points a label may not hold.
+	IDNADisallowed IDNAProperty = iota
+	// IDNAUnassigned is a code point that the Go's Unicode does not assign.
+	IDNAUnassigned
+	// IDNAPValid is a code point that a label may hold wherever it stands.
+	IDNAPValid
+	// IDNAContextJ is U+200C and U+200D, which a label holds where Appendix A.1 and A.2 say.
+	IDNAContextJ
+	// IDNAContextO is a code point that a label holds where Appendix A.3 to A.9 say.
+	IDNAContextO
 )
 
 var idnaNames = [...]string{"DISALLOWED", "UNASSIGNED", "PVALID", "CONTEXTJ", "CONTEXTO"}
@@ -73,48 +73,48 @@ func assigned(r rune) bool {
 // IDNAPropertyOf is RFC 5892 section 3's derived property of r, calculated from the Exceptions of
 // section 2.6, the properties of the Go's Unicode, and what ltr8-unicode-identifier answers:
 // NFKC_Casefold, Default_Ignorable_Code_Point and White_Space. A rune that is no code point is
-// Disallowed. It is of the Unicode that the Go carries.
+// IDNADisallowed. It is of the Unicode that the Go carries.
 func IDNAPropertyOf(r rune) IDNAProperty {
 	switch r {
 	case 0x00df, 0x03c2, 0x06fd, 0x06fe, 0x0f0b, 0x3007:
-		return PValid
+		return IDNAPValid
 	case 0x00b7, 0x0375, 0x05f3, 0x05f4, 0x30fb:
-		return ContextO
+		return IDNAContextO
 	case 0x0640, 0x07fa, 0x302e, 0x302f, 0x3031, 0x3032, 0x3033, 0x3034, 0x3035, 0x303b:
-		return Disallowed
+		return IDNADisallowed
 	}
 	if 0x0660 <= r && r <= 0x0669 || 0x06f0 <= r && r <= 0x06f9 {
-		return ContextO
+		return IDNAContextO
 	}
 	if r < 0 || r > unicode.MaxRune {
-		return Disallowed
+		return IDNADisallowed
 	}
 	if !assigned(r) && !isNoncharacter(r) {
-		return Unassigned
+		return IDNAUnassigned
 	}
 	if r == '-' || '0' <= r && r <= '9' || 'a' <= r && r <= 'z' {
-		return PValid
+		return IDNAPValid
 	}
 	if r == 0x200c || r == 0x200d {
-		return ContextJ
+		return IDNAContextJ
 	}
 	if identifier.NFKCCasefold.Apply(string(r)) != string(r) {
-		return Disallowed
+		return IDNADisallowed
 	}
 	if identifier.IsDefaultIgnorable(r) || identifier.IsWhitespace(r) || isNoncharacter(r) {
-		return Disallowed
+		return IDNADisallowed
 	}
 	if inRanges(r, 0x20d0, 0x20ff, 0x1d100, 0x1d1ff, 0x1d200, 0x1d24f) {
-		return Disallowed
+		return IDNADisallowed
 	}
 	// Hangul_Syllable_Type L, V and T: the conjoining jamo.
 	if inRanges(r, 0x1100, 0x11ff, 0xa960, 0xa97c, 0xd7b0, 0xd7c6, 0xd7cb, 0xd7fb) {
-		return Disallowed
+		return IDNADisallowed
 	}
 	if unicode.In(r, unicode.Ll, unicode.Lu, unicode.Lo, unicode.Nd, unicode.Lm, unicode.Mn, unicode.Mc) {
-		return PValid
+		return IDNAPValid
 	}
-	return Disallowed
+	return IDNADisallowed
 }
 
 // A label is judged as runes, with an octet of no character as noChar, which no property holds.
@@ -213,8 +213,8 @@ func characterViolation(l []rune) int {
 			return i
 		}
 		switch IDNAPropertyOf(r) {
-		case PValid:
-		case ContextJ, ContextO:
+		case IDNAPValid:
+		case IDNAContextJ, IDNAContextO:
 			if !contextOK(l, i) {
 				return i
 			}
