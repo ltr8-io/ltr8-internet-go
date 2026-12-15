@@ -25,7 +25,7 @@ func TestEveryKindOfMessageIsHeldWhole(t *testing.T) {
 		{&internet.NetworkParseError{Reason: internet.ReasonPrefixLength, Index: 7}, "internet: network: PREFIX_LENGTH at byte 7"},
 		{&internet.EUIParseError{Reason: internet.ReasonSeparator, Index: 2}, "internet: EUI: SEPARATOR at byte 2"},
 		{&internet.HostParseError{Reason: internet.ReasonEmptyLabel, Index: 0}, "internet: host: EMPTY_LABEL at byte 0"},
-		{&internet.PunycodeError{Reason: internet.ReasonTooLong, Index: -1}, "internet: Punycode: TOO_LONG"},
+		{&internet.PunycodeError{Reason: internet.ReasonTooLong, Index: -1}, "internet: Punycode: TOO_LONG, more than 256 code points"},
 		{&internet.IRIParseError{Reason: internet.ReasonIPFuture, Index: 3}, "internet: reference: IP_FUTURE at byte 3"},
 		{&internet.MailboxParseError{Reason: internet.ReasonSecondAt, Index: 4}, "internet: mailbox: SECOND_AT at byte 4"},
 		{&internet.URITemplateParseError{Reason: internet.ReasonUnclosedExpression, Index: 1}, "internet: URI Template: UNCLOSED_EXPRESSION at byte 1"},

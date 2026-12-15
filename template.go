@@ -2,6 +2,8 @@ package internet
 
 import (
 	"strings"
+
+	units "ltr8.io/unicode-units"
 )
 
 func isLiteralASCII(c byte) bool {
@@ -220,9 +222,10 @@ const (
 
 // URITemplateOptions are the options of a template parser. A nil pointer is unset.
 type URITemplateOptions struct {
-	// MinLength admits a text of at least this many octets of UTF-8.
+	// MinLength admits a text of at least this many code points.
 	MinLength *int
-	// MaxLength admits a text of at most this many octets, 0 to 65,536. It is 8,192 where unset.
+	// MaxLength admits a text of at most this many code points, 0 to 65,536. It is 8,192 where
+	// unset.
 	MaxLength *int
 	// MaxLevel admits a template of this level or below, 1 to 4. It is 4 where unset.
 	MaxLevel *int
@@ -272,7 +275,7 @@ func NewURITemplateParser(o URITemplateOptions) (URITemplateParser, error) {
 	return p, nil
 }
 
-// MaxLength is the greatest length that the parser admits, in octets.
+// MaxLength is the greatest length that the parser admits, in code points.
 func (p URITemplateParser) MaxLength() int {
 	if p.max > 0 {
 		return p.max - 1
@@ -303,13 +306,24 @@ func (p URITemplateParser) Equal(o URITemplateParser) bool {
 	return p.min == o.min && p.max == o.max && p.level == o.level
 }
 
+// limit is the limit that a length constraint broke, for the message of the refusal.
+func (p URITemplateParser) limit(c Constraint) bound {
+	switch c {
+	case ConstraintMinLength:
+		return limitOf(p.min - 1)
+	case ConstraintMaxLength:
+		return limitOf(p.MaxLength())
+	}
+	return bound{}
+}
+
 // Violation names the constraint that a template breaks, in the order MinLength, MaxLength,
 // MaxLevel, and whether it breaks one. The zero URITemplate, the empty one, is a value.
 func (p URITemplateParser) Violation(t URITemplate) (Constraint, bool) {
-	if p.min > 0 && len(t.text) < p.min-1 {
+	if p.min > 0 && units.ShorterThanCodePoints(t.text, int64(p.min-1)) {
 		return ConstraintMinLength, true
 	}
-	if len(t.text) > p.MaxLength() {
+	if units.LongerThanCodePoints(t.text, int64(p.MaxLength())) {
 		return ConstraintMaxLength, true
 	}
 	if p.level > 0 && t.Level() > p.level {
@@ -321,11 +335,11 @@ func (p URITemplateParser) Violation(t URITemplate) (Constraint, bool) {
 // Parse reads a template. The length is judged first, before a character is read, and MaxLevel
 // once the text is a template.
 func (p URITemplateParser) Parse(text string) (URITemplate, error) {
-	if p.min > 0 && len(text) < p.min-1 {
-		return URITemplate{}, &URITemplateConstraintError{ConstraintMinLength}
+	if p.min > 0 && units.ShorterThanCodePoints(text, int64(p.min-1)) {
+		return URITemplate{}, &URITemplateConstraintError{ConstraintMinLength, limitOf(p.min - 1)}
 	}
-	if len(text) > p.MaxLength() {
-		return URITemplate{}, &URITemplateConstraintError{ConstraintMaxLength}
+	if units.LongerThanCodePoints(text, int64(p.MaxLength())) {
+		return URITemplate{}, &URITemplateConstraintError{ConstraintMaxLength, limitOf(p.MaxLength())}
 	}
 	level, r := scanTemplate(text)
 	if r.reason != "" {
@@ -333,14 +347,15 @@ func (p URITemplateParser) Parse(text string) (URITemplate, error) {
 	}
 	t := URITemplate{strings.Clone(text), uint8(level)}
 	if c, bad := p.Violation(t); bad {
-		return URITemplate{}, &URITemplateConstraintError{c}
+		return URITemplate{}, &URITemplateConstraintError{c, p.limit(c)}
 	}
 	return t, nil
 }
 
 // Valid reports whether the parser reads text.
 func (p URITemplateParser) Valid(text string) bool {
-	if p.min > 0 && len(text) < p.min-1 || len(text) > p.MaxLength() {
+	if p.min > 0 && units.ShorterThanCodePoints(text, int64(p.min-1)) ||
+		units.LongerThanCodePoints(text, int64(p.MaxLength())) {
 		return false
 	}
 	level, r := scanTemplate(text)

@@ -28,9 +28,13 @@ Five rules are the project's:
 - **The version is the project's.** No file here holds one: a Go module's version is its tag,
   and the owner agrees one first.
 
-## The one dependency
+## The dependencies
 
-The package depends on ltr8-unicode-identifier-go (the module `ltr8.io/unicode-identifier`), for
+The package depends on ltr8-unicode-units-go (the module `ltr8.io/unicode-units`, `v1.0.0`,
+released) for the length of a text in code points, each ill-formed subpart of UTF-8 as one: the
+limits of a reference, a template and a mailbox, Punycode's 256 and a label's characters. A limit
+of a standard stays in octets and is Go's own `len`: a label's 63, a name's 253 and a local part's
+64. It depends also on ltr8-unicode-identifier-go (the module `ltr8.io/unicode-identifier`), for
 Bidi_Class, Joining_Type, Script, Virama, NFKC_Casefold, Default_Ignorable and White_Space. It
 carries no Unicode table of its own and never imports `golang.org/x/text`: the library does, for
 normalization, and this package reaches it only through that library. `go.mod` names the library by
@@ -82,7 +86,7 @@ port of the project is ready.
 
 ## Conventions
 
-- Go 1.26.0, and the one dependency. No `unsafe` but in `guard_test.go`, and no `reflect`
+- Go 1.26.0, and the two dependencies. No `unsafe` but in `guard_test.go`, and no `reflect`
   outside the tests.
 - **A comment says why, never what**, in the present tense. A doc comment of the public surface is
   the one place a comment says what.
@@ -97,9 +101,9 @@ port of the project is ready.
 
 Each is easy to break silently; the test that holds it is named.
 
-- **Every case of the hub's suite runs and passes**, but the 114 of a lone surrogate (`TestHub`).
+- **Every case of the hub's suite runs and passes**, but the 116 of a lone surrogate (`TestHub`).
   The port lacks `lone_surrogates` and `NOT_UNICODE`: its text is bytes, and the 5 of the second
-  fall within the 114. It has `octets`, and runs those 1,539. The counts are asserted, by family, by
+  fall within the 116. It has `octets`, and runs those 1,539. The counts are asserted, by family, by
   format and in all, against the hub's README. `TestTheSuiteIsAtItsPin` holds the suite to the
   pin, and `TestAMissingSuiteFails` holds a suite that is not there to a failure.
 - **A wrong answer in a case fails the reader** (`TestAPlantedWrongAnswerFailsTheReader`), and a
@@ -136,7 +140,16 @@ Each is easy to break silently; the test that holds it is named.
 - **A read allocates only what it answers, and `Valid` nothing**
   (`TestNoReadAllocatesWhereItNeedNot`).
 - **A text past a length is refused before it is read**, and before `UnmarshalText` copies it
-  (`TestNoTextThatTheLengthRefusesIsRead`, `TestUnmarshalTextJudgesTheLengthFirst`).
+  (`TestNoTextThatTheLengthRefusesIsRead`, `TestUnmarshalTextJudgesTheLengthFirst`). A text of more
+  than four octets for each code point of the maximum is not read at all, and one between is read
+  no further than the maximum (`TestAnOverlongTextIsReadNoFurtherThanItsMaximum`).
+- **A length counts code points**, an ill-formed subpart of UTF-8 as one, at the limit, one under
+  and one over, for characters of one to four octets and for the subparts `E2 82`, `F0 9F 98` and
+  `BF` (`TestLengthsCountCodePoints`, `TestUnmarshalTextCountsCodePoints`,
+  `TestPunycodeCountsCodePoints`, `TestALabelsCharactersAreCodePoints`). A local part stays 64
+  octets (`TestALocalPartIsOctets`). A length's message states the limit and no field holds it.
+- **Every path that refuses holds nothing of the text**, in no message, field, form that `fmt`
+  or `encoding/json` shows, or cause (`TestEveryRefusalHoldsNothingOfTheText`).
 - **A parser and a template are shared between goroutines** (`TestShared`, run with `-race`).
 - **JSON and text forms** are as the README says (`TestJSON`, `TestJSONV2`).
 - **The README's lengths are the constants** (`TestReadmeLengths`).

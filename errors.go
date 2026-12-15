@@ -125,6 +125,28 @@ func (r refusal) message(what string) string {
 
 func constraintMessage(what string, c Constraint) string { return what + ": " + string(c) }
 
+// A bound is the limit of a length that a refusal states, in code points. Only the message of the
+// error reads it, so that no field of the error is public. An error that a caller built has none.
+type bound struct {
+	n   int
+	set bool
+}
+
+func limitOf(n int) bound { return bound{n, true} }
+
+// lengthMessage is a length constraint's message: the constraint, and the limit that was broken
+// where the error has it.
+func lengthMessage(what string, c Constraint, b bound) string {
+	s := constraintMessage(what, c)
+	if !b.set {
+		return s
+	}
+	if c == ConstraintMinLength {
+		return s + ", fewer than " + strconv.Itoa(b.n) + " code points"
+	}
+	return s + ", more than " + strconv.Itoa(b.n) + " code points"
+}
+
 // The syntax errors. Each holds a reason and an index and nothing of the text, so that no way of
 // printing one shows a character of it. An index counts bytes of the text, and is -1 where the
 // reason names no place.
@@ -175,9 +197,14 @@ type PunycodeError struct {
 	Index  int
 }
 
-// Error says why, and where, and never quotes the text.
+// Error says why, and where, and never quotes the text. For ReasonTooLong it states the limit, 256
+// code points.
 func (e *PunycodeError) Error() string {
-	return refusal{e.Reason, e.Index}.message("internet: Punycode")
+	s := refusal{e.Reason, e.Index}.message("internet: Punycode")
+	if e.Reason == ReasonTooLong {
+		s += ", more than " + strconv.Itoa(MaxPunycodeLength) + " code points"
+	}
+	return s
 }
 
 // An IRIParseError is the refusal of a text read as a URI or an IRI reference.
@@ -278,28 +305,43 @@ func (e *HostNameConstraintError) Error() string {
 
 // An IRIConstraintError is the refusal of a reference by an option, MinLength and MaxLength among
 // them.
-type IRIConstraintError struct{ Constraint Constraint }
+type IRIConstraintError struct {
+	Constraint Constraint
 
-// Error names the constraint.
+	// limit is the length that MinLength or MaxLength set, which only the message states.
+	limit bound
+}
+
+// Error names the constraint, and for a length the limit in code points.
 func (e *IRIConstraintError) Error() string {
-	return constraintMessage("internet: reference", e.Constraint)
+	return lengthMessage("internet: reference", e.Constraint, e.limit)
 }
 
 // A MailboxConstraintError is the refusal of a mailbox for its length, which MinLength or
 // MaxLength names.
-type MailboxConstraintError struct{ Constraint Constraint }
+type MailboxConstraintError struct {
+	Constraint Constraint
 
-// Error names the constraint.
+	// limit is the length that MinLength or MaxLength set, which only the message states.
+	limit bound
+}
+
+// Error names the constraint, and for a length the limit in code points.
 func (e *MailboxConstraintError) Error() string {
-	return constraintMessage("internet: mailbox", e.Constraint)
+	return lengthMessage("internet: mailbox", e.Constraint, e.limit)
 }
 
 // A URITemplateConstraintError is the refusal of a template by MinLength, MaxLength or MaxLevel.
-type URITemplateConstraintError struct{ Constraint Constraint }
+type URITemplateConstraintError struct {
+	Constraint Constraint
 
-// Error names the constraint.
+	// limit is the length that MinLength or MaxLength set, which only the message states.
+	limit bound
+}
+
+// Error names the constraint, and for a length the limit in code points.
 func (e *URITemplateConstraintError) Error() string {
-	return constraintMessage("internet: URI Template", e.Constraint)
+	return lengthMessage("internet: URI Template", e.Constraint, e.limit)
 }
 
 // A HostPortConstraintError is the refusal of a host and port by an option.

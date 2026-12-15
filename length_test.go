@@ -1,0 +1,345 @@
+package internet_test
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+	"testing"
+	"unicode/utf8"
+
+	internet "ltr8.io/internet"
+)
+
+// A unit of text, and what it counts as: a character of one to four octets, or an ill-formed
+// subpart of UTF-8, which counts one code point as a whole, however many octets it has.
+var lengthUnits = []struct{ name, unit string }{
+	{"1 octet", "a"},
+	{"2 octets", "é"},
+	{"3 octets", "ࠀ"},
+	{"4 octets", "\U00020000"},
+	{"E2 82", "\xe2\x82"},
+	{"F0 9F 98", "\xf0\x9f\x98"},
+	{"BF", "\xbf"},
+}
+
+func isLength(err error, constraint internet.Constraint) bool {
+	var i *internet.IRIConstraintError
+	var m *internet.MailboxConstraintError
+	var u *internet.URITemplateConstraintError
+	switch {
+	case errors.As(err, &i):
+		return i.Constraint == constraint
+	case errors.As(err, &m):
+		return m.Constraint == constraint
+	case errors.As(err, &u):
+		return u.Constraint == constraint
+	}
+	return false
+}
+
+// A text of the limit is not refused for its length, one over is, and one under is not: whatever
+// the units are, and whatever their octets.
+func TestLengthsCountCodePoints(t *testing.T) {
+	small := 4
+	large := 65536
+	four := internet.IRIOptions{MinLength: &small, MaxLength: &small}
+	uriDefault := func(s string) error { _, err := internet.ParseURI(s); return err }
+	iriDefault := func(s string) error { _, err := internet.ParseIRI(s); return err }
+	tplDefault := func(s string) error { _, err := internet.ParseURITemplate(s); return err }
+	iriParser, _ := internet.NewIRIParser(four)
+	uriParser, _ := internet.NewURIParser(four)
+	iriUpper, _ := internet.NewIRIParser(internet.IRIOptions{MaxLength: &large})
+	tplParser, _ := internet.NewURITemplateParser(internet.URITemplateOptions{MinLength: &small, MaxLength: &small})
+	tplUpper, _ := internet.NewURITemplateParser(internet.URITemplateOptions{MaxLength: &large})
+	dot, intl := true, true
+	box, _ := internet.NewMailboxParser(internet.MailboxOptions{AllowDotAtomDomain: &dot,
+		AllowInternationalized: &intl, MinLength: &small, MaxLength: &small})
+	for _, u := range lengthUnits {
+		for _, c := range []struct {
+			name  string
+			limit int
+			parse func(string) error
+		}{
+			{"ParseURI", 8192, uriDefault},
+			{"ParseIRI", 8192, iriDefault},
+			{"ParseURITemplate", 8192, tplDefault},
+			{"an IRI parser at its upper bound", 65536, func(s string) error { _, err := iriUpper.Parse(s); return err }},
+			{"a template parser at its upper bound", 65536, func(s string) error { _, err := tplUpper.Parse(s); return err }},
+		} {
+			for _, n := range []int{c.limit - 1, c.limit} {
+				if err := c.parse(strings.Repeat(u.unit, n)); isLength(err, internet.ConstraintMaxLength) {
+					t.Errorf("%s, %d of %s: refused for its length: %v", c.name, n, u.name, err)
+				}
+			}
+			err := c.parse(strings.Repeat(u.unit, c.limit+1))
+			want := fmt.Sprint(c.limit)
+			if !isLength(err, internet.ConstraintMaxLength) || !strings.HasSuffix(err.Error(), ", more than "+want+" code points") {
+				t.Errorf("%s, %d of %s: %v", c.name, c.limit+1, u.name, err)
+			}
+		}
+		for _, c := range []struct {
+			name  string
+			text  func(n int) string
+			parse func(string) error
+			valid func(string) bool
+		}{
+			{"IRI parser", func(n int) string { return strings.Repeat(u.unit, n) },
+				func(s string) error { _, err := iriParser.Parse(s); return err }, iriParser.Valid},
+			{"URI parser", func(n int) string { return strings.Repeat(u.unit, n) },
+				func(s string) error { _, err := uriParser.Parse(s); return err }, uriParser.Valid},
+			{"template parser", func(n int) string { return strings.Repeat(u.unit, n) },
+				func(s string) error { _, err := tplParser.Parse(s); return err }, tplParser.Valid},
+			{"mailbox parser", func(n int) string { return "a@" + strings.Repeat(u.unit, n-2) },
+				func(s string) error { _, err := box.Parse(s); return err }, box.Valid},
+		} {
+			if err := c.parse(c.text(4)); isLength(err, internet.ConstraintMinLength) || isLength(err, internet.ConstraintMaxLength) {
+				t.Errorf("%s, 4 of %s: refused for its length: %v", c.name, u.name, err)
+			}
+			short, long := c.parse(c.text(3)), c.parse(c.text(5))
+			if !isLength(short, internet.ConstraintMinLength) || !strings.HasSuffix(short.Error(), ", fewer than 4 code points") {
+				t.Errorf("%s, 3 of %s: %v", c.name, u.name, short)
+			}
+			if !isLength(long, internet.ConstraintMaxLength) || !strings.HasSuffix(long.Error(), ", more than 4 code points") {
+				t.Errorf("%s, 5 of %s: %v", c.name, u.name, long)
+			}
+			if c.valid(c.text(3)) || c.valid(c.text(5)) {
+				t.Errorf("%s of %s: Valid admitted a length it refuses", c.name, u.name)
+			}
+		}
+	}
+	// A text that is read is read whole: the units that are characters are kept as they are.
+	for _, unit := range []string{"a", "é", "ࠀ", "\U00020000"} {
+		text := strings.Repeat(unit, 8192)
+		r, err := internet.ParseIRI(text)
+		if err != nil || r.String() != text {
+			t.Errorf("8192 of %q: %v", unit, err)
+		}
+		if _, err := internet.ParseURITemplate(text); err != nil {
+			t.Errorf("a template of 8192 of %q: %v", unit, err)
+		}
+	}
+}
+
+// A reference of 8,192 characters of four octets is read, and one of one more is refused, through
+// the forms that read octets.
+func TestUnmarshalTextCountsCodePoints(t *testing.T) {
+	for _, unit := range []string{"a", "é", "ࠀ", "\U00020000", "\xe2\x82", "\xf0\x9f\x98"} {
+		var r internet.IRI
+		var tp internet.URITemplate
+		for name, un := range map[string]func([]byte) error{
+			"IRI": r.UnmarshalText, "URITemplate": tp.UnmarshalText,
+		} {
+			err := un([]byte(strings.Repeat(unit, 8192)))
+			if isLength(err, internet.ConstraintMaxLength) {
+				t.Errorf("%s: 8192 of %q is refused for its length: %v", name, unit, err)
+			}
+			err = un([]byte(strings.Repeat(unit, 8193)))
+			if !isLength(err, internet.ConstraintMaxLength) || !strings.HasSuffix(err.Error(), ", more than 8192 code points") {
+				t.Errorf("%s: 8193 of %q: %v", name, unit, err)
+			}
+		}
+	}
+}
+
+// Punycode's 256 are code points, read; and each ill-formed subpart is one.
+func TestPunycodeCountsCodePoints(t *testing.T) {
+	for _, u := range lengthUnits {
+		for _, n := range []int{255, 256} {
+			// What is read is not judged here: "a" alone is a digit, and a text of it is read.
+			_, err := internet.DecodePunycode(strings.Repeat(u.unit, n))
+			if pe, ok := err.(*internet.PunycodeError); ok && pe.Reason == internet.ReasonTooLong {
+				t.Errorf("%d of %s is refused as too long: %v", n, u.name, err)
+			}
+		}
+		_, err := internet.DecodePunycode(strings.Repeat(u.unit, 257))
+		pe, ok := err.(*internet.PunycodeError)
+		if !ok || pe.Reason != internet.ReasonTooLong || pe.Index != 0 ||
+			err.Error() != "internet: Punycode: TOO_LONG at byte 0, more than 256 code points" {
+			t.Errorf("257 of %s: %v", u.name, err)
+		}
+	}
+	for _, unit := range []string{"é", "ࠀ", "\U00020000"} {
+		_, err := internet.EncodePunycode(strings.Repeat(unit, 257))
+		pe, ok := err.(*internet.PunycodeError)
+		if !ok || pe.Reason != internet.ReasonTooLong || pe.Index != -1 {
+			t.Errorf("257 of %q written: %v", unit, err)
+		}
+	}
+}
+
+// A label of 59 characters beyond ASCII can make an A-label of 63 octets, and one of 60 cannot:
+// the characters are counted as code points, an ill-formed subpart of UTF-8 as one, where each of
+// its octets counted before. A label of 59 ill-formed subparts is refused for its octets, which are
+// no character, and is no label that is too long.
+func TestALabelsCharactersAreCodePoints(t *testing.T) {
+	for _, u := range lengthUnits[1:] {
+		for _, n := range []int{58, 59} {
+			_, err := internet.ParseHostName(strings.Repeat(u.unit, n))
+			pe, ok := err.(*internet.HostParseError)
+			if !ok {
+				t.Errorf("%d of %s: %v", n, u.name, err)
+			} else if illFormed(u.unit) && pe.Reason == internet.ReasonLabelTooLong {
+				t.Errorf("%d of %s: refused as too long: %v", n, u.name, err)
+			}
+		}
+		_, err := internet.ParseHostName(strings.Repeat(u.unit, 60))
+		if pe, ok := err.(*internet.HostParseError); !ok || pe.Reason != internet.ReasonLabelTooLong || pe.Index != 0 {
+			t.Errorf("60 of %s: %v", u.name, err)
+		}
+	}
+	// ASCII is 63 octets.
+	if _, err := internet.ParseHostName(strings.Repeat("a", 63)); err != nil {
+		t.Error(err)
+	}
+	if _, err := internet.ParseHostName(strings.Repeat("a", 64)); err == nil {
+		t.Error("a label of 64 was read")
+	}
+}
+
+func illFormed(s string) bool { return !utf8.ValidString(s) }
+
+// A local part is of 64 octets, whatever its characters are.
+func TestALocalPartIsOctets(t *testing.T) {
+	intl := true
+	p, _ := internet.NewMailboxParser(internet.MailboxOptions{AllowInternationalized: &intl})
+	for _, unit := range []string{"a", "é", "ࠀ", "\U00020000"} {
+		whole := 64 / len(unit)
+		kept := strings.Repeat(unit, whole) + strings.Repeat("a", 64-whole*len(unit))
+		if len(kept) != 64 {
+			t.Fatalf("%q: %d octets", unit, len(kept))
+		}
+		under := strings.Repeat(unit, whole-1) + strings.Repeat("a", 64-(whole-1)*len(unit)-1)
+		if len(under) != 63 {
+			t.Fatalf("%q: %d octets", unit, len(under))
+		}
+		for _, text := range []string{kept, under} {
+			if _, err := p.Parse(text + "@example.com"); err != nil {
+				t.Errorf("a local part of %d octets of %q: %v", len(text), unit, err)
+			}
+		}
+		_, err := p.Parse(kept + "a@example.com")
+		if me, ok := err.(*internet.MailboxParseError); !ok || me.Reason != internet.ReasonLocalPartTooLong {
+			t.Errorf("a local part of 65 octets of %q: %v", unit, err)
+		}
+	}
+}
+
+// No path that refuses holds the text: not the message, not a field, not what JSON or %#v shows,
+// and not a cause. The text is a marker of an ASCII word, a character of four octets and an octet
+// that is no UTF-8.
+func TestEveryRefusalHoldsNothingOfTheText(t *testing.T) {
+	const marker = "SECRET\U0001f600\xe2\x82"
+	var errs []error
+	add := func(err error) {
+		t.Helper()
+		if err == nil {
+			t.Error("a text that should be refused was read")
+		}
+		errs = append(errs, err)
+	}
+	three, no, yes := 3, false, true
+	long := strings.Repeat(marker, 9000)
+	iri, _ := internet.NewIRIParser(internet.IRIOptions{MaxLength: &three})
+	min, _ := internet.NewIRIParser(internet.IRIOptions{MinLength: new(500)})
+	schemes, _ := internet.NewURIParser(internet.IRIOptions{Schemes: []string{"ftp"}})
+	noRel, _ := internet.NewURIParser(internet.IRIOptions{AllowRelative: &no})
+	noFrag, _ := internet.NewURIParser(internet.IRIOptions{AllowFragment: &no})
+	tpl, _ := internet.NewURITemplateParser(internet.URITemplateOptions{MaxLength: &three})
+	tplMin, _ := internet.NewURITemplateParser(internet.URITemplateOptions{MinLength: new(500)})
+	tplLevel, _ := internet.NewURITemplateParser(internet.URITemplateOptions{MaxLevel: new(1)})
+	box, _ := internet.NewMailboxParser(internet.MailboxOptions{AllowDotAtomDomain: &yes, AllowInternationalized: &yes, MaxLength: new(10)})
+	boxMin, _ := internet.NewMailboxParser(internet.MailboxOptions{AllowDotAtomDomain: &yes, MinLength: new(500)})
+	boxIntl, _ := internet.NewMailboxParser(internet.MailboxOptions{AllowInternationalized: &yes})
+	noIDN, _ := internet.NewHostNameParser(internet.HostNameOptions{AllowIDN: &no})
+	portNoIDN, _ := internet.NewHostPortParser(internet.HostPortOptions{AllowIDN: &no})
+	var e error
+	_, e = iri.Parse("http://h/" + marker)
+	add(e)
+	_, e = min.Parse(marker)
+	add(e)
+	_, e = schemes.Parse("http://h/" + marker)
+	add(e)
+	_, e = noRel.Parse("/" + marker)
+	add(e)
+	_, e = noFrag.Parse("http://h/#" + marker)
+	add(e)
+	_, e = internet.ParseURI(long)
+	add(e)
+	_, e = internet.ParseIRI(long)
+	add(e)
+	_, e = internet.ParseIRI("http://u:" + marker + "@h/")
+	add(e)
+	_, e = tpl.Parse(marker)
+	add(e)
+	_, e = tplMin.Parse(marker)
+	add(e)
+	_, e = tplLevel.Parse("{a:3}" + marker)
+	add(e)
+	_, e = internet.ParseURITemplate(long)
+	add(e)
+	_, e = box.Parse(marker + "@b")
+	add(e)
+	_, e = boxMin.Parse(marker + "@b")
+	add(e)
+	_, e = boxIntl.Parse(strings.Repeat("é", 40) + "@" + marker)
+	add(e)
+	_, e = internet.ParseMailbox(marker + "@example.com")
+	add(e)
+	_, e = internet.ParseMailbox("a@" + marker)
+	add(e)
+	_, e = noIDN.Parse("bücher.example")
+	add(e)
+	_, e = portNoIDN.Parse("bücher.example:80")
+	add(e)
+	_, e = internet.ParseHostName(marker)
+	add(e)
+	_, e = internet.ParseHostName(strings.Repeat(marker, 3))
+	add(e)
+	_, e = internet.ParseHost("[" + marker + "]")
+	add(e)
+	_, e = internet.ParseHostPort(marker + ":80")
+	add(e)
+	_, e = internet.ParseHostPort("a." + marker + ":x")
+	add(e)
+	_, e = internet.ParseHostPort(strings.Repeat("a.", 200) + "b:80")
+	add(e)
+	_, e = internet.DecodePunycode(marker + "-a")
+	add(e)
+	_, e = internet.DecodePunycode(strings.Repeat(marker, 100))
+	add(e)
+	_, e = internet.EncodePunycode(strings.Repeat(marker, 100))
+	add(e)
+	_, e = internet.EncodePunycode(marker)
+	add(e)
+	_, e = internet.ParseIPv6("::" + marker)
+	add(e)
+	_, e = internet.ParseIPv4Network("1.2.3.4/" + marker)
+	add(e)
+	_, e = internet.ParseEUI64(marker)
+	add(e)
+	var r internet.IRI
+	add(r.UnmarshalText([]byte(long)))
+	var tp internet.URITemplate
+	add(tp.UnmarshalText([]byte(long)))
+	for _, err := range errs {
+		if err == nil {
+			continue
+		}
+		shown := []string{err.Error(), fmt.Sprintf("%v", err), fmt.Sprintf("%+v", err), fmt.Sprintf("%#v", err),
+			fmt.Sprintf("%q", err)}
+		if j, jerr := json.Marshal(err); jerr == nil {
+			shown = append(shown, string(j))
+		}
+		for cause := errors.Unwrap(err); cause != nil; cause = errors.Unwrap(cause) {
+			shown = append(shown, fmt.Sprintf("%#v", cause), cause.Error())
+		}
+		for _, form := range shown {
+			if strings.Contains(form, "SECRET") || strings.Contains(form, "\U0001f600") ||
+				strings.Contains(form, "\xe2\x82") || strings.Contains(form, "\\U0001f600") ||
+				strings.Contains(form, "1F600") {
+				t.Errorf("%T shows the text: %s", err, form)
+			}
+		}
+	}
+}

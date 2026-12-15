@@ -1,6 +1,10 @@
 package internet
 
-import "errors"
+import (
+	"errors"
+
+	units "ltr8.io/unicode-units"
+)
 
 // ErrNoText is what a MarshalText or an UnmarshalText answers for a type that has no text form: a
 // parser, and a Value. Without the methods encoding/json would write such a struct as {}, with no
@@ -77,8 +81,8 @@ func (r IRI) MarshalText() ([]byte, error) { return []byte(r.text), nil }
 // UnmarshalText reads an IRI reference, as ParseIRI does, which reads every URI reference too. It
 // changes nothing where it refuses.
 func (r *IRI) UnmarshalText(text []byte) error {
-	if len(text) > DefaultReferenceMaxLength {
-		return &IRIConstraintError{ConstraintMaxLength}
+	if units.LongerThanCodePointsBytes(text, DefaultReferenceMaxLength) {
+		return &IRIConstraintError{ConstraintMaxLength, limitOf(DefaultReferenceMaxLength)}
 	}
 	v, err := ParseIRI(string(text))
 	if err != nil {
@@ -112,8 +116,8 @@ func (t URITemplate) MarshalText() ([]byte, error) { return []byte(t.text), nil 
 
 // UnmarshalText reads a template, as ParseURITemplate does. It changes nothing where it refuses.
 func (t *URITemplate) UnmarshalText(text []byte) error {
-	if len(text) > DefaultTemplateMaxLength {
-		return &URITemplateConstraintError{ConstraintMaxLength}
+	if units.LongerThanCodePointsBytes(text, DefaultTemplateMaxLength) {
+		return &URITemplateConstraintError{ConstraintMaxLength, limitOf(DefaultTemplateMaxLength)}
 	}
 	v, err := ParseURITemplate(string(text))
 	if err != nil {

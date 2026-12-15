@@ -91,28 +91,41 @@ White_Space, Script, Joining_Type, Bidi_Class and Virama. A name that is valid u
 Unicode may be refused under an older one, for a code point assigned between them. Go 1.26 has
 Unicode 15.0 and Go 1.27 has 17.0.
 
-**The dependency is pinned by a pseudo-version.** `go.mod` requires `ltr8.io/unicode-identifier`
-(the repository ltr8-io/ltr8-unicode-identifier-go) at `v0.0.0-20261215083704-7690c3e09ecf`, the
-commit of its pull request 4, which mends its normalization of text with an octet that is part of no
-character. That commit is not released or tagged. The module path `ltr8.io` is served by go-import
-tags, and CI fetches the library from its repository with
-`GOPRIVATE=github.com/ltr8-io/*,ltr8.io/*`, never from a proxy. It moves to its released version
-before this port is released. That library brings `golang.org/x/text` in, for normalization. This
-package imports it nowhere, and the sources, the tests and a test of the imports say so; it reaches
-it only through that library.
+**ltr8-unicode-units is a released version.** `go.mod` requires `ltr8.io/unicode-units` at `v1.0.0`,
+which counts a text's code points for each length limit and for a label's characters. Like the
+module below, it is fetched from its repository by its go-import tag, with
+`GOPRIVATE=github.com/ltr8-io/*,ltr8.io/*`, never from a proxy.
+
+**The other dependency is pinned by a pseudo-version.** `go.mod` requires
+`ltr8.io/unicode-identifier` (the repository ltr8-io/ltr8-unicode-identifier-go) at
+`v0.0.0-20261215083704-7690c3e09ecf`, the commit of its pull request 4, which mends its
+normalization of text with an octet that is part of no character. That commit is not released or
+tagged. The module path `ltr8.io` is served by go-import tags, and CI fetches the library from its
+repository with `GOPRIVATE=github.com/ltr8-io/*,ltr8.io/*`, never from a proxy. It moves to its
+released version before this port is released. That library brings `golang.org/x/text` in, for
+normalization. This package imports it nowhere, and the sources, the tests and a test of the imports
+say so; it reaches it only through that library.
 
 ## Lengths
 
 A text past a length is refused before any byte of it is read, with a constraint error that names
-`MaxLength` and has no index. The lengths are in octets of UTF-8.
+`MaxLength` and has no index. A length is the text's code points, and each ill-formed subpart of
+UTF-8 counts as one, as ltr8-unicode-units counts them: a text of `n` octets is of `n/4` to `n`
+code points, so one of at most the maximum is passed without a read, one of more than four times it
+is refused without a read, and one between is read until its count passes the maximum. The message
+states the limit, as `internet: reference: MAX_LENGTH, more than 8192 code points`, and no field of
+the error holds it.
 
 | Type | Default | Upper bound | Whose |
 |---|---|---|---|
-| URI, IRI and URI Template | 8,192 | 65,536 | the library's |
-| Mailbox, with `AllowDotAtomDomain` | 1,024 | 8,192 | the library's |
+| URI, IRI and URI Template | 8,192 code points | 65,536 code points | the library's |
+| Mailbox, with `AllowDotAtomDomain` | 1,024 code points | 8,192 code points | the library's |
+| Punycode | 256 code points | 256 code points | the library's, with no option |
 
 The default is above the 8,000 octets that RFC 9110 section 4.1 asks every recipient to take. A
-text longer than the upper bound is work for a parser of one's own. To raise the default:
+text longer than the upper bound is work for a parser of one's own. A limit that a standard states
+stays in octets, as RFC 1035 and RFC 5321 state it: a label's 63, a name's 253 and a local part's
+64. To raise the default:
 
 ```go
 n := 65536
@@ -122,8 +135,9 @@ p, err := internet.NewURIParser(internet.IRIOptions{MaxLength: &n})
 Nothing else has an option: a host name is refused past RFC 1035's 253 octets and 63 a label, but
 only after its labels are read (Cost), an address, a network and an EUI are bounded by their
 formats, a host and port by the two, a mailbox without a dot-atom domain by RFC 5321's 64 octets of
-a local part and its domain, judged the same way, and Punycode is held to 256 octets read and
-written (`MaxPunycodeLength`), the library's own limit. A writer is not limited: `Expand` writes as
+a local part and its domain, judged the same way, and Punycode is held to 256 code points read and
+written (`MaxPunycodeLength`), the library's own limit, which for Punycode, an ASCII text, is its
+octets as well. A writer is not limited: `Expand` writes as
 long a text as its values make it, and a caller who expands a large value is the one who holds it.
 
 ## Cost
@@ -136,7 +150,8 @@ after the labels, so every label of a name of any length is read, and a name has
 here. This reaches `ParseHostName`, `ParseHost`, `ParseHostPort`, `UnmarshalText` of each and
 `encoding/json`, and `ParseMailbox`, whose domain is read as a host name before `DOMAIN_TOO_LONG` is
 judged: a 1 MB domain of A-labels is read in the time of the table, with or without
-`AllowInternationalized`. A mailbox with `AllowDotAtomDomain` is bounded at 1,024 octets by default.
+`AllowInternationalized`. A mailbox with `AllowDotAtomDomain` is bounded at 1,024 code points by
+default.
 Cost grows with the text, linearly, and a caller who takes a name from a source that is not bounded
 bounds it first. Reading a megabyte of labels takes:
 
@@ -175,11 +190,14 @@ The other reads, measured at their greatest length (`TestCostReport`):
 
 | Dearest text | Time per MB | Memory, as a multiple of the text |
 |---|---|---|
-| a URI of 65,536 octets of `?` in a query | 5.7 ms | none for `Valid`, the text once for `Parse` |
-| a URI of 65,536 octets of `:` | 4.9 ms | as above |
-| a template of 65,536 octets | 3.2 ms | as above |
-| a dot-atom mailbox of 8,192 octets (`AllowDotAtomDomain`) | 1.3 to 1.7 ms | as above |
-| Punycode of 256 octets | 3 microseconds a read | 6 times |
+| a URI of 65,536 code points, `?` in a query | 5.5 ms | none for `Valid`, the text once for `Parse` |
+| a URI of 65,536 code points, `:` | 5.0 ms | as above |
+| an IRI of 65,536 code points of a two-octet character (131,066 octets) | 4.8 ms | as above |
+| an IRI of 65,536 code points of a four-octet character (262,126 octets) | 4.2 ms | as above |
+| a template of 65,536 code points, `{a}` | 3.1 ms | as above |
+| a template of 65,536 code points of a four-octet literal (262,144 octets) | 2.6 ms | as above |
+| a dot-atom mailbox of 8,192 code points (`AllowDotAtomDomain`) | 1.3 to 2.9 ms | as above |
+| Punycode of 256 code points | 3 microseconds a read | 6 times |
 
 The writer of an expansion is not limited: one 2 MB value of a two-octet character expands to 6 MB
 in 9 ms and allocates about 19 times the value.
@@ -196,7 +214,8 @@ pins, holds the answers they leave open.
 
 ## Requirements
 
-Go 1.26 or later. The module's one dependency is ltr8-unicode-identifier-go.
+Go 1.26 or later. The module's two dependencies are of the family: ltr8-unicode-units-go (the module
+`ltr8.io/unicode-units`, at `v1.0.0`), which counts the lengths, and ltr8-unicode-identifier-go.
 
 ## Building
 

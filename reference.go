@@ -3,11 +3,14 @@ package internet
 import (
 	"slices"
 	"strings"
+
+	units "ltr8.io/unicode-units"
 )
 
-// The lengths of a URI, an IRI and a URI Template, in octets of UTF-8. The default is the
+// The lengths of a URI, an IRI and a URI Template, in code points. The default is the
 // library's, above the 8,000 octets that RFC 9110 section 4.1 recommends a URI be read to, and the
-// upper bound is eight times it.
+// upper bound is eight times it. A length counts the text's code points, each ill-formed subpart of
+// UTF-8 as one.
 const (
 	DefaultReferenceMaxLength = 8192
 	UpperReferenceMaxLength   = 65536
@@ -369,9 +372,10 @@ func ValidIRI(text string) bool { return IRIParser{iri: true}.Valid(text) }
 // IRIOptions are the options of a URI or an IRI parser. A nil pointer is unset. A nil list is unset
 // and admits everything; one that is empty and not nil admits nothing, and is refused.
 type IRIOptions struct {
-	// MinLength admits a text of at least this many octets of UTF-8.
+	// MinLength admits a text of at least this many code points.
 	MinLength *int
-	// MaxLength admits a text of at most this many octets, 0 to 65,536. It is 8,192 where unset.
+	// MaxLength admits a text of at most this many code points, 0 to 65,536. It is 8,192 where
+	// unset.
 	MaxLength *int
 	// Schemes admits a reference whose scheme is one of these, compared with ASCII letters folded.
 	// A relative reference has none.
@@ -439,7 +443,7 @@ func newReferenceParser(o IRIOptions, iri bool) (IRIParser, error) {
 	return p, nil
 }
 
-// MaxLength is the greatest length that the parser admits, in octets.
+// MaxLength is the greatest length that the parser admits, in code points.
 func (p IRIParser) MaxLength() int {
 	if p.max > 0 {
 		return p.max - 1
@@ -480,12 +484,12 @@ func (p IRIParser) Equal(o IRIParser) bool {
 
 // Violation names the constraint that a reference breaks, in the order MinLength, MaxLength,
 // AllowRelative, Schemes, AllowFragment, and whether it breaks one. The length is the reference's
-// text in octets.
+// text in code points.
 func (p IRIParser) Violation(r IRI) (Constraint, bool) {
-	if len(r.text) < p.min-1 && p.min > 0 {
+	if p.min > 0 && units.ShorterThanCodePoints(r.text, int64(p.min-1)) {
 		return ConstraintMinLength, true
 	}
-	if len(r.text) > p.MaxLength() {
+	if units.LongerThanCodePoints(r.text, int64(p.MaxLength())) {
 		return ConstraintMaxLength, true
 	}
 	if p.noRelative && r.IsRelative() {
@@ -508,12 +512,23 @@ func (p IRIParser) Violation(r IRI) (Constraint, bool) {
 	return "", false
 }
 
-func (p IRIParser) parse(text string, iri bool) (IRI, error) {
-	if p.min > 0 && len(text) < p.min-1 {
-		return IRI{}, &IRIConstraintError{ConstraintMinLength}
+// limit is the limit that a length constraint broke, for the message of the refusal.
+func (p IRIParser) limit(c Constraint) bound {
+	switch c {
+	case ConstraintMinLength:
+		return limitOf(p.min - 1)
+	case ConstraintMaxLength:
+		return limitOf(p.MaxLength())
 	}
-	if len(text) > p.MaxLength() {
-		return IRI{}, &IRIConstraintError{ConstraintMaxLength}
+	return bound{}
+}
+
+func (p IRIParser) parse(text string, iri bool) (IRI, error) {
+	if p.min > 0 && units.ShorterThanCodePoints(text, int64(p.min-1)) {
+		return IRI{}, &IRIConstraintError{ConstraintMinLength, limitOf(p.min - 1)}
+	}
+	if units.LongerThanCodePoints(text, int64(p.MaxLength())) {
+		return IRI{}, &IRIConstraintError{ConstraintMaxLength, limitOf(p.MaxLength())}
 	}
 	parts, f := scanReference(text, iri)
 	if f.reason != "" {
@@ -521,7 +536,7 @@ func (p IRIParser) parse(text string, iri bool) (IRI, error) {
 	}
 	r := makeIRI(text, parts)
 	if c, bad := p.Violation(r); bad {
-		return IRI{}, &IRIConstraintError{c}
+		return IRI{}, &IRIConstraintError{c, p.limit(c)}
 	}
 	return r, nil
 }
@@ -533,7 +548,8 @@ func (p IRIParser) Parse(text string) (IRI, error) { return p.parse(text, p.iri)
 
 // Valid reports whether the parser reads text.
 func (p IRIParser) Valid(text string) bool {
-	if p.min > 0 && len(text) < p.min-1 || len(text) > p.MaxLength() {
+	if p.min > 0 && units.ShorterThanCodePoints(text, int64(p.min-1)) ||
+		units.LongerThanCodePoints(text, int64(p.MaxLength())) {
 		return false
 	}
 	parts, f := scanReference(text, p.iri)
