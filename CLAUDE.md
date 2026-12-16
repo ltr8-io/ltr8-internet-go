@@ -110,7 +110,8 @@ Each is easy to break silently; the test that holds it is named.
 - **A wrong answer in a case fails the reader** (`TestAPlantedWrongAnswerFailsTheReader`), and a
   fault of the suite is a failure (`TestAFaultOfTheSuiteIsAFailure`).
 - **A refusal is syntax, a constraint or a limit, and a family's kinds share an interface**
-  (`TestRefusalsAreParserErrorsAndHaveBounds`, `TestPunycodeLimitIsALimitError`).
+  (`TestRefusalsAreParserErrorsAndHaveBounds`, `TestPunycodeLimitIsALimitError`,
+  `TestABoundOfZeroIsAFigure`).
 - **The public surface is what the hub lists, documented, and has no dependency outside the
   family** (`TestThePublicSurface`, `TestNoDependencyOutsideTheFamily`).
 - **Every code point has RFC 5892's derived property, and the contextual rules apply per

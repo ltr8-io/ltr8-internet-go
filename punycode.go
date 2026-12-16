@@ -192,8 +192,9 @@ func encodePunycode(in []rune) (string, refusal) {
 // DecodePunycode reads the Punycode that an A-label carries after its "xn--", RFC 3492 with IDNA's
 // parameters, and answers the text it decodes to. Nothing is judged of that text but that it is
 // Unicode: IDNA2008's checks are a host name's. It refuses a text of more than 256 code points, one
-// whose integers pass 2^31 - 1, and a code point beyond U+10FFFF or a surrogate, with a
-// *PunycodeSyntaxError. The 256 count code points, each ill-formed subpart of UTF-8 as one.
+// whose integers pass 2^31 - 1, and a code point beyond U+10FFFF or a surrogate. The first it
+// refuses with a *PunycodeLimitError and the others with a *PunycodeSyntaxError. The 256 count code
+// points, each ill-formed subpart of UTF-8 as one.
 func DecodePunycode(text string) (string, error) {
 	r, f := decodePunycode(text)
 	if f.reason != "" {

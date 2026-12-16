@@ -21,8 +21,8 @@ the cases of a lone surrogate, which a Go string cannot hold.
   where 8,192 octets refused it. A label's 63, a name's 253 and a local part's 64 stay octets, and
   a label's characters, 59 at most beyond ASCII, count code points.
 - The message of a refused length states the limit in code points, as `internet: reference:
-  MAX_LENGTH, more than 8192 code points`, and of a Punycode `TOO_LONG` the 256. No exported field
-  holds the limit.
+  MAX_LENGTH, more than 8192 code points`, and of a Punycode `TOO_LONG` the 256. The figure is also
+  the exported `Bound` of the error.
 - `UnmarshalText` of a reference and a template counts code points as the parsers do.
 - A refusal is syntax, a constraint or a limit. `ParseError` of each family is now `SyntaxError`:
   `AddressParseError` is `AddressSyntaxError`, and so for `NetworkParseError`, `EUIParseError`,

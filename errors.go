@@ -125,11 +125,11 @@ func (r refusal) message(what string) string {
 func constraintMessage(what string, c Constraint) string { return what + ": " + string(c) }
 
 // lengthMessage is a length constraint's message: the constraint, and the figure that the length
-// was held to, in code points, where the error has it. An error that a caller built has a Bound of
-// 0 or less, and states none.
+// was held to, in code points, where the error has it. A Bound of -1 is none and 0 or more is a
+// figure: a caller that builds the error sets Bound, since the zero value is 0.
 func lengthMessage(what string, c Constraint, bound int) string {
 	s := constraintMessage(what, c)
-	if bound <= 0 {
+	if bound < 0 || c != ConstraintMinLength && c != ConstraintMaxLength {
 		return s
 	}
 	if c == ConstraintMinLength {
@@ -342,7 +342,8 @@ type IRIConstraintError struct {
 	Constraint Constraint
 
 	// Bound is the MinLength or the MaxLength that the text was held to, in code points, and -1 for
-	// every other constraint. It is the option's figure and nothing of the text.
+	// every other constraint. It is the option's figure and nothing of the text. A caller that
+	// builds the error sets Bound, since Go's zero value is 0, and -1 means none.
 	Bound int
 }
 
@@ -357,7 +358,8 @@ type MailboxConstraintError struct {
 	Constraint Constraint
 
 	// Bound is the MinLength or the MaxLength that the text was held to, in code points, and -1 for
-	// every other constraint. It is the option's figure and nothing of the text.
+	// every other constraint. It is the option's figure and nothing of the text. A caller that
+	// builds the error sets Bound, since Go's zero value is 0, and -1 means none.
 	Bound int
 }
 
@@ -371,7 +373,8 @@ type URITemplateConstraintError struct {
 	Constraint Constraint
 
 	// Bound is the MinLength or the MaxLength that the text was held to, in code points, and -1 for
-	// every other constraint. It is the option's figure and nothing of the text.
+	// every other constraint. It is the option's figure and nothing of the text. A caller that
+	// builds the error sets Bound, since Go's zero value is 0, and -1 means none.
 	Bound int
 }
 

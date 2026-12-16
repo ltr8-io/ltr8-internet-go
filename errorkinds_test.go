@@ -90,3 +90,19 @@ func TestPunycodeLimitIsALimitError(t *testing.T) {
 		t.Errorf("syntax: %#v", err)
 	}
 }
+
+// A Bound of 0 is a figure and -1 is none.
+func TestABoundOfZeroIsAFigure(t *testing.T) {
+	zero := 0
+	p, err := internet.NewIRIParser(internet.IRIOptions{MaxLength: &zero})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = p.Parse("a")
+	if want := "internet: reference: MAX_LENGTH, more than 0 code points"; err == nil || err.Error() != want {
+		t.Errorf("got %v, want %s", err, want)
+	}
+	if got := (&internet.IRIConstraintError{Constraint: internet.ConstraintMaxLength, Bound: -1}).Error(); got != "internet: reference: MAX_LENGTH" {
+		t.Errorf("none: %s", got)
+	}
+}

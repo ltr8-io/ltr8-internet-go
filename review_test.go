@@ -35,7 +35,7 @@ func TestEveryKindOfMessageIsHeldWhole(t *testing.T) {
 		{&internet.NetworkConstraintError{Constraint: internet.ConstraintMinPrefix}, "internet: network: MIN_PREFIX"},
 		{&internet.HostNameConstraintError{Constraint: internet.ConstraintAllowIDN}, "internet: host name: ALLOW_IDN"},
 		{&internet.IRIConstraintError{Constraint: internet.ConstraintSchemes}, "internet: reference: SCHEMES"},
-		{&internet.MailboxConstraintError{Constraint: internet.ConstraintMaxLength}, "internet: mailbox: MAX_LENGTH"},
+		{&internet.MailboxConstraintError{Constraint: internet.ConstraintMaxLength, Bound: -1}, "internet: mailbox: MAX_LENGTH"},
 		{&internet.URITemplateConstraintError{Constraint: internet.ConstraintMaxLevel}, "internet: URI Template: MAX_LEVEL"},
 		{&internet.HostPortConstraintError{Constraint: internet.ConstraintMinPort}, "internet: host and port: MIN_PORT"},
 		{&internet.OptionError{Option: "Within"}, "internet: options admit nothing or are out of range: Within"},
