@@ -30,7 +30,7 @@ func TestJSONV2(t *testing.T) {
 		if _, ok := errors.AsType[*jsontext.SyntacticError](err); !ok {
 			t.Errorf("%q: %T %v", in, err, err)
 		}
-		if _, ok := errors.AsType[*internet.HostParseError](err); ok {
+		if _, ok := errors.AsType[*internet.HostSyntaxError](err); ok {
 			t.Errorf("%q: the text reached the read", in)
 		}
 		if w.N != a {
@@ -44,7 +44,7 @@ func TestJSONV2(t *testing.T) {
 	if _, ok := errors.AsType[*json.SemanticError](err); !ok {
 		t.Errorf("%T %v", err, err)
 	}
-	if _, ok := errors.AsType[*internet.HostParseError](err); !ok {
+	if _, ok := errors.AsType[*internet.HostSyntaxError](err); !ok {
 		t.Errorf("the refusal is lost: %v", err)
 	}
 	if w.N != a {

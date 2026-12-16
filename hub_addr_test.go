@@ -70,7 +70,7 @@ func init() {
 		if v6 {
 			parseNet, plain, valid = internet.ParseIPv6Network, internet.ParseIPv6, internet.ValidIPv6
 		}
-		syntax := reflect.TypeOf((*internet.AddressParseError)(nil))
+		syntax := reflect.TypeOf((*internet.AddressSyntaxError)(nil))
 		register(name, impl{
 			syntax: syntax, constraint: reflect.TypeOf((*internet.AddressConstraintError)(nil)),
 			readers: func(c suiteCase) ([]reader, bool, error) {
@@ -158,7 +158,7 @@ func init() {
 			parseNet, valid = internet.ParseIPv6Network, internet.ValidIPv6Network
 		}
 		register(name, impl{
-			syntax:     reflect.TypeOf((*internet.NetworkParseError)(nil)),
+			syntax:     reflect.TypeOf((*internet.NetworkSyntaxError)(nil)),
 			constraint: reflect.TypeOf((*internet.NetworkConstraintError)(nil)),
 			readers: func(c suiteCase) ([]reader, bool, error) {
 				if !zeroBits {
@@ -235,8 +235,8 @@ func init() {
 	for _, name := range []string{"eui48", "eui64"} {
 		name := name
 		register(name, impl{
-			syntax:     reflect.TypeOf((*internet.EUIParseError)(nil)),
-			constraint: reflect.TypeOf((*internet.EUIParseError)(nil)),
+			syntax:     reflect.TypeOf((*internet.EUISyntaxError)(nil)),
+			constraint: reflect.TypeOf((*internet.EUISyntaxError)(nil)),
 			readers: func(c suiteCase) ([]reader, bool, error) {
 				if name == "eui48" {
 					return []reader{{name: "plain", read: func(s string) (any, error) { o, err := internet.ParseEUI48(s); return o[:], err }, valid: internet.ValidEUI48}}, false, nil

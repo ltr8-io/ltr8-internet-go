@@ -9,8 +9,9 @@ import (
 
 func init() {
 	register("punycode", impl{
-		syntax:     reflect.TypeOf((*internet.PunycodeError)(nil)),
-		constraint: reflect.TypeOf((*internet.PunycodeError)(nil)),
+		syntax:     reflect.TypeOf((*internet.PunycodeSyntaxError)(nil)),
+		constraint: reflect.TypeOf((*internet.PunycodeSyntaxError)(nil)),
+		limit:      reflect.TypeOf((*internet.PunycodeLimitError)(nil)),
 		readers: func(c suiteCase) ([]reader, bool, error) {
 			return []reader{{name: "decode", read: func(s string) (any, error) { return internet.DecodePunycode(s) }}}, false, nil
 		},

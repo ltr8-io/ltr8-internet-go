@@ -111,10 +111,10 @@ func scanHostPort(text string) (HostPort, hostPortFault) {
 	return out, hostPortFault{}
 }
 
-func hostPortError(f hostPortFault) *HostPortParseError {
-	e := &HostPortParseError{Reason: f.reason, Index: f.index}
+func hostPortError(f hostPortFault) *HostPortSyntaxError {
+	e := &HostPortSyntaxError{Reason: f.reason, Index: f.index}
 	if f.cause.reason != "" {
-		e.cause = &HostParseError{f.cause.reason, f.cause.index}
+		e.cause = &HostSyntaxError{f.cause.reason, f.cause.index}
 	}
 	return e
 }
@@ -124,7 +124,7 @@ func hostPortError(f hostPortFault) *HostPortParseError {
 // first ":", and a second ":" is an IPv6 address written without brackets. The host is then read as
 // ParseHost reads it, and the port is digits alone, 0 to 65535, with leading zeros read as the
 // number. An empty port is no port. A host that is empty, an IPvFuture literal and a zone
-// identifier are refused. It refuses with a *HostPortParseError.
+// identifier are refused. It refuses with a *HostPortSyntaxError.
 func ParseHostPort(text string) (HostPort, error) {
 	h, f := scanHostPort(text)
 	if f.reason != "" {
@@ -241,7 +241,7 @@ func (p HostPortParser) Violation(h HostPort) (Constraint, bool) {
 }
 
 // Parse reads a host and a port and holds them to the options. It refuses with a
-// *HostPortParseError, or a *HostPortConstraintError.
+// *HostPortSyntaxError, or a *HostPortConstraintError.
 func (p HostPortParser) Parse(text string) (HostPort, error) {
 	h, err := ParseHostPort(text)
 	if err != nil {

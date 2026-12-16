@@ -355,12 +355,12 @@ func (r IRI) Fragment() (string, bool) {
 func (r IRI) IsRelative() bool { return r.schemeEnd == 0 }
 
 // ParseURI reads a URI reference by RFC 3986 Appendix A's URI-reference. A character beyond ASCII
-// is refused first. It refuses with an *IRIParseError.
+// is refused first. It refuses with an *IRISyntaxError.
 func ParseURI(text string) (IRI, error) { return IRIParser{}.parse(text, false) }
 
 // ParseIRI reads an IRI reference by RFC 3987 section 2.2's IRI-reference, which adds ucschar where
 // unreserved stands and iprivate in the query. RFC 3987 section 4's bidirectional rules are not
-// checked. It refuses with an *IRIParseError.
+// checked. It refuses with an *IRISyntaxError.
 func ParseIRI(text string) (IRI, error) { return IRIParser{iri: true}.parse(text, true) }
 
 // ValidURI reports whether text is a URI reference of at most 8,192 octets.
@@ -519,22 +519,22 @@ func (p IRIParser) optionViolation(r IRI) (Constraint, bool) {
 }
 
 // limit is the limit that a length constraint broke, for the message of the refusal.
-func (p IRIParser) limit(c Constraint) bound {
+func (p IRIParser) limit(c Constraint) int {
 	switch c {
 	case ConstraintMinLength:
-		return limitOf(p.min - 1)
+		return p.min - 1
 	case ConstraintMaxLength:
-		return limitOf(p.MaxLength())
+		return p.MaxLength()
 	}
-	return bound{}
+	return -1
 }
 
 func (p IRIParser) parse(text string, iri bool) (IRI, error) {
 	if p.min > 0 && units.ShorterThanCodePoints(text, int64(p.min-1)) {
-		return IRI{}, &IRIConstraintError{ConstraintMinLength, limitOf(p.min - 1)}
+		return IRI{}, &IRIConstraintError{ConstraintMinLength, p.min - 1}
 	}
 	if units.LongerThanCodePoints(text, int64(p.MaxLength())) {
-		return IRI{}, &IRIConstraintError{ConstraintMaxLength, limitOf(p.MaxLength())}
+		return IRI{}, &IRIConstraintError{ConstraintMaxLength, p.MaxLength()}
 	}
 	return p.read(text, iri)
 }
@@ -543,7 +543,7 @@ func (p IRIParser) parse(text string, iri bool) (IRI, error) {
 func (p IRIParser) read(text string, iri bool) (IRI, error) {
 	parts, f := scanReference(text, iri)
 	if f.reason != "" {
-		return IRI{}, &IRIParseError{f.reason, f.index}
+		return IRI{}, &IRISyntaxError{f.reason, f.index}
 	}
 	r := makeIRI(text, parts)
 	if c, bad := p.optionViolation(r); bad {
@@ -554,7 +554,7 @@ func (p IRIParser) read(text string, iri bool) (IRI, error) {
 
 // Parse reads a reference of the parser's grammar. The length is judged first, before a character
 // is read, and refused with an *IRIConstraintError, as every other option is once the text is a
-// reference. A text that is no reference is refused with an *IRIParseError.
+// reference. A text that is no reference is refused with an *IRISyntaxError.
 func (p IRIParser) Parse(text string) (IRI, error) { return p.parse(text, p.iri) }
 
 // Valid reports whether the parser reads text.

@@ -35,7 +35,7 @@ func init() {
 	for _, name := range []string{"uri-reference", "iri-reference"} {
 		iri := name == "iri-reference"
 		register(name, impl{
-			syntax:     reflect.TypeOf((*internet.IRIParseError)(nil)),
+			syntax:     reflect.TypeOf((*internet.IRISyntaxError)(nil)),
 			constraint: reflect.TypeOf((*internet.IRIConstraintError)(nil)),
 			readers: func(c suiteCase) ([]reader, bool, error) {
 				newParser := internet.NewURIParser

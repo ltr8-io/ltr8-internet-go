@@ -10,7 +10,7 @@ import (
 
 func init() {
 	register("uri-template", impl{
-		syntax:     reflect.TypeOf((*internet.URITemplateParseError)(nil)),
+		syntax:     reflect.TypeOf((*internet.URITemplateSyntaxError)(nil)),
 		constraint: reflect.TypeOf((*internet.URITemplateConstraintError)(nil)),
 		readers: func(c suiteCase) ([]reader, bool, error) {
 			if len(c.options) == 0 {

@@ -66,7 +66,6 @@ const (
 	ReasonIPFuture              Reason = "IP_FUTURE"
 	ReasonPort                  Reason = "PORT"
 	ReasonColonInFirstSegment   Reason = "COLON_IN_FIRST_SEGMENT"
-	ReasonTooLong               Reason = "TOO_LONG"
 	ReasonNotBasic              Reason = "NOT_BASIC"
 	ReasonTruncated             Reason = "TRUNCATED"
 	ReasonOverflow              Reason = "OVERFLOW"
@@ -125,138 +124,172 @@ func (r refusal) message(what string) string {
 
 func constraintMessage(what string, c Constraint) string { return what + ": " + string(c) }
 
-// A bound is the limit of a length that a refusal states, in code points. Only the message of the
-// error reads it, so that no field of the error is public. An error that a caller built has none.
-type bound struct {
-	n   int
-	set bool
-}
-
-func limitOf(n int) bound { return bound{n, true} }
-
-// lengthMessage is a length constraint's message: the constraint, and the limit that was broken
-// where the error has it.
-func lengthMessage(what string, c Constraint, b bound) string {
+// lengthMessage is a length constraint's message: the constraint, and the figure that the length
+// was held to, in code points, where the error has it. An error that a caller built has a Bound of
+// 0 or less, and states none.
+func lengthMessage(what string, c Constraint, bound int) string {
 	s := constraintMessage(what, c)
-	if !b.set {
+	if bound <= 0 {
 		return s
 	}
 	if c == ConstraintMinLength {
-		return s + ", fewer than " + strconv.Itoa(b.n) + " code points"
+		return s + ", fewer than " + strconv.Itoa(bound) + " code points"
 	}
-	return s + ", more than " + strconv.Itoa(b.n) + " code points"
+	return s + ", more than " + strconv.Itoa(bound) + " code points"
 }
 
 // The syntax errors. Each holds a reason and an index and nothing of the text, so that no way of
 // printing one shows a character of it. An index counts bytes of the text, and is -1 where the
 // reason names no place.
 
-// An AddressParseError is the refusal of a text read as an IPv4 or an IPv6 address.
-type AddressParseError struct {
+// An AddressSyntaxError is the refusal of a text read as an IPv4 or an IPv6 address.
+type AddressSyntaxError struct {
 	Reason Reason
 	Index  int
 }
 
 // Error says why, and where, and never quotes the text.
-func (e *AddressParseError) Error() string {
+func (e *AddressSyntaxError) Error() string {
 	return refusal{e.Reason, e.Index}.message("internet: address")
 }
 
-// A NetworkParseError is the refusal of a text read as a network.
-type NetworkParseError struct {
+// A NetworkSyntaxError is the refusal of a text read as a network.
+type NetworkSyntaxError struct {
 	Reason Reason
 	Index  int
 }
 
 // Error says why, and where, and never quotes the text.
-func (e *NetworkParseError) Error() string {
+func (e *NetworkSyntaxError) Error() string {
 	return refusal{e.Reason, e.Index}.message("internet: network")
 }
 
-// An EUIParseError is the refusal of a text read as an EUI-48 or an EUI-64.
-type EUIParseError struct {
+// An EUISyntaxError is the refusal of a text read as an EUI-48 or an EUI-64.
+type EUISyntaxError struct {
 	Reason Reason
 	Index  int
 }
 
 // Error says why, and where, and never quotes the text.
-func (e *EUIParseError) Error() string { return refusal{e.Reason, e.Index}.message("internet: EUI") }
+func (e *EUISyntaxError) Error() string { return refusal{e.Reason, e.Index}.message("internet: EUI") }
 
-// A HostParseError is the refusal of a text read as a host name or a host.
-type HostParseError struct {
+// A HostSyntaxError is the refusal of a text read as a host name or a host.
+type HostSyntaxError struct {
 	Reason Reason
 	Index  int
 }
 
 // Error says why, and where, and never quotes the text.
-func (e *HostParseError) Error() string { return refusal{e.Reason, e.Index}.message("internet: host") }
+func (e *HostSyntaxError) Error() string { return refusal{e.Reason, e.Index}.message("internet: host") }
 
-// A PunycodeError is the refusal of a text read or written as Punycode.
-type PunycodeError struct {
+// A PunycodeSyntaxError is the refusal of a text read or written as Punycode that no limit
+// explains: an integer past 2^31 - 1, a code point that is no Unicode, a character that is no
+// digit.
+type PunycodeSyntaxError struct {
 	Reason Reason
 	Index  int
 }
 
-// Error says why, and where, and never quotes the text. For ReasonTooLong it states the limit, 256
-// code points.
-func (e *PunycodeError) Error() string {
-	s := refusal{e.Reason, e.Index}.message("internet: Punycode")
-	if e.Reason == ReasonTooLong {
-		s += ", more than " + strconv.Itoa(MaxPunycodeLength) + " code points"
+// Error says why, and where, and never quotes the text.
+func (e *PunycodeSyntaxError) Error() string {
+	return refusal{e.Reason, e.Index}.message("internet: Punycode")
+}
+
+// A Limit is a bound that no option moves: a caller must store the value another way, or use
+// another reader. Its text is the suite's. A minor version may add one, so a switch over a Limit
+// has a default.
+type Limit string
+
+// The limits.
+const (
+	// LimitTooLong: Punycode of more than 256 code points, read, or written from a text whose
+	// Punycode would be longer.
+	LimitTooLong Limit = "TOO_LONG"
+)
+
+// A PunycodeLimitError is the refusal of a text read or written as Punycode that is past a [Limit].
+// It holds the limit, its figure and an index, and nothing of the text.
+type PunycodeLimitError struct {
+	// Limit is the limit that the text is past.
+	Limit Limit
+	// Bound is the limit's figure: 256 code points.
+	Bound int64
+	// Index counts bytes from the start of the text read, and is -1 of a text written.
+	Index int
+}
+
+// Error says which limit, its figure and where, and never quotes the text.
+func (e *PunycodeLimitError) Error() string {
+	s := "internet: Punycode: " + string(e.Limit)
+	if e.Index >= 0 {
+		s += " at byte " + strconv.Itoa(e.Index)
 	}
-	return s
+	return s + ", more than " + strconv.FormatInt(e.Bound, 10) + " code points"
 }
 
-// An IRIParseError is the refusal of a text read as a URI or an IRI reference.
-type IRIParseError struct {
+// reasonTooLong is the reason that a Punycode read or write fails with past its limit, which a
+// caller sees as [LimitTooLong].
+const reasonTooLong = "TOO_LONG"
+
+// punycodeRefusal is the error of a failure of a read or a write of Punycode: a limit error for
+// the one past 256 code points, and a syntax error for any other.
+func punycodeRefusal(f refusal) error {
+	if f.reason == reasonTooLong {
+		return &PunycodeLimitError{Limit: LimitTooLong, Bound: MaxPunycodeLength, Index: f.index}
+	}
+	return &PunycodeSyntaxError{f.reason, f.index}
+}
+
+// An IRISyntaxError is the refusal of a text read as a URI or an IRI reference.
+type IRISyntaxError struct {
 	Reason Reason
 	Index  int
 }
 
 // Error says why, and where, and never quotes the text.
-func (e *IRIParseError) Error() string {
+func (e *IRISyntaxError) Error() string {
 	return refusal{e.Reason, e.Index}.message("internet: reference")
 }
 
-// A MailboxParseError is the refusal of a text read as a mailbox.
-type MailboxParseError struct {
+// A MailboxSyntaxError is the refusal of a text read as a mailbox.
+type MailboxSyntaxError struct {
 	Reason Reason
 	Index  int
 }
 
 // Error says why, and where, and never quotes the text.
-func (e *MailboxParseError) Error() string {
+func (e *MailboxSyntaxError) Error() string {
 	return refusal{e.Reason, e.Index}.message("internet: mailbox")
 }
 
-// A URITemplateParseError is the refusal of a text read as a URI Template.
-type URITemplateParseError struct {
+// A URITemplateSyntaxError is the refusal of a text read as a URI Template.
+type URITemplateSyntaxError struct {
 	Reason Reason
 	Index  int
 }
 
 // Error says why, and where, and never quotes the text.
-func (e *URITemplateParseError) Error() string {
+func (e *URITemplateSyntaxError) Error() string {
 	return refusal{e.Reason, e.Index}.message("internet: URI Template")
 }
 
-// A HostPortParseError is the refusal of a text read as a host and a port. For every reason but
+// A HostPortSyntaxError is the refusal of a text read as a host and a port. For every reason but
 // ReasonHost and ReasonHostTooLong it holds no host's refusal; for those two, Unwrap gives the
 // host's.
-type HostPortParseError struct {
+type HostPortSyntaxError struct {
 	Reason Reason
 	Index  int
-	cause  *HostParseError
+	cause  *HostSyntaxError
 }
 
 // Error says why, and where, and never quotes the text.
-func (e *HostPortParseError) Error() string {
+func (e *HostPortSyntaxError) Error() string {
 	return refusal{e.Reason, e.Index}.message("internet: host and port")
 }
 
 // Unwrap is the host's refusal where the reason is ReasonHost or ReasonHostTooLong, and nil
 // otherwise.
-func (e *HostPortParseError) Unwrap() error {
+func (e *HostPortSyntaxError) Unwrap() error {
 	if e.cause == nil {
 		return nil
 	}
@@ -308,13 +341,14 @@ func (e *HostNameConstraintError) Error() string {
 type IRIConstraintError struct {
 	Constraint Constraint
 
-	// limit is the length that MinLength or MaxLength set, which only the message states.
-	limit bound
+	// Bound is the MinLength or the MaxLength that the text was held to, in code points, and -1 for
+	// every other constraint. It is the option's figure and nothing of the text.
+	Bound int
 }
 
-// Error names the constraint, and for a length the limit in code points.
+// Error names the constraint, and for a length the figure in code points.
 func (e *IRIConstraintError) Error() string {
-	return lengthMessage("internet: reference", e.Constraint, e.limit)
+	return lengthMessage("internet: reference", e.Constraint, e.Bound)
 }
 
 // A MailboxConstraintError is the refusal of a mailbox for its length, which MinLength or
@@ -322,26 +356,28 @@ func (e *IRIConstraintError) Error() string {
 type MailboxConstraintError struct {
 	Constraint Constraint
 
-	// limit is the length that MinLength or MaxLength set, which only the message states.
-	limit bound
+	// Bound is the MinLength or the MaxLength that the text was held to, in code points, and -1 for
+	// every other constraint. It is the option's figure and nothing of the text.
+	Bound int
 }
 
-// Error names the constraint, and for a length the limit in code points.
+// Error names the constraint, and for a length the figure in code points.
 func (e *MailboxConstraintError) Error() string {
-	return lengthMessage("internet: mailbox", e.Constraint, e.limit)
+	return lengthMessage("internet: mailbox", e.Constraint, e.Bound)
 }
 
 // A URITemplateConstraintError is the refusal of a template by MinLength, MaxLength or MaxLevel.
 type URITemplateConstraintError struct {
 	Constraint Constraint
 
-	// limit is the length that MinLength or MaxLength set, which only the message states.
-	limit bound
+	// Bound is the MinLength or the MaxLength that the text was held to, in code points, and -1 for
+	// every other constraint. It is the option's figure and nothing of the text.
+	Bound int
 }
 
-// Error names the constraint, and for a length the limit in code points.
+// Error names the constraint, and for a length the figure in code points.
 func (e *URITemplateConstraintError) Error() string {
-	return lengthMessage("internet: URI Template", e.Constraint, e.limit)
+	return lengthMessage("internet: URI Template", e.Constraint, e.Bound)
 }
 
 // A HostPortConstraintError is the refusal of a host and port by an option.
@@ -364,3 +400,87 @@ type OptionError struct {
 func (e *OptionError) Error() string {
 	return "internet: options admit nothing or are out of range: " + e.Option
 }
+
+// The interfaces of a family's refusals. Each holds the errors of one family that share a syntax
+// error, and no other type implements it. A caller finds any with errors.As and a pointer to the
+// interface. A later version may add a kind of refusal, so a type switch over one has a default.
+
+// An AddressParserError is a refusal of a read of an IPv4 or an IPv6 address: a
+// [*AddressSyntaxError] or an [*AddressConstraintError].
+type AddressParserError interface {
+	error
+	addressParserError()
+}
+
+func (*AddressSyntaxError) addressParserError()     {}
+func (*AddressConstraintError) addressParserError() {}
+
+// A NetworkParserError is a refusal of a read of a network: a [*NetworkSyntaxError] or a
+// [*NetworkConstraintError].
+type NetworkParserError interface {
+	error
+	networkParserError()
+}
+
+func (*NetworkSyntaxError) networkParserError()     {}
+func (*NetworkConstraintError) networkParserError() {}
+
+// A HostParserError is a refusal of a read of a host name or a host: a [*HostSyntaxError] or a
+// [*HostNameConstraintError].
+type HostParserError interface {
+	error
+	hostParserError()
+}
+
+func (*HostSyntaxError) hostParserError()         {}
+func (*HostNameConstraintError) hostParserError() {}
+
+// A PunycodeError is a refusal of a read or a write of Punycode: a [*PunycodeSyntaxError] or a
+// [*PunycodeLimitError].
+type PunycodeError interface {
+	error
+	punycodeError()
+}
+
+func (*PunycodeSyntaxError) punycodeError() {}
+func (*PunycodeLimitError) punycodeError()  {}
+
+// An IRIParserError is a refusal of a read of a URI or an IRI reference: an [*IRISyntaxError] or
+// an [*IRIConstraintError].
+type IRIParserError interface {
+	error
+	iriParserError()
+}
+
+func (*IRISyntaxError) iriParserError()     {}
+func (*IRIConstraintError) iriParserError() {}
+
+// A MailboxParserError is a refusal of a read of a mailbox: a [*MailboxSyntaxError] or a
+// [*MailboxConstraintError].
+type MailboxParserError interface {
+	error
+	mailboxParserError()
+}
+
+func (*MailboxSyntaxError) mailboxParserError()     {}
+func (*MailboxConstraintError) mailboxParserError() {}
+
+// A URITemplateParserError is a refusal of a read of a URI Template: a [*URITemplateSyntaxError] or
+// a [*URITemplateConstraintError]. An [*ExpansionError] is none.
+type URITemplateParserError interface {
+	error
+	uriTemplateParserError()
+}
+
+func (*URITemplateSyntaxError) uriTemplateParserError()     {}
+func (*URITemplateConstraintError) uriTemplateParserError() {}
+
+// A HostPortParserError is a refusal of a read of a host and a port: a [*HostPortSyntaxError] or a
+// [*HostPortConstraintError].
+type HostPortParserError interface {
+	error
+	hostPortParserError()
+}
+
+func (*HostPortSyntaxError) hostPortParserError()     {}
+func (*HostPortConstraintError) hostPortParserError() {}

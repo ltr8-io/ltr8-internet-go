@@ -273,12 +273,12 @@ func (n HostName) IsZero() bool { return n.ascii == "" }
 // ParseHostName reads a host name. ASCII letters are folded to lower case first, and nothing else
 // is mapped: UTS #46 is not applied. A label of ASCII is letters, digits and hyphens, an A-label
 // where it begins "xn--"; a label beyond ASCII is a U-label of RFC 5892's code points. It refuses
-// with a *HostParseError. The name is judged by the Unicode of the Go that builds the program, and
+// with a *HostSyntaxError. The name is judged by the Unicode of the Go that builds the program, and
 // by ltr8-unicode-identifier's answers.
 func ParseHostName(text string) (HostName, error) {
 	a, u, f := scanName(text, true)
 	if f.reason != "" {
-		return HostName{}, &HostParseError{f.reason, f.index}
+		return HostName{}, &HostSyntaxError{f.reason, f.index}
 	}
 	return HostName{strings.Clone(a), strings.Clone(u)}, nil
 }
@@ -336,7 +336,7 @@ func (p HostNameParser) Violation(n HostName) (Constraint, bool) {
 	return "", false
 }
 
-// Parse reads a host name and holds it to the options. It refuses with a *HostParseError, or a
+// Parse reads a host name and holds it to the options. It refuses with a *HostSyntaxError, or a
 // *HostNameConstraintError.
 func (p HostNameParser) Parse(text string) (HostName, error) {
 	n, err := ParseHostName(text)
@@ -449,11 +449,11 @@ func scanHostV6(text string) (Host, refusal) {
 
 // ParseHost reads a host: a text that begins "[" or holds ":" is an IPv6 address, bracketed or
 // bare; otherwise an IPv4 address; otherwise, where it is digits and dots, it is refused as no IPv4
-// address; otherwise a host name. A zone identifier is refused. It refuses with a *HostParseError.
+// address; otherwise a host name. A zone identifier is refused. It refuses with a *HostSyntaxError.
 func ParseHost(text string) (Host, error) {
 	h, f := scanHost(text)
 	if f.reason != "" {
-		return Host{}, &HostParseError{f.reason, f.index}
+		return Host{}, &HostSyntaxError{f.reason, f.index}
 	}
 	return h, nil
 }
