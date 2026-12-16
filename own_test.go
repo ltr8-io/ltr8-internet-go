@@ -237,8 +237,8 @@ func TestMessages(t *testing.T) {
 // A host and port that is refused for its host unwraps to the host's refusal.
 func TestHostPortUnwraps(t *testing.T) {
 	_, e := internet.ParseHostPort("a_b:80")
-	var hp *internet.HostPortParseError
-	var h *internet.HostParseError
+	var hp *internet.HostPortSyntaxError
+	var h *internet.HostSyntaxError
 	if !errors.As(e, &hp) || !errors.As(e, &h) {
 		t.Fatalf("%T", e)
 	}
@@ -267,7 +267,7 @@ func TestOctetsThatAreNoUTF8(t *testing.T) {
 		t.Error("a template of an octet that is no UTF-8")
 	}
 	_, err := internet.EncodePunycode(bad)
-	var pe *internet.PunycodeError
+	var pe *internet.PunycodeSyntaxError
 	if !errors.As(err, &pe) || pe.Reason != internet.ReasonNotUnicode {
 		t.Errorf("Punycode of an octet that is no UTF-8: %v", err)
 	}
@@ -332,7 +332,7 @@ func TestKeptValuesHoldNoLargerText(t *testing.T) {
 func TestIndexOfASlice(t *testing.T) {
 	whole := "1.2.3.4 and 1.2.3.999"
 	_, err := internet.ParseIPv4(whole[12:])
-	var ae *internet.AddressParseError
+	var ae *internet.AddressSyntaxError
 	if !errors.As(err, &ae) || ae.Index != 8 {
 		t.Errorf("%v", err)
 	}
@@ -404,7 +404,7 @@ func TestTheFirstFaultOfATextOfTwo(t *testing.T) {
 		{"1:2:3:4:5:6:7:8:9", internet.ReasonGroupCount, 15},
 	} {
 		_, err := internet.ParseIPv6(tc.text)
-		var ae *internet.AddressParseError
+		var ae *internet.AddressSyntaxError
 		if !errors.As(err, &ae) || ae.Reason != tc.reason || ae.Index != tc.index {
 			t.Errorf("%+q: %v, want %s at %d", tc.text, err, tc.reason, tc.index)
 		}
@@ -421,7 +421,7 @@ func TestTheFirstFaultOfATextOfTwo(t *testing.T) {
 		{"//[::1]x", internet.ReasonAfterIPLiteral, 7},
 	} {
 		_, err := internet.ParseURI(tc.text)
-		var ie *internet.IRIParseError
+		var ie *internet.IRISyntaxError
 		if !errors.As(err, &ie) || ie.Reason != tc.reason || ie.Index != tc.index {
 			t.Errorf("%+q: %v, want %s at %d", tc.text, err, tc.reason, tc.index)
 		}

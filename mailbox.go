@@ -137,7 +137,7 @@ func (m Mailbox) Domain() string {
 func (m Mailbox) String() string { return m.text }
 
 // ParseMailbox reads a mailbox whose domain is a host name of ASCII, with the local part at most 64
-// octets. It refuses with a *MailboxParseError.
+// octets. It refuses with a *MailboxSyntaxError.
 func ParseMailbox(text string) (Mailbox, error) {
 	return MailboxParser{}.Parse(text)
 }
@@ -262,19 +262,19 @@ func (p MailboxParser) Violation(m Mailbox) (Constraint, bool) {
 
 // Parse reads a mailbox. Where the parser has AllowDotAtomDomain its length is judged first,
 // before a character is read, and refused with a *MailboxConstraintError. Any other refusal is a
-// *MailboxParseError.
+// *MailboxSyntaxError.
 func (p MailboxParser) Parse(text string) (Mailbox, error) {
 	if p.dotAtom {
 		if units.ShorterThanCodePoints(text, int64(p.min)) {
-			return Mailbox{}, &MailboxConstraintError{ConstraintMinLength, limitOf(p.min)}
+			return Mailbox{}, &MailboxConstraintError{ConstraintMinLength, p.min}
 		}
 		if units.LongerThanCodePoints(text, int64(p.MaxLength())) {
-			return Mailbox{}, &MailboxConstraintError{ConstraintMaxLength, limitOf(p.MaxLength())}
+			return Mailbox{}, &MailboxConstraintError{ConstraintMaxLength, p.MaxLength()}
 		}
 	}
 	at, r := scanMailbox(text, p.mailboxMode)
 	if r.reason != "" {
-		return Mailbox{}, &MailboxParseError{r.reason, r.index}
+		return Mailbox{}, &MailboxSyntaxError{r.reason, r.index}
 	}
 	return Mailbox{strings.Clone(text), at}, nil
 }

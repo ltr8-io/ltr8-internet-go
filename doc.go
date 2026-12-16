@@ -10,10 +10,13 @@
 // not change. Their zero values are described where each type is.
 //
 // A read refuses with a typed error that carries a [Reason], the stable code that every port gives,
-// and an index, as the hub's suite states them: [*AddressParseError], [*NetworkParseError],
-// [*EUIParseError], [*HostParseError], [*HostPortParseError], [*PunycodeError], [*IRIParseError],
-// [*MailboxParseError] and [*URITemplateParseError]. A refusal by an option is a
-// [*AddressConstraintError] and its kin, which name the [Constraint]. An error holds nothing of the
+// and an index, as the hub's suite states them: [*AddressSyntaxError], [*NetworkSyntaxError],
+// [*EUISyntaxError], [*HostSyntaxError], [*HostPortSyntaxError], [*PunycodeSyntaxError],
+// [*IRISyntaxError], [*MailboxSyntaxError] and [*URITemplateSyntaxError]. A refusal by an option is
+// a [*AddressConstraintError] and its kin, which name the [Constraint]; of a length it holds the
+// figure as Bound. A text past a limit that no option moves, Punycode of more than 256 code points,
+// is a [*PunycodeLimitError]. Each family's refusals share an interface, such as
+// [AddressParserError] and [PunycodeError], which errors.As finds. An error holds nothing of the
 // text, so that no way of printing it shows a character of it.
 //
 // A text is a string, which holds any bytes, and an index counts bytes. One read serves a text and

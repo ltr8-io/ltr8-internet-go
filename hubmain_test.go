@@ -83,7 +83,35 @@ type result struct {
 	failures, faults                           []string
 }
 
+// listedLimits are the refusals that the hub's README lists under "The limits": a reader maps them
+// onto the port's limit kind.
+var listedLimits = map[string]bool{}
+
+// readLimits reads the first table of the README's section "The limits".
+func readLimits(readme string) map[string]bool {
+	limits := map[string]bool{}
+	_, section, ok := strings.Cut(readme, "\n## The limits\n")
+	if !ok {
+		return limits
+	}
+	if i := strings.Index(section, "\n## "); i >= 0 {
+		section = section[:i]
+	}
+	for _, line := range strings.Split(section, "\n") {
+		if strings.HasPrefix(line, "| `max_length`") {
+			break
+		}
+		if m := regexp.MustCompile("^\\| `([A-Z_]+)` \\|").FindStringSubmatch(line); m != nil {
+			limits[m[1]] = true
+		}
+	}
+	return limits
+}
+
 func judgeHub(hub string) (*result, error) {
+	if readme, err := os.ReadFile(filepath.Join(hub, "conformance", "cases", "README.md")); err == nil {
+		listedLimits = readLimits(string(readme))
+	}
 	cases, err := readSuite(hub, formats)
 	res := &result{cases: len(cases), perFamily: map[string]int{}, perFormat: map[string]int{}, marked: map[string]int{}}
 	if err != nil {
@@ -143,6 +171,9 @@ func TestHub(t *testing.T) {
 	families := readmeFamilies(string(readme))
 	for _, problem := range countsFault(res, families) {
 		t.Error(problem)
+	}
+	if !maps.Equal(listedLimits, map[string]bool{"TOO_LONG": true}) {
+		t.Errorf("the hub lists the limits %v, want TOO_LONG alone", slices.Sorted(maps.Keys(listedLimits)))
 	}
 	t.Logf("%d files, %d cases: %d ran, %d passed, %d skipped (%d of octets run)", res.files, res.cases, res.run,
 		res.passed, res.skipped, res.octets)

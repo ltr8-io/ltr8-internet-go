@@ -21,21 +21,21 @@ func TestEveryKindOfMessageIsHeldWhole(t *testing.T) {
 		err  error
 		want string
 	}{
-		{&internet.AddressParseError{Reason: internet.ReasonLeadingZero, Index: 3}, "internet: address: LEADING_ZERO at byte 3"},
-		{&internet.NetworkParseError{Reason: internet.ReasonPrefixLength, Index: 7}, "internet: network: PREFIX_LENGTH at byte 7"},
-		{&internet.EUIParseError{Reason: internet.ReasonSeparator, Index: 2}, "internet: EUI: SEPARATOR at byte 2"},
-		{&internet.HostParseError{Reason: internet.ReasonEmptyLabel, Index: 0}, "internet: host: EMPTY_LABEL at byte 0"},
-		{&internet.PunycodeError{Reason: internet.ReasonTooLong, Index: -1}, "internet: Punycode: TOO_LONG, more than 256 code points"},
-		{&internet.IRIParseError{Reason: internet.ReasonIPFuture, Index: 3}, "internet: reference: IP_FUTURE at byte 3"},
-		{&internet.MailboxParseError{Reason: internet.ReasonSecondAt, Index: 4}, "internet: mailbox: SECOND_AT at byte 4"},
-		{&internet.URITemplateParseError{Reason: internet.ReasonUnclosedExpression, Index: 1}, "internet: URI Template: UNCLOSED_EXPRESSION at byte 1"},
-		{&internet.HostPortParseError{Reason: internet.ReasonPortRange, Index: 5}, "internet: host and port: PORT_RANGE at byte 5"},
+		{&internet.AddressSyntaxError{Reason: internet.ReasonLeadingZero, Index: 3}, "internet: address: LEADING_ZERO at byte 3"},
+		{&internet.NetworkSyntaxError{Reason: internet.ReasonPrefixLength, Index: 7}, "internet: network: PREFIX_LENGTH at byte 7"},
+		{&internet.EUISyntaxError{Reason: internet.ReasonSeparator, Index: 2}, "internet: EUI: SEPARATOR at byte 2"},
+		{&internet.HostSyntaxError{Reason: internet.ReasonEmptyLabel, Index: 0}, "internet: host: EMPTY_LABEL at byte 0"},
+		{&internet.PunycodeLimitError{Limit: internet.LimitTooLong, Bound: 256, Index: -1}, "internet: Punycode: TOO_LONG, more than 256 code points"},
+		{&internet.IRISyntaxError{Reason: internet.ReasonIPFuture, Index: 3}, "internet: reference: IP_FUTURE at byte 3"},
+		{&internet.MailboxSyntaxError{Reason: internet.ReasonSecondAt, Index: 4}, "internet: mailbox: SECOND_AT at byte 4"},
+		{&internet.URITemplateSyntaxError{Reason: internet.ReasonUnclosedExpression, Index: 1}, "internet: URI Template: UNCLOSED_EXPRESSION at byte 1"},
+		{&internet.HostPortSyntaxError{Reason: internet.ReasonPortRange, Index: 5}, "internet: host and port: PORT_RANGE at byte 5"},
 		{&internet.ExpansionError{Reason: internet.ReasonPrefixOfComposite, Index: 3}, "internet: expansion: PREFIX_OF_COMPOSITE at byte 3"},
 		{&internet.AddressConstraintError{Constraint: internet.ConstraintWithin}, "internet: address: WITHIN"},
 		{&internet.NetworkConstraintError{Constraint: internet.ConstraintMinPrefix}, "internet: network: MIN_PREFIX"},
 		{&internet.HostNameConstraintError{Constraint: internet.ConstraintAllowIDN}, "internet: host name: ALLOW_IDN"},
 		{&internet.IRIConstraintError{Constraint: internet.ConstraintSchemes}, "internet: reference: SCHEMES"},
-		{&internet.MailboxConstraintError{Constraint: internet.ConstraintMaxLength}, "internet: mailbox: MAX_LENGTH"},
+		{&internet.MailboxConstraintError{Constraint: internet.ConstraintMaxLength, Bound: -1}, "internet: mailbox: MAX_LENGTH"},
 		{&internet.URITemplateConstraintError{Constraint: internet.ConstraintMaxLevel}, "internet: URI Template: MAX_LEVEL"},
 		{&internet.HostPortConstraintError{Constraint: internet.ConstraintMinPort}, "internet: host and port: MIN_PORT"},
 		{&internet.OptionError{Option: "Within"}, "internet: options admit nothing or are out of range: Within"},
@@ -81,8 +81,8 @@ func TestAPrefixOfACompositeIsRefusedAtTheName(t *testing.T) {
 // A host name that is too long for a host and port unwraps to the host name's refusal.
 func TestHostTooLongUnwrapsToNameTooLong(t *testing.T) {
 	_, err := internet.ParseHostPort(strings.Repeat("a.", 130) + "a:80")
-	var hp *internet.HostPortParseError
-	var h *internet.HostParseError
+	var hp *internet.HostPortSyntaxError
+	var h *internet.HostSyntaxError
 	if !errors.As(err, &hp) || hp.Reason != internet.ReasonHostTooLong || hp.Index != -1 {
 		t.Fatalf("%#v", err)
 	}
@@ -107,15 +107,15 @@ func TestEncodePunycodeTooLongHasNoIndex(t *testing.T) {
 	for _, text := range []string{strings.Repeat("a", 257), strings.Repeat("\u00e9", 300), strings.Repeat("\U0001f600", 257),
 		strings.Repeat("a", 1025), strings.Repeat("\u00e9", 600), strings.Repeat("\U0001f600", 300), strings.Repeat("\u4e2d", 2000)} {
 		_, err := internet.EncodePunycode(text)
-		var p *internet.PunycodeError
-		if !errors.As(err, &p) || p.Reason != internet.ReasonTooLong || p.Index != -1 {
+		var p *internet.PunycodeLimitError
+		if !errors.As(err, &p) || p.Limit != internet.LimitTooLong || p.Index != -1 {
 			t.Errorf("%d octets: %#v", len(text), err)
 		}
 	}
 	// An octet that is no character is found first, at its place, in a text that is as long.
 	for _, text := range []string{strings.Repeat("a", 3) + "\xff" + strings.Repeat("a", 2000), strings.Repeat("a", 2000) + "\xff"} {
 		_, err := internet.EncodePunycode(text)
-		var p *internet.PunycodeError
+		var p *internet.PunycodeSyntaxError
 		if !errors.As(err, &p) || p.Reason != internet.ReasonNotUnicode || p.Index != strings.IndexByte(text, 0xff) {
 			t.Errorf("%#v", err)
 		}
@@ -168,7 +168,7 @@ func TestAnIPvFutureNeedsADigit(t *testing.T) {
 		}
 	}
 	_, err := internet.ParseURI("//[v.ab]")
-	var e *internet.IRIParseError
+	var e *internet.IRISyntaxError
 	if !errors.As(err, &e) || e.Reason != internet.ReasonIPFuture || e.Index != 3 {
 		t.Errorf("%#v", err)
 	}
@@ -190,7 +190,7 @@ func TestTheTwoKindsOfArabicDigitsAreNotMixed(t *testing.T) {
 		{"۰۱٠", 0},
 	} {
 		_, err := internet.ParseHostName(c.text)
-		var e *internet.HostParseError
+		var e *internet.HostSyntaxError
 		if !errors.As(err, &e) || e.Reason != internet.ReasonCharacterNotPermitted || e.Index != c.index {
 			t.Errorf("%+q: %#v, want CHARACTER_NOT_PERMITTED at %d", c.text, err, c.index)
 		}
@@ -198,7 +198,7 @@ func TestTheTwoKindsOfArabicDigitsAreNotMixed(t *testing.T) {
 	for _, text := range []string{"٠١", "۰۱"} {
 		if _, err := internet.ParseHostName("a" + text); err != nil {
 			// A digit label may not end a name, but its characters are permitted.
-			var e *internet.HostParseError
+			var e *internet.HostSyntaxError
 			if errors.As(err, &e) && e.Reason == internet.ReasonCharacterNotPermitted {
 				t.Errorf("%+q: %v", text, err)
 			}
@@ -392,7 +392,7 @@ func allReasons() []internet.Reason {
 		internet.ReasonPort, internet.ReasonPortRange, internet.ReasonPrefixAboveWidth, internet.ReasonPrefixLength,
 		internet.ReasonPrefixOfComposite, internet.ReasonPrivateUse, internet.ReasonReservedHyphens,
 		internet.ReasonReservedOperator, internet.ReasonSecondAt, internet.ReasonSecondCompression, internet.ReasonSeparator,
-		internet.ReasonSlash, internet.ReasonTooLong, internet.ReasonTrailingDot, internet.ReasonTruncated,
+		internet.ReasonSlash, internet.ReasonTrailingDot, internet.ReasonTruncated,
 		internet.ReasonUnbracketedIPv6, internet.ReasonUnclosedExpression, internet.ReasonUnclosedIPLiteral,
 		internet.ReasonUnexpectedCharacter, internet.ReasonUnexpectedEnd, internet.ReasonVariableName,
 		internet.ReasonZoneIdentifier,
@@ -409,7 +409,7 @@ func TestGereshAndGershayimFollowAHebrewLetter(t *testing.T) {
 	}
 	for text, at := range map[string]int{"\u05f3\u05d0": 0, "a\u05f3": 1} {
 		_, err := internet.ParseHostName(text)
-		var e *internet.HostParseError
+		var e *internet.HostSyntaxError
 		if !errors.As(err, &e) || e.Reason != internet.ReasonCharacterNotPermitted || e.Index != at {
 			t.Errorf("%+q: %#v", text, err)
 		}
@@ -514,14 +514,14 @@ func TestAnOctetOfNoCharacterBeforeAMarkIsNotNFC(t *testing.T) {
 	for lead := 0x80; lead <= 0xff; lead++ {
 		text := "de" + string([]byte{byte(lead)}) + "̀"
 		_, err := internet.ParseHostName(text)
-		var e *internet.HostParseError
+		var e *internet.HostSyntaxError
 		if !errors.As(err, &e) || e.Reason != internet.ReasonNotNFC || e.Index != 0 {
 			t.Errorf("%q: %#v, want NOT_NFC at 0", text, err)
 		}
 	}
 	// The octets as the contract's case states them.
 	_, err := internet.ParseHostName("de\xf0\xcd\x80")
-	var e *internet.HostParseError
+	var e *internet.HostSyntaxError
 	if !errors.As(err, &e) || e.Reason != internet.ReasonNotNFC {
 		t.Errorf("%#v", err)
 	}

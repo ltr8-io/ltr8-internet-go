@@ -39,15 +39,26 @@ template are types of the package, since the standard library has none that hold
 
 ### Errors
 
-A read refuses with a typed error: `*AddressParseError`, `*NetworkParseError`, `*EUIParseError`,
-`*HostParseError`, `*HostPortParseError`, `*PunycodeError`, `*IRIParseError`, `*MailboxParseError`
-or `*URITemplateParseError`. Each has a `Reason`, the stable code the hub's suite names, and an
-`Index`, the byte of the text where it goes wrong, or -1. The suite counts code points, and this
-port counts bytes: the two agree on ASCII. A text refused by an option is refused with the
-`*...ConstraintError` of its type, which names the `Constraint` and has no index. An error holds
-nothing of the text: `%v`, `%+v`, `%#v` and `encoding/json` show a reason and an index and no
+A read refuses with a typed error: `*AddressSyntaxError`, `*NetworkSyntaxError`, `*EUISyntaxError`,
+`*HostSyntaxError`, `*HostPortSyntaxError`, `*PunycodeSyntaxError`, `*IRISyntaxError`,
+`*MailboxSyntaxError` or `*URITemplateSyntaxError`. Each has a `Reason`, the stable code the hub's
+suite names, and an `Index`, the byte of the text where it goes wrong, or -1. The suite counts code
+points, and this port counts bytes: the two agree on ASCII. A text refused by an option is refused
+with the `*...ConstraintError` of its type, which names the `Constraint` and has no index. An error
+holds nothing of the text: `%v`, `%+v`, `%#v` and `encoding/json` show a reason and an index and no
 character of it. A minor version may add a reason or a constraint; a caller that matches every
 one keeps a default arm.
+
+A refusal is one of three kinds: syntax, a constraint, or a limit. The `*...ConstraintError` of a
+reference, a mailbox and a URI Template has a `Bound`, the `MinLength` or `MaxLength` that the text
+was held to, in code points; it is -1 for every other constraint, a port, a prefix and a template's
+level among them. A limit is a refusal that no option moves: Punycode of more than 256 code points,
+read or written, is a `*PunycodeLimitError` with `Limit` (`LimitTooLong`, text `TOO_LONG`), `Bound`
+(256, an `int64`) and `Index` (-1 of a text written). Each family has an interface that its
+errors alone implement, `AddressParserError`, `NetworkParserError`, `HostParserError`,
+`IRIParserError`, `MailboxParserError`, `URITemplateParserError` and `HostPortParserError`, and
+`PunycodeError` for the two Punycode errors; `errors.As` finds any. The EUI family has one kind and
+no interface. An `*ExpansionError` and an `*OptionError` are none of them.
 
 ### Zero values
 

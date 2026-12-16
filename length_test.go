@@ -149,21 +149,21 @@ func TestPunycodeCountsCodePoints(t *testing.T) {
 		for _, n := range []int{255, 256} {
 			// What is read is not judged here: "a" alone is a digit, and a text of it is read.
 			_, err := internet.DecodePunycode(strings.Repeat(u.unit, n))
-			if pe, ok := err.(*internet.PunycodeError); ok && pe.Reason == internet.ReasonTooLong {
+			if _, ok := err.(*internet.PunycodeLimitError); ok {
 				t.Errorf("%d of %s is refused as too long: %v", n, u.name, err)
 			}
 		}
 		_, err := internet.DecodePunycode(strings.Repeat(u.unit, 257))
-		pe, ok := err.(*internet.PunycodeError)
-		if !ok || pe.Reason != internet.ReasonTooLong || pe.Index != 0 ||
+		pe, ok := err.(*internet.PunycodeLimitError)
+		if !ok || pe.Limit != internet.LimitTooLong || pe.Bound != 256 || pe.Index != 0 ||
 			err.Error() != "internet: Punycode: TOO_LONG at byte 0, more than 256 code points" {
 			t.Errorf("257 of %s: %v", u.name, err)
 		}
 	}
 	for _, unit := range []string{"é", "ࠀ", "\U00020000"} {
 		_, err := internet.EncodePunycode(strings.Repeat(unit, 257))
-		pe, ok := err.(*internet.PunycodeError)
-		if !ok || pe.Reason != internet.ReasonTooLong || pe.Index != -1 {
+		pe, ok := err.(*internet.PunycodeLimitError)
+		if !ok || pe.Limit != internet.LimitTooLong || pe.Bound != 256 || pe.Index != -1 {
 			t.Errorf("257 of %q written: %v", unit, err)
 		}
 	}
@@ -177,7 +177,7 @@ func TestALabelsCharactersAreCodePoints(t *testing.T) {
 	for _, u := range lengthUnits[1:] {
 		for _, n := range []int{58, 59} {
 			_, err := internet.ParseHostName(strings.Repeat(u.unit, n))
-			pe, ok := err.(*internet.HostParseError)
+			pe, ok := err.(*internet.HostSyntaxError)
 			if !ok {
 				t.Errorf("%d of %s: %v", n, u.name, err)
 			} else if illFormed(u.unit) && pe.Reason == internet.ReasonLabelTooLong {
@@ -185,7 +185,7 @@ func TestALabelsCharactersAreCodePoints(t *testing.T) {
 			}
 		}
 		_, err := internet.ParseHostName(strings.Repeat(u.unit, 60))
-		if pe, ok := err.(*internet.HostParseError); !ok || pe.Reason != internet.ReasonLabelTooLong || pe.Index != 0 {
+		if pe, ok := err.(*internet.HostSyntaxError); !ok || pe.Reason != internet.ReasonLabelTooLong || pe.Index != 0 {
 			t.Errorf("60 of %s: %v", u.name, err)
 		}
 	}
@@ -220,7 +220,7 @@ func TestALocalPartIsOctets(t *testing.T) {
 			}
 		}
 		_, err := p.Parse(kept + "a@example.com")
-		if me, ok := err.(*internet.MailboxParseError); !ok || me.Reason != internet.ReasonLocalPartTooLong {
+		if me, ok := err.(*internet.MailboxSyntaxError); !ok || me.Reason != internet.ReasonLocalPartTooLong {
 			t.Errorf("a local part of 65 octets of %q: %v", unit, err)
 		}
 	}
@@ -364,7 +364,7 @@ func TestTheReservedHyphensAreAtCharactersAndASubpartIsOne(t *testing.T) {
 			t.Fatal(err)
 		}
 		_, err = internet.ParseHostName(string(raw))
-		pe, ok := err.(*internet.HostParseError)
+		pe, ok := err.(*internet.HostSyntaxError)
 		if !ok || pe.Reason != c.reason || pe.Index != c.index {
 			t.Errorf("%s: %v, want %s at %d", c.hex, err, c.reason, c.index)
 		}

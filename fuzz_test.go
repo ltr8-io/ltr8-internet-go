@@ -27,7 +27,7 @@ func compare(text string) error {
 		}
 	} else if internet.ValidIPv4(text) {
 		return errors.New("IPv4 valid and refused")
-	} else if e := checkIndex(err, len(text), err.(*internet.AddressParseError).Index); e != nil {
+	} else if e := checkIndex(err, len(text), err.(*internet.AddressSyntaxError).Index); e != nil {
 		return e
 	}
 	if a, err := internet.ParseIPv6(text); err == nil {
@@ -75,7 +75,7 @@ func compare(text string) error {
 		}
 	} else if internet.ValidHostName(text) {
 		return errors.New("name valid and refused")
-	} else if e := checkIndex(err, len(text), err.(*internet.HostParseError).Index); e != nil {
+	} else if e := checkIndex(err, len(text), err.(*internet.HostSyntaxError).Index); e != nil {
 		return e
 	}
 	if h, err := internet.ParseHostPort(text); err == nil {

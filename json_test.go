@@ -40,7 +40,7 @@ func TestJSON(t *testing.T) {
 	// A refusal changes nothing, and is the library's own error.
 	before := d
 	err = json.Unmarshal([]byte(`{"Name":"-a"}`), &d)
-	var pe *internet.HostParseError
+	var pe *internet.HostSyntaxError
 	if !errors.As(err, &pe) || d != before && d.Name != before.Name {
 		t.Errorf("%v", err)
 	}

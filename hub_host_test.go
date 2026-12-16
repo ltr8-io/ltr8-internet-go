@@ -13,7 +13,7 @@ func init() {
 		return map[string]any{"ascii": n.ASCII(), "unicode": n.Unicode()}
 	}
 	register("host-name", impl{
-		syntax:     reflect.TypeOf((*internet.HostParseError)(nil)),
+		syntax:     reflect.TypeOf((*internet.HostSyntaxError)(nil)),
 		constraint: reflect.TypeOf((*internet.HostNameConstraintError)(nil)),
 		readers: func(c suiteCase) ([]reader, bool, error) {
 			if len(c.options) == 0 {
@@ -43,8 +43,8 @@ func init() {
 		shape: func(v any) any { return nameShape(v.(internet.HostName)) },
 	})
 	register("host", impl{
-		syntax:     reflect.TypeOf((*internet.HostParseError)(nil)),
-		constraint: reflect.TypeOf((*internet.HostParseError)(nil)),
+		syntax:     reflect.TypeOf((*internet.HostSyntaxError)(nil)),
+		constraint: reflect.TypeOf((*internet.HostSyntaxError)(nil)),
 		readers: func(c suiteCase) ([]reader, bool, error) {
 			return []reader{{name: "plain", read: func(s string) (any, error) { return internet.ParseHost(s) }, valid: internet.ValidHost}}, false, nil
 		},
@@ -69,7 +69,7 @@ func hostShape(h internet.Host) map[string]any {
 
 func init() {
 	register("host-port", impl{
-		syntax:     reflect.TypeOf((*internet.HostPortParseError)(nil)),
+		syntax:     reflect.TypeOf((*internet.HostPortSyntaxError)(nil)),
 		constraint: reflect.TypeOf((*internet.HostPortConstraintError)(nil)),
 		readers: func(c suiteCase) ([]reader, bool, error) {
 			if len(c.options) == 0 {

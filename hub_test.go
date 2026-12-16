@@ -32,8 +32,9 @@ type impl struct {
 	shape func(v any) any
 	// judge asks the parser's judgement of a value; the parser is the first that readers made.
 	judge func(rs []reader, v any) (constraint string, bad bool)
-	// syntax and constraint are the types of the two refusals.
-	syntax, constraint reflect.Type
+	// syntax and constraint are the types of the two refusals, and limit of a limit, nil where the
+	// format has none.
+	syntax, constraint, limit reflect.Type
 }
 
 // A reader is one entry point of the library for a format.
@@ -64,6 +65,10 @@ func asFields(err error) (reason string, index int, constraint string, ok bool) 
 	index = -1
 	if f := v.FieldByName("Reason"); f.IsValid() {
 		reason = string(f.String())
+		index = int(v.FieldByName("Index").Int())
+	}
+	if f := v.FieldByName("Limit"); f.IsValid() {
+		reason = f.String()
 		index = int(v.FieldByName("Index").Int())
 	}
 	if f := v.FieldByName("Constraint"); f.IsValid() {
@@ -129,8 +134,12 @@ func judgeRead(c suiteCase, im impl, rs []reader, r reader) error {
 		if err == nil {
 			return fmt.Errorf("accepted, want %s at %d", c.reason, c.index)
 		}
-		if reflect.TypeOf(err) != im.syntax {
-			return fmt.Errorf("refused with %T, want %v: %v", err, im.syntax, err)
+		want := im.syntax
+		if listedLimits[c.reason] {
+			want = im.limit
+		}
+		if reflect.TypeOf(err) != want {
+			return fmt.Errorf("refused with %T, want %v: %v", err, want, err)
 		}
 		reason, index, _, _ := asFields(err)
 		if reason != c.reason || index != c.index {

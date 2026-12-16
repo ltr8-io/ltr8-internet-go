@@ -8,7 +8,7 @@ import (
 
 func init() {
 	register("mailbox", impl{
-		syntax:     reflect.TypeOf((*internet.MailboxParseError)(nil)),
+		syntax:     reflect.TypeOf((*internet.MailboxSyntaxError)(nil)),
 		constraint: reflect.TypeOf((*internet.MailboxConstraintError)(nil)),
 		readers: func(c suiteCase) ([]reader, bool, error) {
 			if len(c.options) == 0 {

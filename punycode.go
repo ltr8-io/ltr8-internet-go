@@ -74,7 +74,7 @@ func threshold(k, bias int64) int64 {
 // decodePunycode is RFC 3492 section 6.2, with the library's limits and refusals.
 func decodePunycode(s string) ([]rune, refusal) {
 	if units.LongerThanCodePoints(s, MaxPunycodeLength) {
-		return nil, refusal{ReasonTooLong, 0}
+		return nil, refusal{reasonTooLong, 0}
 	}
 	out := make([]rune, 0, len(s))
 	b := strings.LastIndexByte(s, '-')
@@ -137,7 +137,7 @@ func decodePunycode(s string) ([]rune, refusal) {
 // encodePunycode is RFC 3492 section 6.3's, which the caller holds to 256 code points first.
 func encodePunycode(in []rune) (string, refusal) {
 	if len(in) > MaxPunycodeLength {
-		return "", refusal{ReasonTooLong, -1}
+		return "", refusal{reasonTooLong, -1}
 	}
 	var out []byte
 	for _, r := range in {
@@ -184,7 +184,7 @@ func encodePunycode(in []rune) (string, refusal) {
 		n++
 	}
 	if len(out) > MaxPunycodeLength {
-		return "", refusal{ReasonTooLong, -1}
+		return "", refusal{reasonTooLong, -1}
 	}
 	return string(out), refusal{}
 }
@@ -192,19 +192,20 @@ func encodePunycode(in []rune) (string, refusal) {
 // DecodePunycode reads the Punycode that an A-label carries after its "xn--", RFC 3492 with IDNA's
 // parameters, and answers the text it decodes to. Nothing is judged of that text but that it is
 // Unicode: IDNA2008's checks are a host name's. It refuses a text of more than 256 code points, one
-// whose integers pass 2^31 - 1, and a code point beyond U+10FFFF or a surrogate, with a
-// *PunycodeError. The 256 count code points, each ill-formed subpart of UTF-8 as one.
+// whose integers pass 2^31 - 1, and a code point beyond U+10FFFF or a surrogate. The first it
+// refuses with a *PunycodeLimitError and the others with a *PunycodeSyntaxError. The 256 count code
+// points, each ill-formed subpart of UTF-8 as one.
 func DecodePunycode(text string) (string, error) {
 	r, f := decodePunycode(text)
 	if f.reason != "" {
-		return "", &PunycodeError{f.reason, f.index}
+		return "", punycodeRefusal(f)
 	}
 	return string(r), nil
 }
 
-// EncodePunycode writes a text as RFC 3492 section 6.3 does. It refuses, with a *PunycodeError
-// whose reason is TooLong and whose index is -1, a text whose Punycode would be of more than 256
-// octets, and it does so before it encodes a text of more than 256 code points. A text that is no
+// EncodePunycode writes a text as RFC 3492 section 6.3 does. It refuses, with a *PunycodeLimitError
+// of LimitTooLong whose index is -1, a text whose Punycode would be of more than 256 octets, and it
+// does so before it encodes a text of more than 256 code points. A text that is no
 // UTF-8 is refused with the reason NotUnicode at its first octet of no character. The writer is
 // the one place a text is limited that is not read.
 func EncodePunycode(text string) (string, error) {
@@ -213,27 +214,27 @@ func EncodePunycode(text string) (string, error) {
 		for i := 0; i < len(text); {
 			r, n := decode(text, i)
 			if r == noChar {
-				return "", &PunycodeError{ReasonNotUnicode, i}
+				return "", &PunycodeSyntaxError{ReasonNotUnicode, i}
 			}
 			i += n
 		}
-		return "", &PunycodeError{ReasonTooLong, -1}
+		return "", &PunycodeLimitError{Limit: LimitTooLong, Bound: MaxPunycodeLength, Index: -1}
 	}
 	points := make([]rune, 0, len(text))
 	for i := 0; i < len(text); {
 		r, n := decode(text, i)
 		if r == noChar {
-			return "", &PunycodeError{ReasonNotUnicode, i}
+			return "", &PunycodeSyntaxError{ReasonNotUnicode, i}
 		}
 		points = append(points, r)
 		if len(points) > MaxPunycodeLength {
-			return "", &PunycodeError{ReasonTooLong, -1}
+			return "", &PunycodeLimitError{Limit: LimitTooLong, Bound: MaxPunycodeLength, Index: -1}
 		}
 		i += n
 	}
 	s, f := encodePunycode(points)
 	if f.reason != "" {
-		return "", &PunycodeError{f.reason, f.index}
+		return "", punycodeRefusal(f)
 	}
 	return s, nil
 }

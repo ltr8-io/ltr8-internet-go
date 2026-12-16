@@ -7,22 +7,22 @@ import (
 )
 
 // ParseIPv4 reads an IPv4 address in RFC 3986's dotted quad: four dec-octets with no leading zero.
-// It refuses with an *AddressParseError, and answers the zero Addr beside it.
+// It refuses with an *AddressSyntaxError, and answers the zero Addr beside it.
 func ParseIPv4(text string) (netip.Addr, error) {
 	quad, r := scanIPv4(text)
 	if r.reason != "" {
-		return netip.Addr{}, &AddressParseError{r.reason, r.index}
+		return netip.Addr{}, &AddressSyntaxError{r.reason, r.index}
 	}
 	return netip.AddrFrom4(quad), nil
 }
 
 // ParseIPv6 reads an IPv6 address in RFC 4291 section 2.2's text forms, with no zone. It refuses
-// with an *AddressParseError, and answers the zero Addr beside it. An address with an IPv4 address
+// with an *AddressSyntaxError, and answers the zero Addr beside it. An address with an IPv4 address
 // in its last 32 bits under ::ffff:0:0/96 is an Addr for which Is4In6 holds.
 func ParseIPv6(text string) (netip.Addr, error) {
 	octets, r := scanIPv6(text)
 	if r.reason != "" {
-		return netip.Addr{}, &AddressParseError{r.reason, r.index}
+		return netip.Addr{}, &AddressSyntaxError{r.reason, r.index}
 	}
 	return netip.AddrFrom16(octets), nil
 }
@@ -218,7 +218,7 @@ func (p IPv4Parser) Equal(o IPv4Parser) bool { return p.equal(o.addressRules) }
 func (p IPv6Parser) Equal(o IPv6Parser) bool { return p.equal(o.addressRules) }
 
 // Parse reads an IPv4 address, and holds it to the options. It refuses with an
-// *AddressParseError, or with an *AddressConstraintError that names the option.
+// *AddressSyntaxError, or with an *AddressConstraintError that names the option.
 func (p IPv4Parser) Parse(text string) (netip.Addr, error) {
 	a, err := ParseIPv4(text)
 	if err != nil {
@@ -304,21 +304,21 @@ func scanNetwork(text string, v6 bool) (netip.Prefix, refusal) {
 
 // ParseIPv4Network reads an IPv4 network, RFC 4632's dotted quad, "/" and a length of one to three
 // digits with no leading zero, at most 32. The host bits are kept. It refuses with a
-// *NetworkParseError.
+// *NetworkSyntaxError.
 func ParseIPv4Network(text string) (netip.Prefix, error) {
 	p, r := scanNetwork(text, false)
 	if r.reason != "" {
-		return netip.Prefix{}, &NetworkParseError{r.reason, r.index}
+		return netip.Prefix{}, &NetworkSyntaxError{r.reason, r.index}
 	}
 	return p, nil
 }
 
 // ParseIPv6Network reads an IPv6 network, RFC 4291 section 2.3's address, "/" and a length of at
-// most 128. The host bits are kept. It refuses with a *NetworkParseError.
+// most 128. The host bits are kept. It refuses with a *NetworkSyntaxError.
 func ParseIPv6Network(text string) (netip.Prefix, error) {
 	p, r := scanNetwork(text, true)
 	if r.reason != "" {
-		return netip.Prefix{}, &NetworkParseError{r.reason, r.index}
+		return netip.Prefix{}, &NetworkSyntaxError{r.reason, r.index}
 	}
 	return p, nil
 }
@@ -497,7 +497,7 @@ func (p IPv6NetworkParser) Equal(o IPv6NetworkParser) bool { return p.equal(o.ne
 func (r networkRules) parse(text string, v6 bool) (netip.Prefix, error) {
 	p, rf := scanNetwork(text, v6)
 	if rf.reason != "" {
-		return netip.Prefix{}, &NetworkParseError{rf.reason, rf.index}
+		return netip.Prefix{}, &NetworkSyntaxError{rf.reason, rf.index}
 	}
 	if c, bad := r.violation(p, v6); bad {
 		return netip.Prefix{}, &NetworkConstraintError{c}
@@ -506,7 +506,7 @@ func (r networkRules) parse(text string, v6 bool) (netip.Prefix, error) {
 }
 
 // Parse reads an IPv4 network whose bits past its prefix are zero, and holds it to the options.
-// It refuses with a *NetworkParseError, or with a *NetworkConstraintError that names ZeroHostBits
+// It refuses with a *NetworkSyntaxError, or with a *NetworkConstraintError that names ZeroHostBits
 // or the option.
 func (p IPv4NetworkParser) Parse(text string) (netip.Prefix, error) { return p.parse(text, false) }
 
@@ -553,11 +553,11 @@ func scanEUI(text string, n int) ([8]byte, refusal) {
 }
 
 // ParseEUI48 reads an EUI-48: six octets of two hexadecimal digits in either case, separated by
-// "-" throughout or by ":" throughout. It refuses with an *EUIParseError.
+// "-" throughout or by ":" throughout. It refuses with an *EUISyntaxError.
 func ParseEUI48(text string) ([6]byte, error) {
 	o, r := scanEUI(text, 6)
 	if r.reason != "" {
-		return [6]byte{}, &EUIParseError{r.reason, r.index}
+		return [6]byte{}, &EUISyntaxError{r.reason, r.index}
 	}
 	return [6]byte(o[:6]), nil
 }
@@ -566,7 +566,7 @@ func ParseEUI48(text string) ([6]byte, error) {
 func ParseEUI64(text string) ([8]byte, error) {
 	o, r := scanEUI(text, 8)
 	if r.reason != "" {
-		return [8]byte{}, &EUIParseError{r.reason, r.index}
+		return [8]byte{}, &EUISyntaxError{r.reason, r.index}
 	}
 	return o, nil
 }

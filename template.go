@@ -208,7 +208,7 @@ func (t URITemplate) Variables() []string {
 }
 
 // ParseURITemplate reads a template of at most 8,192 octets. It refuses with a
-// *URITemplateParseError, or, for its length, a *URITemplateConstraintError.
+// *URITemplateSyntaxError, or, for its length, a *URITemplateConstraintError.
 func ParseURITemplate(text string) (URITemplate, error) { return URITemplateParser{}.Parse(text) }
 
 // ValidURITemplate reports whether text is a template of at most 8,192 octets.
@@ -307,14 +307,14 @@ func (p URITemplateParser) Equal(o URITemplateParser) bool {
 }
 
 // limit is the limit that a length constraint broke, for the message of the refusal.
-func (p URITemplateParser) limit(c Constraint) bound {
+func (p URITemplateParser) limit(c Constraint) int {
 	switch c {
 	case ConstraintMinLength:
-		return limitOf(p.min - 1)
+		return p.min - 1
 	case ConstraintMaxLength:
-		return limitOf(p.MaxLength())
+		return p.MaxLength()
 	}
-	return bound{}
+	return -1
 }
 
 // Violation names the constraint that a template breaks, in the order MinLength, MaxLength,
@@ -342,10 +342,10 @@ func (p URITemplateParser) optionViolation(t URITemplate) (Constraint, bool) {
 // once the text is a template.
 func (p URITemplateParser) Parse(text string) (URITemplate, error) {
 	if p.min > 0 && units.ShorterThanCodePoints(text, int64(p.min-1)) {
-		return URITemplate{}, &URITemplateConstraintError{ConstraintMinLength, limitOf(p.min - 1)}
+		return URITemplate{}, &URITemplateConstraintError{ConstraintMinLength, p.min - 1}
 	}
 	if units.LongerThanCodePoints(text, int64(p.MaxLength())) {
-		return URITemplate{}, &URITemplateConstraintError{ConstraintMaxLength, limitOf(p.MaxLength())}
+		return URITemplate{}, &URITemplateConstraintError{ConstraintMaxLength, p.MaxLength()}
 	}
 	return p.read(text)
 }
@@ -354,7 +354,7 @@ func (p URITemplateParser) Parse(text string) (URITemplate, error) {
 func (p URITemplateParser) read(text string) (URITemplate, error) {
 	level, r := scanTemplate(text)
 	if r.reason != "" {
-		return URITemplate{}, &URITemplateParseError{r.reason, r.index}
+		return URITemplate{}, &URITemplateSyntaxError{r.reason, r.index}
 	}
 	t := URITemplate{strings.Clone(text), uint8(level)}
 	if c, bad := p.optionViolation(t); bad {
