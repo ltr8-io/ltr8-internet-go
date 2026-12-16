@@ -1,41 +1,40 @@
 # Changelog
 
-What each version of `ltr8-internet-go` changed. Its `MAJOR.MINOR` is the project's, the same in
+What each version of `ltr8.io/internet` changed. Its `MAJOR.MINOR` is the project's, the same in
 every port; its patch is this port's own.
 
 ## Unreleased
 
-The first implementation of the library. It reads IPv4 and IPv6 addresses and networks, EUI-48 and
-EUI-64 addresses, host names by IDNA2008 and Punycode, hosts and ports, mailboxes, URI and IRI
-references, and URI Templates, and expands a template. It passes the hub's conformance suite but for
-the cases of a lone surrogate, which a Go string cannot hold.
+The first release. It reads IPv4 and IPv6 addresses and networks, EUI-48 and EUI-64 addresses, host
+names by IDNA2008 with Punycode, hosts and hosts with a port, mailboxes, URI and IRI references, and
+URI Templates, which it also expands. It passes the hub's conformance suite but for the cases of a
+lone surrogate, which a Go string cannot hold.
 
-- The module requires `ltr8.io/unicode-units` v1.0.0, beside `ltr8.io/unicode-identifier`.
-- An ill-formed subpart of UTF-8 is one character wherever a character is read: a host name's
-  reserved hyphens (`--` at the third and fourth place) are found by characters, where each bad
-  octet was one, so that a text with such octets is answered as the other ports answer it.
-- A length limit counts code points, where it counted octets: the `MinLength` and `MaxLength` of a
-  URI or IRI reference, a URI Template and a mailbox of dot atoms, and Punycode's 256. The defaults
-  and upper bounds are the same figures, and `MaxLength()` and the constants say code points. Each
-  ill-formed subpart of UTF-8 counts one. A reference of 8,192 characters of two octets is read,
-  where 8,192 octets refused it. A label's 63, a name's 253 and a local part's 64 stay octets, and
-  a label's characters, 59 at most beyond ASCII, count code points.
-- The message of a refused length states the limit in code points, as `internet: reference:
-  MAX_LENGTH, more than 8192 code points`, and of a Punycode `TOO_LONG` the 256. The figure is also
-  the exported `Bound` of the error.
-- `UnmarshalText` of a reference and a template counts code points as the parsers do.
-- A refusal is syntax, a constraint or a limit. `ParseError` of each family is now `SyntaxError`:
-  `AddressParseError` is `AddressSyntaxError`, and so for `NetworkParseError`, `EUIParseError`,
-  `HostParseError`, `HostPortParseError`, `IRIParseError`, `MailboxParseError`,
-  `URITemplateParseError` and `PunycodeError`, which is `PunycodeSyntaxError`.
-- Punycode of more than 256 code points, read or written, is a `*PunycodeLimitError` with `Limit`
-  (`LimitTooLong`, text `TOO_LONG`), `Bound` (256) and `Index` (-1 of a text written), and no longer
-  a syntax error. `ReasonTooLong` is gone. `PunycodeError` is now the interface of the two.
-- Each family has an interface that its errors alone implement: `AddressParserError`,
-  `NetworkParserError`, `HostParserError`, `IRIParserError`, `MailboxParserError`,
-  `URITemplateParserError` and `HostPortParserError`. `errors.As` finds any. The EUI family has no
-  base, and `ExpansionError` and `OptionError` are outside them.
-- `IRIConstraintError`, `MailboxConstraintError` and `URITemplateConstraintError` have an exported
-  `Bound`: the `MinLength` or `MaxLength` that a text was held to, in code points, and -1 for every
-  other constraint. The message states it as before.
-- A refusal holds nothing of the text, as before, and a test holds it for each path that refuses.
+- **Dependencies.** The module requires `ltr8.io/unicode-units` v1.0.0 and
+  `ltr8.io/unicode-identifier`, both of the family.
+- **Values.** An address is a `netip.Addr` and a network a `netip.Prefix`, of either family, and an
+  EUI a `[6]byte` or an `[8]byte`. A host name, a host, a host and port, a reference, a mailbox and
+  a template are structs whose fields are not exported. A text is a `string`, which holds any bytes,
+  so one read serves a text and its octets, and an index counts bytes.
+- **Refusals.** A refusal is syntax, a constraint or a limit. Each family has an interface that its
+  errors alone implement, the target of `errors.As`: `AddressParserError`, `NetworkParserError`,
+  `HostParserError`, `HostPortParserError`, `IRIParserError`, `MailboxParserError`,
+  `URITemplateParserError` and `PunycodeError`. A later minor version may add a kind, so a type
+  switch over one keeps a `default`. The EUI family has one kind, `*EUISyntaxError`, and no
+  interface, and `*ExpansionError` and `*OptionError` are outside them.
+- **What a refusal holds.** A refusal gives its reason, its index and the option broken, and
+  nothing of the text: no message or field holds a byte of it. A `*HostPortSyntaxError` of reason
+  `HOST` unwraps to the host's `*HostSyntaxError`.
+- **Lengths.** A URI or IRI reference and a URI Template are read to 8,192 code points, and a
+  mailbox of dot atoms to 1,024, unless a parser sets `MaxLength`, to 65,536 and 8,192 at most.
+  Each ill-formed subpart of UTF-8 counts one, here and wherever a character is read. A length
+  refused is an `*IRIConstraintError`, a `*MailboxConstraintError` or a
+  `*URITemplateConstraintError` whose `Bound` is the figure the text was held to, and -1 for every
+  other constraint; the message states it, as `internet: reference: MAX_LENGTH, more than 8192 code
+  points`. `UnmarshalText` of a reference and a template counts as the parsers do. A label's 63, a
+  name's 253 and a local part's 64 count octets, as their standards state them.
+- **Punycode.** Punycode past 256 code points, read or written, is a `*PunycodeLimitError` with
+  `Limit` (`LimitTooLong`, text `TOO_LONG`), `Bound` (256) and `Index` (-1 of a text written), a
+  limit that no option moves.
+- **Unicode.** A host name beyond ASCII is judged by the Unicode of the Go that builds it: 15.0 in
+  Go 1.26 and 17.0 in Go 1.27.

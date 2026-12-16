@@ -6,8 +6,9 @@ references, and URI Templates. A text that is no identifier is refused with an e
 stable reason and the byte where the text goes wrong.
 
 It is the Go port of the ltr8-internet project, one library in several languages, whose hub is
-[ltr8-io/ltr8-internet](https://github.com/ltr8-io/ltr8-internet). The documentation of the
-ltr8 libraries is published at https://ltr8.io. Nothing is released.
+[ltr8-io/ltr8-internet](https://github.com/ltr8-io/ltr8-internet). This port's page is
+https://ltr8.io/internet/go/, and the documentation of the ltr8 libraries is published at
+https://ltr8.io. Nothing is released.
 
 ## Use
 
@@ -125,7 +126,7 @@ subpart of UTF-8 counts as one, as ltr8-unicode-units counts them: a text of `n`
 to `n` code points, so one of at most the maximum is passed without a read, one of more than four
 times it is refused without a read, and one between is read until its count passes the maximum.
 The message states the limit, as `internet: reference: MAX_LENGTH, more than 8192 code points`, and
-no field of the error holds it.
+the error's `Bound` holds it.
 
 | Type | Default | Upper bound | Whose |
 |---|---|---|---|
@@ -221,7 +222,6 @@ RFC 3986 and 3987 (URI, IRI), RFC 4291, 4632, 5952 and 3986 section 3.2.2 (addre
 with the errata of RFC 3986 5428, RFC 4291 6596, RFC 3492 265, RFC 5892 3312, RFC 5890 4823 and
 4824, and RFC 6570 6937. The hub's conformance suite, at the commit `scripts/fetch-references.sh`
 pins, holds the answers they leave open.
-
 
 ## Requirements
 
