@@ -8,7 +8,11 @@ stable reason and the byte where the text goes wrong.
 It is the Go port of the ltr8-internet project, one library in several languages, whose hub is
 [ltr8-io/ltr8-internet](https://github.com/ltr8-io/ltr8-internet). This port's page is
 https://ltr8.io/internet/go/, and the documentation of the ltr8 libraries is published at
-https://ltr8.io. Nothing is released.
+https://ltr8.io.
+
+```
+go get ltr8.io/internet@v1.0.0
+```
 
 ## Use
 
@@ -103,20 +107,14 @@ White_Space, Script, Joining_Type, Bidi_Class and Virama. A name that is valid u
 Unicode may be refused under an older one, for a code point assigned between them. Go 1.26 has
 Unicode 15.0 and Go 1.27 has 17.0.
 
-**ltr8-unicode-units is a released version.** `go.mod` requires `ltr8.io/unicode-units` at `v1.0.0`,
-which counts a text's code points for each length limit and for a label's characters. Like the
-module below, it is fetched from its repository by its go-import tag, with
-`GOPRIVATE=github.com/ltr8-io/*,ltr8.io/*`, never from a proxy.
-
-**The other dependency is pinned by a pseudo-version.** `go.mod` requires
-`ltr8.io/unicode-identifier` (the repository ltr8-io/ltr8-unicode-identifier-go) at
-`v0.0.0-20261215083704-7690c3e09ecf`, the commit of its pull request 4, which mends its
-normalization of text with an octet that is part of no character. That commit is not released or
-tagged. The module path `ltr8.io` is served by go-import tags, and CI fetches the library from its
-repository with `GOPRIVATE=github.com/ltr8-io/*,ltr8.io/*`, never from a proxy. It moves to its
-released version before this port is released. That library brings `golang.org/x/text` in, for
-normalization. This package imports it nowhere, and the sources, the tests and a test of the imports
-say so; it reaches it only through that library.
+**The two dependencies are released versions.** `go.mod` requires `ltr8.io/unicode-units` at
+`v1.0.1`, which counts a text's code points for each length limit and for a label's characters, and
+`ltr8.io/unicode-identifier` (the repository ltr8-io/ltr8-unicode-identifier-go) at `v1.1.0`.
+Each is fetched from its repository by its go-import tag, with
+`GOPRIVATE=github.com/ltr8-io/*,ltr8.io/*`, never from a proxy, until the proxy is asked for this
+module. The identifier library brings `golang.org/x/text` in, for normalization. This package
+imports it nowhere, and the sources, the tests and a test of the imports say so; it reaches it
+only through that library.
 
 ## Lengths
 
@@ -226,7 +224,7 @@ pins, holds the answers they leave open.
 ## Requirements
 
 Go 1.26 or later. The module's two dependencies are of the family: ltr8-unicode-units-go (the module
-`ltr8.io/unicode-units`, at `v1.0.0`), which counts the lengths, and ltr8-unicode-identifier-go.
+`ltr8.io/unicode-units`, at `v1.0.1`), which counts the lengths, and ltr8-unicode-identifier-go.
 
 ## Building
 

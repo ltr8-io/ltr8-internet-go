@@ -30,18 +30,16 @@ Five rules are the project's:
 
 ## The dependencies
 
-The package depends on ltr8-unicode-units-go (the module `ltr8.io/unicode-units`, `v1.0.0`,
+The package depends on ltr8-unicode-units-go (the module `ltr8.io/unicode-units`, `v1.0.1`,
 released) for the length of a text in code points, each ill-formed subpart of UTF-8 as one: the
 limits of a reference, a template and a mailbox, Punycode's 256 and a label's characters. A limit
 of a standard stays in octets and is Go's own `len`: a label's 63, a name's 253 and a local part's
 64. It depends also on ltr8-unicode-identifier-go (the module `ltr8.io/unicode-identifier`), for
 Bidi_Class, Joining_Type, Script, Virama, NFKC_Casefold, Default_Ignorable and White_Space. It
 carries no Unicode table of its own and never imports `golang.org/x/text`: the library does, for
-normalization, and this package reaches it only through that library. `go.mod` names the library by
-the pseudo-version of the commit of its pull request 4 (`v0.0.0-20261215083704-7690c3e09ecf`), which
-mends its forms of text with an octet of no character, with no `replace`. It is not released or
-tagged, so CI fetches it from its repository, with `GOPRIVATE=github.com/ltr8-io/*,ltr8.io/*` and no
-proxy. **It moves to its released version before this port is released.**
+normalization, and this package reaches it only through that library. `go.mod` requires the
+library at `v1.1.0`, released, and no `replace` stands in for it. CI fetches both modules of the
+family from their repositories, with `GOPRIVATE=github.com/ltr8-io/*,ltr8.io/*` and no proxy.
 
 ## Build
 
