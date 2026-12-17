@@ -40,7 +40,7 @@ Bidi_Class, Joining_Type, Script, Virama, NFKC_Casefold, Default_Ignorable and W
 carries no Unicode table of its own and never imports `golang.org/x/text`: the library does, for
 normalization, and this package reaches it only through that library. `go.mod` requires the
 library at `v1.1.0`, released, and no `replace` stands in for it. CI fetches both modules of the
-family from their repositories, with `GOPRIVATE=github.com/ltr8-io/*,ltr8.io/*` and no proxy.
+family as a user's build does, through the proxy and the checksum database.
 
 ## Build
 
@@ -78,11 +78,8 @@ head commit: `gh run list --commit "$(git rev-parse HEAD)"`.
 ## Releasing
 
 A release waits for the owner's word. **A tag `vX.Y.Z` is the release.** No tag is made here before
-that word, and nothing asks the proxy or pkg.go.dev for this module or for
-ltr8-unicode-identifier-go: no `go get`, `go install`, `go list -m` or `go mod download` of an ltr8
-path without `GOPRIVATE=github.com/ltr8-io/*,ltr8.io/*` set. A Go port is tagged with a minor or
-major version only when every port of the project is ready, and with a patch when it is ready
-itself.
+that word. A Go port is tagged with a minor or major version only when every port of the project is
+ready, and with a patch when it is ready itself.
 
 1. **ltr8-unicode-identifier-go is tagged first.** This module requires it, and a version of this
    one is released only after the version of that one it requires: the change before the tag
@@ -97,8 +94,7 @@ itself.
    lasting the moment it is pushed, and is never moved or used again. There is no `release.yml`:
    a workflow on the tag comes too late to refuse it.
 5. **After the tag, the proxy is asked once**, which lists the version and brings it to
-   pkg.go.dev: `GOPROXY=proxy.golang.org go list -m ltr8.io/internet@vX.Y.Z`. `GOPRIVATE` stays in
-   CI and here until the family's setup notes take it out.
+   pkg.go.dev: `GOPROXY=proxy.golang.org go list -m ltr8.io/internet@vX.Y.Z`.
 6. **A bad version is retracted**, never removed: a `retract` in the `go.mod` of a later version.
 
 `docs/port-setup.md` of ltr8-io-standards, under Go, Release, lists the rest.
