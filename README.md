@@ -110,9 +110,7 @@ Unicode 15.0 and Go 1.27 has 17.0.
 **The two dependencies are released versions.** `go.mod` requires `ltr8.io/unicode-units` at
 `v1.0.1`, which counts a text's code points for each length limit and for a label's characters, and
 `ltr8.io/unicode-identifier` (the repository ltr8-io/ltr8-unicode-identifier-go) at `v1.1.0`.
-Each is fetched from its repository by its go-import tag, with
-`GOPRIVATE=github.com/ltr8-io/*,ltr8.io/*`, never from a proxy, until the proxy is asked for this
-module. The identifier library brings `golang.org/x/text` in, for normalization. This package
+The identifier library brings `golang.org/x/text` in, for normalization. This package
 imports it nowhere, and the sources, the tests and a test of the imports say so; it reaches it
 only through that library.
 

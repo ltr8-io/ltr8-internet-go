@@ -26,7 +26,8 @@ Five rules are the project's:
   `Refs ltr8-io/ltr8-internet#N`. No issue is opened here, and no pull request is taken from outside
   the project.
 - **The `MAJOR.MINOR` is the project's**, the same in every port, and the patch is this port's own.
-  No file here holds a version: a Go module's version is its tag, and the owner agrees one first.
+  No file of the build holds this module's version: a Go module's version is its tag, and the
+  owner agrees one first.
 
 ## The dependencies
 
@@ -84,8 +85,8 @@ major version only when every port of the project is ready, and with a patch whe
 itself.
 
 1. **ltr8-unicode-identifier-go is tagged first.** This module requires it, and a version of this
-   one is released only after the version of that one it requires: the change before the tag moves
-   `go.mod` from the pseudo-version to that tag, with `go mod tidy`.
+   one is released only after the version of that one it requires: the change before the tag
+   requires that version of `ltr8.io/unicode-identifier`, with `go mod tidy`.
 2. **The change before the tag** (`release/X.Y.Z`) gives the changelog's section its version and
    day, and takes from the README that nothing is released, with the `go get ltr8.io/internet` line
    in its place. No other file of the build changes. What is wrong in it cannot be mended after the
