@@ -7,7 +7,7 @@ stable reason and the byte where the text goes wrong.
 
 It is the Go port of the ltr8-internet project, one library in several languages, whose hub is
 [ltr8-io/ltr8-internet](https://github.com/ltr8-io/ltr8-internet). This port's page is
-https://ltr8.io/internet/go/, and the documentation of the ltr8 libraries is published at
+https://ltr8.io/internet/go, and the documentation of the ltr8 libraries is published at
 https://ltr8.io.
 
 ```
