@@ -381,8 +381,8 @@ func tryParseIPv6AddressValue[T text, V any](f *IPv6AddressFormat, text T, from,
 // function makes of what the read found, the two halves of the address's 128 bits, the high first,
 // as [IPv6AddressFormat.AppendBits] takes them. A refusal is the format's, and the function is not
 // called; a function answered is returned as it is. A nil function panics.
-func ParseIPv6AddressValue[V any](f *IPv6AddressFormat, text string, value func(high,
-	low uint64) V) (V, error) {
+func ParseIPv6AddressValue[V any](f *IPv6AddressFormat, text string,
+	value func(high, low uint64) V) (V, error) {
 	return parseIPv6AddressValue(f, text, 0, len(text), value)
 }
 
@@ -402,8 +402,8 @@ func ParseIPv6AddressValueBytes[V any](f *IPv6AddressFormat, text []byte, from, 
 
 // TryParseIPv6AddressValue reads text as [ParseIPv6AddressValue] does, and answers false where it
 // refuses, without calling a refusal or the value function.
-func TryParseIPv6AddressValue[V any](f *IPv6AddressFormat, text string, value func(high,
-	low uint64) V) (V, bool) {
+func TryParseIPv6AddressValue[V any](f *IPv6AddressFormat, text string,
+	value func(high, low uint64) V) (V, bool) {
 	return tryParseIPv6AddressValue(f, text, 0, len(text), value)
 }
 
@@ -586,8 +586,8 @@ func tryParseIPv4NetworkValue[T text, V any](f *IPv4NetworkFormat, text T, from,
 // function makes of what the read found, the address's 32 bits, the first octet in the highest, and
 // the prefix length, as [IPv4NetworkFormat.AppendBits] takes them. A refusal is the format's, and
 // the function is not called; a function answered is returned as it is. A nil function panics.
-func ParseIPv4NetworkValue[V any](f *IPv4NetworkFormat, text string, value func(bits uint32,
-	prefixLength int) V) (V, error) {
+func ParseIPv4NetworkValue[V any](f *IPv4NetworkFormat, text string,
+	value func(bits uint32, prefixLength int) V) (V, error) {
 	return parseIPv4NetworkValue(f, text, 0, len(text), value)
 }
 
@@ -607,8 +607,8 @@ func ParseIPv4NetworkValueBytes[V any](f *IPv4NetworkFormat, text []byte, from, 
 
 // TryParseIPv4NetworkValue reads text as [ParseIPv4NetworkValue] does, and answers false where it
 // refuses, without calling a refusal or the value function.
-func TryParseIPv4NetworkValue[V any](f *IPv4NetworkFormat, text string, value func(bits uint32,
-	prefixLength int) V) (V, bool) {
+func TryParseIPv4NetworkValue[V any](f *IPv4NetworkFormat, text string,
+	value func(bits uint32, prefixLength int) V) (V, bool) {
 	return tryParseIPv4NetworkValue(f, text, 0, len(text), value)
 }
 
@@ -791,8 +791,8 @@ func tryParseIPv6NetworkValue[T text, V any](f *IPv6NetworkFormat, text T, from,
 // function makes of what the read found, the two halves of the address's 128 bits, the high first,
 // and the prefix length, as [IPv6NetworkFormat.AppendBits] takes them. A refusal is the format's,
 // and the function is not called; a function answered is returned as it is. A nil function panics.
-func ParseIPv6NetworkValue[V any](f *IPv6NetworkFormat, text string, value func(high, low uint64,
-	prefixLength int) V) (V, error) {
+func ParseIPv6NetworkValue[V any](f *IPv6NetworkFormat, text string,
+	value func(high, low uint64, prefixLength int) V) (V, error) {
 	return parseIPv6NetworkValue(f, text, 0, len(text), value)
 }
 
@@ -812,8 +812,8 @@ func ParseIPv6NetworkValueBytes[V any](f *IPv6NetworkFormat, text []byte, from, 
 
 // TryParseIPv6NetworkValue reads text as [ParseIPv6NetworkValue] does, and answers false where it
 // refuses, without calling a refusal or the value function.
-func TryParseIPv6NetworkValue[V any](f *IPv6NetworkFormat, text string, value func(high,
-	low uint64, prefixLength int) V) (V, bool) {
+func TryParseIPv6NetworkValue[V any](f *IPv6NetworkFormat, text string,
+	value func(high, low uint64, prefixLength int) V) (V, bool) {
 	return tryParseIPv6NetworkValue(f, text, 0, len(text), value)
 }
 
@@ -1072,4 +1072,831 @@ func TryParseEUIValueRange[V any](f *EUIFormat, text string, from, to int,
 func TryParseEUIValueBytes[V any](f *EUIFormat, text []byte, from, to int,
 	value func(eui uint64) V) (V, bool) {
 	return tryParseEUIValue(f, text, from, to, value)
+}
+
+// ---- the reads of a host name ----
+
+func parseHostName[T text](f *HostNameFormat, text T, from, to int) (HostName, error) {
+	part := text[from:to]
+	r, j := judgeHostName(f, part, true)
+	if !j.ok() {
+		return HostName{}, refuseHostNameRead(f, text, from, to, j)
+	}
+	return r.n, nil
+}
+
+func tryParseHostName[T text](f *HostNameFormat, text T, from, to int) (HostName, bool) {
+	part := text[from:to]
+	r, j := judgeHostName(f, part, true)
+	if !j.ok() {
+		return HostName{}, false
+	}
+	return r.n, true
+}
+
+func parseHostNameString[T text](f *HostNameFormat, text T, from, to int) (string, error) {
+	part := text[from:to]
+	if _, j := judgeHostName(f, part, false); !j.ok() {
+		return "", refuseHostNameRead(f, text, from, to, j)
+	}
+	return stringOf(part), nil
+}
+
+func tryParseHostNameString[T text](f *HostNameFormat, text T, from, to int) (string, bool) {
+	part := text[from:to]
+	if _, j := judgeHostName(f, part, false); !j.ok() {
+		return "", false
+	}
+	return stringOf(part), true
+}
+
+func validHostName[T text](f *HostNameFormat, part T) bool {
+	_, j := judgeHostName(f, part, false)
+	return j.ok()
+}
+
+// Parse reads text as a host name by RFC 1123 section 2.1 and IDNA2008, and holds it to AllowIDN.
+// ASCII letters are folded to lower case first, and nothing else is mapped: UTS #46 is not
+// applied. A label of ASCII is letters, digits and hyphens, an A-label where it begins "xn--"; a
+// label beyond ASCII is a U-label of RFC 5892's code points. The name is judged by the Unicode of
+// the Go that builds the program, and by ltr8-unicode-identifier's answers. The refusal is the
+// format's HostNameReadRefusal's, by default a [*HostSyntaxError] or a
+// [*HostNameConstraintError], and the HostName beside it is the zero one.
+func (f *HostNameFormat) Parse(text string) (HostName, error) {
+	return parseHostName(f, text, 0, len(text))
+}
+
+// ParseRange reads text[from:to] as [HostNameFormat.Parse] reads a text. An index of a refusal
+// counts from the start of text, and not from from. A range out of the text panics, as
+// text[from:to] does.
+func (f *HostNameFormat) ParseRange(text string, from, to int) (HostName, error) {
+	return parseHostName(f, text, from, to)
+}
+
+// ParseBytes reads text[from:to] as [HostNameFormat.Parse] reads a text. A label beyond ASCII, or
+// an A-label, is made a string to be judged. An index counts octets from the start of text. A range
+// out of the array panics.
+func (f *HostNameFormat) ParseBytes(text []byte, from, to int) (HostName, error) {
+	return parseHostName(f, text, from, to)
+}
+
+// TryParse reads text as [HostNameFormat.Parse] does, and answers false where Parse refuses, with
+// the zero HostName. It calls no refusal and makes no error.
+func (f *HostNameFormat) TryParse(text string) (HostName, bool) {
+	return tryParseHostName(f, text, 0, len(text))
+}
+
+// TryParseRange reads text[from:to] as [HostNameFormat.ParseRange] does, and answers false where it
+// refuses.
+func (f *HostNameFormat) TryParseRange(text string, from, to int) (HostName, bool) {
+	return tryParseHostName(f, text, from, to)
+}
+
+// TryParseBytes reads text[from:to] as [HostNameFormat.ParseBytes] does, and answers false where it
+// refuses.
+func (f *HostNameFormat) TryParseBytes(text []byte, from, to int) (HostName, bool) {
+	return tryParseHostName(f, text, from, to)
+}
+
+// ParseString reads text as [HostNameFormat.Parse] does, judged by every option alike, and answers
+// the text as it was given, the same string.
+func (f *HostNameFormat) ParseString(text string) (string, error) {
+	return parseHostNameString(f, text, 0, len(text))
+}
+
+// ParseStringRange reads text[from:to] as [HostNameFormat.ParseString] does, and answers that slice
+// of the text.
+func (f *HostNameFormat) ParseStringRange(text string, from, to int) (string, error) {
+	return parseHostNameString(f, text, from, to)
+}
+
+// ParseStringBytes reads text[from:to] as [HostNameFormat.ParseString] does, and answers its octets
+// as a new string.
+func (f *HostNameFormat) ParseStringBytes(text []byte, from, to int) (string, error) {
+	return parseHostNameString(f, text, from, to)
+}
+
+// TryParseString reads text as [HostNameFormat.ParseString] does, and answers false where it
+// refuses.
+func (f *HostNameFormat) TryParseString(text string) (string, bool) {
+	return tryParseHostNameString(f, text, 0, len(text))
+}
+
+// TryParseStringRange reads text[from:to] as [HostNameFormat.ParseStringRange] does, and answers
+// false where it refuses.
+func (f *HostNameFormat) TryParseStringRange(text string, from, to int) (string, bool) {
+	return tryParseHostNameString(f, text, from, to)
+}
+
+// TryParseStringBytes reads text[from:to] as [HostNameFormat.ParseStringBytes] does, and answers
+// false where it refuses.
+func (f *HostNameFormat) TryParseStringBytes(text []byte, from, to int) (string, bool) {
+	return tryParseHostNameString(f, text, from, to)
+}
+
+// Valid reports whether [HostNameFormat.Parse] reads text. It calls no refusal and makes no error,
+// and allocates nothing for a name of ASCII in lower case with no A-label.
+func (f *HostNameFormat) Valid(text string) bool { return validHostName(f, text) }
+
+// ValidRange reports whether [HostNameFormat.ParseRange] reads text[from:to].
+func (f *HostNameFormat) ValidRange(text string, from, to int) bool {
+	return validHostName(f, text[from:to])
+}
+
+// ValidBytes reports whether [HostNameFormat.ParseBytes] reads text[from:to].
+func (f *HostNameFormat) ValidBytes(text []byte, from, to int) bool {
+	return validHostName(f, text[from:to])
+}
+
+func parseHostNameValue[T text, V any](f *HostNameFormat, text T, from, to int,
+	value func(name string, idn bool) V) (V, error) {
+	if value == nil {
+		panic("internet: a value function is nil")
+	}
+	part := text[from:to]
+	r, j := judgeHostName(f, part, false)
+	if !j.ok() {
+		var zero V
+		return zero, refuseHostNameRead(f, text, from, to, j)
+	}
+	return value(stringOf(part), r.idn), nil
+}
+
+func tryParseHostNameValue[T text, V any](f *HostNameFormat, text T, from, to int,
+	value func(name string, idn bool) V) (V, bool) {
+	if value == nil {
+		panic("internet: a value function is nil")
+	}
+	part := text[from:to]
+	r, j := judgeHostName(f, part, false)
+	if !j.ok() {
+		var zero V
+		return zero, false
+	}
+	return value(stringOf(part), r.idn), true
+}
+
+// ParseHostNameValue reads text as [HostNameFormat.Parse] does, and answers what the value function
+// makes of what the read found, the name's text as it was read, and whether a label is an A-label
+// or a U-label, without making the name's two forms. A refusal is the format's, and the function is
+// not called; a function answered is returned as it is. A nil function panics.
+func ParseHostNameValue[V any](f *HostNameFormat, text string,
+	value func(name string, idn bool) V) (V, error) {
+	return parseHostNameValue(f, text, 0, len(text), value)
+}
+
+// ParseHostNameValueRange reads text[from:to] as [ParseHostNameValue] reads a text, an index
+// counted from the start of text.
+func ParseHostNameValueRange[V any](f *HostNameFormat, text string, from, to int,
+	value func(name string, idn bool) V) (V, error) {
+	return parseHostNameValue(f, text, from, to, value)
+}
+
+// ParseHostNameValueBytes reads text[from:to] as [HostNameFormat.ParseBytes] does, and answers as
+// [ParseHostNameValue] does.
+func ParseHostNameValueBytes[V any](f *HostNameFormat, text []byte, from, to int,
+	value func(name string, idn bool) V) (V, error) {
+	return parseHostNameValue(f, text, from, to, value)
+}
+
+// TryParseHostNameValue reads text as [ParseHostNameValue] does, and answers false where it
+// refuses, without calling a refusal or the value function.
+func TryParseHostNameValue[V any](f *HostNameFormat, text string,
+	value func(name string, idn bool) V) (V, bool) {
+	return tryParseHostNameValue(f, text, 0, len(text), value)
+}
+
+// TryParseHostNameValueRange reads text[from:to] as [ParseHostNameValueRange] does, and answers
+// false where it refuses.
+func TryParseHostNameValueRange[V any](f *HostNameFormat, text string, from, to int,
+	value func(name string, idn bool) V) (V, bool) {
+	return tryParseHostNameValue(f, text, from, to, value)
+}
+
+// TryParseHostNameValueBytes reads text[from:to] as [ParseHostNameValueBytes] does, and answers
+// false where it refuses.
+func TryParseHostNameValueBytes[V any](f *HostNameFormat, text []byte, from, to int,
+	value func(name string, idn bool) V) (V, bool) {
+	return tryParseHostNameValue(f, text, from, to, value)
+}
+
+// ---- the reads of a host ----
+
+func parseHost[T text](f *HostFormat, text T, from, to int) (Host, error) {
+	part := text[from:to]
+	r, j := judgeHost(f, part, true)
+	if !j.ok() {
+		return Host{}, refuseHostRead(f, text, from, to, j)
+	}
+	return r.h, nil
+}
+
+func tryParseHost[T text](f *HostFormat, text T, from, to int) (Host, bool) {
+	part := text[from:to]
+	r, j := judgeHost(f, part, true)
+	if !j.ok() {
+		return Host{}, false
+	}
+	return r.h, true
+}
+
+func parseHostString[T text](f *HostFormat, text T, from, to int) (string, error) {
+	part := text[from:to]
+	if _, j := judgeHost(f, part, false); !j.ok() {
+		return "", refuseHostRead(f, text, from, to, j)
+	}
+	return stringOf(part), nil
+}
+
+func tryParseHostString[T text](f *HostFormat, text T, from, to int) (string, bool) {
+	part := text[from:to]
+	if _, j := judgeHost(f, part, false); !j.ok() {
+		return "", false
+	}
+	return stringOf(part), true
+}
+
+func validHost[T text](f *HostFormat, part T) bool {
+	_, j := judgeHost(f, part, false)
+	return j.ok()
+}
+
+// Parse reads text as a host: a text that begins "[" or holds ":" is an IPv6 address, bracketed or
+// bare; otherwise an IPv4 address; otherwise, where it is digits and dots, it is refused as no IPv4
+// address; otherwise a host name, read as [StandardHostName] reads it. A zone identifier is
+// refused. The refusal is the format's HostReadRefusal's, by default a [*HostSyntaxError], and the
+// Host beside it is the zero one.
+func (f *HostFormat) Parse(text string) (Host, error) { return parseHost(f, text, 0, len(text)) }
+
+// ParseRange reads text[from:to] as [HostFormat.Parse] reads a text. An index of a refusal counts
+// from the start of text, and not from from. A range out of the text panics, as text[from:to] does.
+func (f *HostFormat) ParseRange(text string, from, to int) (Host, error) {
+	return parseHost(f, text, from, to)
+}
+
+// ParseBytes reads text[from:to] as [HostFormat.Parse] reads a text. A label beyond ASCII, or an
+// A-label, is made a string to be judged. An index counts octets from the start of text. A range
+// out of the array panics.
+func (f *HostFormat) ParseBytes(text []byte, from, to int) (Host, error) {
+	return parseHost(f, text, from, to)
+}
+
+// TryParse reads text as [HostFormat.Parse] does, and answers false where Parse refuses, with
+// the zero Host. It calls no refusal and makes no error.
+func (f *HostFormat) TryParse(text string) (Host, bool) { return tryParseHost(f, text, 0, len(text)) }
+
+// TryParseRange reads text[from:to] as [HostFormat.ParseRange] does, and answers false where it
+// refuses.
+func (f *HostFormat) TryParseRange(text string, from, to int) (Host, bool) {
+	return tryParseHost(f, text, from, to)
+}
+
+// TryParseBytes reads text[from:to] as [HostFormat.ParseBytes] does, and answers false where it
+// refuses.
+func (f *HostFormat) TryParseBytes(text []byte, from, to int) (Host, bool) {
+	return tryParseHost(f, text, from, to)
+}
+
+// ParseString reads text as [HostFormat.Parse] does, judged by every option alike, and answers the
+// text as it was given, the same string.
+func (f *HostFormat) ParseString(text string) (string, error) {
+	return parseHostString(f, text, 0, len(text))
+}
+
+// ParseStringRange reads text[from:to] as [HostFormat.ParseString] does, and answers that slice of
+// the text.
+func (f *HostFormat) ParseStringRange(text string, from, to int) (string, error) {
+	return parseHostString(f, text, from, to)
+}
+
+// ParseStringBytes reads text[from:to] as [HostFormat.ParseString] does, and answers its octets as
+// a new string.
+func (f *HostFormat) ParseStringBytes(text []byte, from, to int) (string, error) {
+	return parseHostString(f, text, from, to)
+}
+
+// TryParseString reads text as [HostFormat.ParseString] does, and answers false where it refuses.
+func (f *HostFormat) TryParseString(text string) (string, bool) {
+	return tryParseHostString(f, text, 0, len(text))
+}
+
+// TryParseStringRange reads text[from:to] as [HostFormat.ParseStringRange] does, and answers false
+// where it refuses.
+func (f *HostFormat) TryParseStringRange(text string, from, to int) (string, bool) {
+	return tryParseHostString(f, text, from, to)
+}
+
+// TryParseStringBytes reads text[from:to] as [HostFormat.ParseStringBytes] does, and answers false
+// where it refuses.
+func (f *HostFormat) TryParseStringBytes(text []byte, from, to int) (string, bool) {
+	return tryParseHostString(f, text, from, to)
+}
+
+// Valid reports whether [HostFormat.Parse] reads text. It calls no refusal and makes no error, and
+// allocates nothing for an address, or a name of ASCII in lower case with no A-label.
+func (f *HostFormat) Valid(text string) bool { return validHost(f, text) }
+
+// ValidRange reports whether [HostFormat.ParseRange] reads text[from:to].
+func (f *HostFormat) ValidRange(text string, from, to int) bool { return validHost(f, text[from:to]) }
+
+// ValidBytes reports whether [HostFormat.ParseBytes] reads text[from:to].
+func (f *HostFormat) ValidBytes(text []byte, from, to int) bool { return validHost(f, text[from:to]) }
+
+func parseHostValue[T text, V any](f *HostFormat, text T, from, to int,
+	name func(name string, idn bool) V, ipv4 func(bits uint32) V,
+	ipv6 func(high, low uint64) V) (V, error) {
+	if name == nil || ipv4 == nil || ipv6 == nil {
+		panic("internet: a value function is nil")
+	}
+	part := text[from:to]
+	r, j := judgeHost(f, part, false)
+	if !j.ok() {
+		var zero V
+		return zero, refuseHostRead(f, text, from, to, j)
+	}
+	return valueOfHost(r, part, name, ipv4, ipv6), nil
+}
+
+func tryParseHostValue[T text, V any](f *HostFormat, text T, from, to int,
+	name func(name string, idn bool) V, ipv4 func(bits uint32) V,
+	ipv6 func(high, low uint64) V) (V, bool) {
+	if name == nil || ipv4 == nil || ipv6 == nil {
+		panic("internet: a value function is nil")
+	}
+	part := text[from:to]
+	r, j := judgeHost(f, part, false)
+	if !j.ok() {
+		var zero V
+		return zero, false
+	}
+	return valueOfHost(r, part, name, ipv4, ipv6), true
+}
+
+// ParseHostValue reads text as [HostFormat.Parse] does, and answers what the value function makes
+// of what the read found, by the function of its kind: a name's text as it was read and whether it
+// is an IDN, an IPv4 address's 32 bits, or an IPv6 address's two halves. A refusal is the format's,
+// and the function is not called; a function answered is returned as it is. A nil function panics.
+func ParseHostValue[V any](f *HostFormat, text string, name func(name string, idn bool) V,
+	ipv4 func(bits uint32) V, ipv6 func(high, low uint64) V) (V, error) {
+	return parseHostValue(f, text, 0, len(text), name, ipv4, ipv6)
+}
+
+// ParseHostValueRange reads text[from:to] as [ParseHostValue] reads a text, an index counted from
+// the start of text.
+func ParseHostValueRange[V any](f *HostFormat, text string, from, to int,
+	name func(name string, idn bool) V, ipv4 func(bits uint32) V,
+	ipv6 func(high, low uint64) V) (V, error) {
+	return parseHostValue(f, text, from, to, name, ipv4, ipv6)
+}
+
+// ParseHostValueBytes reads text[from:to] as [HostFormat.ParseBytes] does, and answers as
+// [ParseHostValue] does.
+func ParseHostValueBytes[V any](f *HostFormat, text []byte, from, to int,
+	name func(name string, idn bool) V, ipv4 func(bits uint32) V,
+	ipv6 func(high, low uint64) V) (V, error) {
+	return parseHostValue(f, text, from, to, name, ipv4, ipv6)
+}
+
+// TryParseHostValue reads text as [ParseHostValue] does, and answers false where it refuses,
+// without calling a refusal or the value function.
+func TryParseHostValue[V any](f *HostFormat, text string, name func(name string, idn bool) V,
+	ipv4 func(bits uint32) V, ipv6 func(high, low uint64) V) (V, bool) {
+	return tryParseHostValue(f, text, 0, len(text), name, ipv4, ipv6)
+}
+
+// TryParseHostValueRange reads text[from:to] as [ParseHostValueRange] does, and answers false where
+// it refuses.
+func TryParseHostValueRange[V any](f *HostFormat, text string, from, to int,
+	name func(name string, idn bool) V, ipv4 func(bits uint32) V,
+	ipv6 func(high, low uint64) V) (V, bool) {
+	return tryParseHostValue(f, text, from, to, name, ipv4, ipv6)
+}
+
+// TryParseHostValueBytes reads text[from:to] as [ParseHostValueBytes] does, and answers false where
+// it refuses.
+func TryParseHostValueBytes[V any](f *HostFormat, text []byte, from, to int,
+	name func(name string, idn bool) V, ipv4 func(bits uint32) V,
+	ipv6 func(high, low uint64) V) (V, bool) {
+	return tryParseHostValue(f, text, from, to, name, ipv4, ipv6)
+}
+
+// ---- the reads of a host and port ----
+
+func parseHostPort[T text](f *HostPortFormat, text T, from, to int) (HostPort, error) {
+	part := text[from:to]
+	r, j := judgeHostPort(f, part, true)
+	if !j.ok() {
+		return HostPort{}, refuseHostPortRead(f, text, from, to, j)
+	}
+	return r.hp, nil
+}
+
+func tryParseHostPort[T text](f *HostPortFormat, text T, from, to int) (HostPort, bool) {
+	part := text[from:to]
+	r, j := judgeHostPort(f, part, true)
+	if !j.ok() {
+		return HostPort{}, false
+	}
+	return r.hp, true
+}
+
+func parseHostPortString[T text](f *HostPortFormat, text T, from, to int) (string, error) {
+	part := text[from:to]
+	if _, j := judgeHostPort(f, part, false); !j.ok() {
+		return "", refuseHostPortRead(f, text, from, to, j)
+	}
+	return stringOf(part), nil
+}
+
+func tryParseHostPortString[T text](f *HostPortFormat, text T, from, to int) (string, bool) {
+	part := text[from:to]
+	if _, j := judgeHostPort(f, part, false); !j.ok() {
+		return "", false
+	}
+	return stringOf(part), true
+}
+
+func validHostPort[T text](f *HostPortFormat, part T) bool {
+	_, j := judgeHostPort(f, part, false)
+	return j.ok()
+}
+
+// Parse reads text as a host and an optional port, and holds them to the options in the order of
+// their fields. The delimiters are found first: a text that begins "[" has its host to the first
+// "]", which only ":" or the end may follow; any other has its host to the first ":", and a second
+// ":" is an IPv6 address written without brackets. The host is then read as [StandardHost] reads
+// it, and the port is digits alone, 0 to 65535, with leading zeros read as the number. An empty
+// port is no port. The refusal is the format's HostPortReadRefusal's, by default a
+// [*HostPortSyntaxError], which unwraps to the host's refusal, or a [*HostPortConstraintError], and
+// the HostPort beside it is the zero one.
+func (f *HostPortFormat) Parse(text string) (HostPort, error) {
+	return parseHostPort(f, text, 0, len(text))
+}
+
+// ParseRange reads text[from:to] as [HostPortFormat.Parse] reads a text. An index of a refusal
+// counts from the start of text, and not from from. A range out of the text panics, as
+// text[from:to] does.
+func (f *HostPortFormat) ParseRange(text string, from, to int) (HostPort, error) {
+	return parseHostPort(f, text, from, to)
+}
+
+// ParseBytes reads text[from:to] as [HostPortFormat.Parse] reads a text. A label beyond ASCII, or
+// an A-label, is made a string to be judged. An index counts octets from the start of text. A range
+// out of the array panics.
+func (f *HostPortFormat) ParseBytes(text []byte, from, to int) (HostPort, error) {
+	return parseHostPort(f, text, from, to)
+}
+
+// TryParse reads text as [HostPortFormat.Parse] does, and answers false where Parse refuses, with
+// the zero HostPort. It calls no refusal and makes no error.
+func (f *HostPortFormat) TryParse(text string) (HostPort, bool) {
+	return tryParseHostPort(f, text, 0, len(text))
+}
+
+// TryParseRange reads text[from:to] as [HostPortFormat.ParseRange] does, and answers false where it
+// refuses.
+func (f *HostPortFormat) TryParseRange(text string, from, to int) (HostPort, bool) {
+	return tryParseHostPort(f, text, from, to)
+}
+
+// TryParseBytes reads text[from:to] as [HostPortFormat.ParseBytes] does, and answers false where it
+// refuses.
+func (f *HostPortFormat) TryParseBytes(text []byte, from, to int) (HostPort, bool) {
+	return tryParseHostPort(f, text, from, to)
+}
+
+// ParseString reads text as [HostPortFormat.Parse] does, judged by every option alike, and answers
+// the text as it was given, the same string.
+func (f *HostPortFormat) ParseString(text string) (string, error) {
+	return parseHostPortString(f, text, 0, len(text))
+}
+
+// ParseStringRange reads text[from:to] as [HostPortFormat.ParseString] does, and answers that slice
+// of the text.
+func (f *HostPortFormat) ParseStringRange(text string, from, to int) (string, error) {
+	return parseHostPortString(f, text, from, to)
+}
+
+// ParseStringBytes reads text[from:to] as [HostPortFormat.ParseString] does, and answers its octets
+// as a new string.
+func (f *HostPortFormat) ParseStringBytes(text []byte, from, to int) (string, error) {
+	return parseHostPortString(f, text, from, to)
+}
+
+// TryParseString reads text as [HostPortFormat.ParseString] does, and answers false where it
+// refuses.
+func (f *HostPortFormat) TryParseString(text string) (string, bool) {
+	return tryParseHostPortString(f, text, 0, len(text))
+}
+
+// TryParseStringRange reads text[from:to] as [HostPortFormat.ParseStringRange] does, and answers
+// false where it refuses.
+func (f *HostPortFormat) TryParseStringRange(text string, from, to int) (string, bool) {
+	return tryParseHostPortString(f, text, from, to)
+}
+
+// TryParseStringBytes reads text[from:to] as [HostPortFormat.ParseStringBytes] does, and answers
+// false where it refuses.
+func (f *HostPortFormat) TryParseStringBytes(text []byte, from, to int) (string, bool) {
+	return tryParseHostPortString(f, text, from, to)
+}
+
+// Valid reports whether [HostPortFormat.Parse] reads text. It calls no refusal and makes no error,
+// and allocates nothing for an address, or a name of ASCII in lower case with no A-label.
+func (f *HostPortFormat) Valid(text string) bool { return validHostPort(f, text) }
+
+// ValidRange reports whether [HostPortFormat.ParseRange] reads text[from:to].
+func (f *HostPortFormat) ValidRange(text string, from, to int) bool {
+	return validHostPort(f, text[from:to])
+}
+
+// ValidBytes reports whether [HostPortFormat.ParseBytes] reads text[from:to].
+func (f *HostPortFormat) ValidBytes(text []byte, from, to int) bool {
+	return validHostPort(f, text[from:to])
+}
+
+func parseHostPortValue[T text, V any](f *HostPortFormat, text T, from, to int,
+	name func(name string, idn bool, port int) V, ipv4 func(bits uint32, port int) V,
+	ipv6 func(high, low uint64, port int) V) (V, error) {
+	if name == nil || ipv4 == nil || ipv6 == nil {
+		panic("internet: a value function is nil")
+	}
+	part := text[from:to]
+	r, j := judgeHostPort(f, part, false)
+	if !j.ok() {
+		var zero V
+		return zero, refuseHostPortRead(f, text, from, to, j)
+	}
+	return valueOfHostPort(r, part, name, ipv4, ipv6), nil
+}
+
+func tryParseHostPortValue[T text, V any](f *HostPortFormat, text T, from, to int,
+	name func(name string, idn bool, port int) V, ipv4 func(bits uint32, port int) V,
+	ipv6 func(high, low uint64, port int) V) (V, bool) {
+	if name == nil || ipv4 == nil || ipv6 == nil {
+		panic("internet: a value function is nil")
+	}
+	part := text[from:to]
+	r, j := judgeHostPort(f, part, false)
+	if !j.ok() {
+		var zero V
+		return zero, false
+	}
+	return valueOfHostPort(r, part, name, ipv4, ipv6), true
+}
+
+// ParseHostPortValue reads text as [HostPortFormat.Parse] does, and answers what the value function
+// makes of what the read found, by the function of its host's kind, as [ParseHostValue] hands them,
+// with the port, or -1 for none, as [HostPortFormat.AppendIPv4Bits] takes it. A refusal is the
+// format's, and the function is not called; a function answered is returned as it is. A nil
+// function panics.
+func ParseHostPortValue[V any](f *HostPortFormat, text string,
+	name func(name string, idn bool, port int) V, ipv4 func(bits uint32, port int) V,
+	ipv6 func(high, low uint64, port int) V) (V, error) {
+	return parseHostPortValue(f, text, 0, len(text), name, ipv4, ipv6)
+}
+
+// ParseHostPortValueRange reads text[from:to] as [ParseHostPortValue] reads a text, an index
+// counted from the start of text.
+func ParseHostPortValueRange[V any](f *HostPortFormat, text string, from, to int,
+	name func(name string, idn bool, port int) V, ipv4 func(bits uint32, port int) V,
+	ipv6 func(high, low uint64, port int) V) (V, error) {
+	return parseHostPortValue(f, text, from, to, name, ipv4, ipv6)
+}
+
+// ParseHostPortValueBytes reads text[from:to] as [HostPortFormat.ParseBytes] does, and answers as
+// [ParseHostPortValue] does.
+func ParseHostPortValueBytes[V any](f *HostPortFormat, text []byte, from, to int,
+	name func(name string, idn bool, port int) V, ipv4 func(bits uint32, port int) V,
+	ipv6 func(high, low uint64, port int) V) (V, error) {
+	return parseHostPortValue(f, text, from, to, name, ipv4, ipv6)
+}
+
+// TryParseHostPortValue reads text as [ParseHostPortValue] does, and answers false where it
+// refuses, without calling a refusal or the value function.
+func TryParseHostPortValue[V any](f *HostPortFormat, text string,
+	name func(name string, idn bool, port int) V, ipv4 func(bits uint32, port int) V,
+	ipv6 func(high, low uint64, port int) V) (V, bool) {
+	return tryParseHostPortValue(f, text, 0, len(text), name, ipv4, ipv6)
+}
+
+// TryParseHostPortValueRange reads text[from:to] as [ParseHostPortValueRange] does, and answers
+// false where it refuses.
+func TryParseHostPortValueRange[V any](f *HostPortFormat, text string, from, to int,
+	name func(name string, idn bool, port int) V, ipv4 func(bits uint32, port int) V,
+	ipv6 func(high, low uint64, port int) V) (V, bool) {
+	return tryParseHostPortValue(f, text, from, to, name, ipv4, ipv6)
+}
+
+// TryParseHostPortValueBytes reads text[from:to] as [ParseHostPortValueBytes] does, and answers
+// false where it refuses.
+func TryParseHostPortValueBytes[V any](f *HostPortFormat, text []byte, from, to int,
+	name func(name string, idn bool, port int) V, ipv4 func(bits uint32, port int) V,
+	ipv6 func(high, low uint64, port int) V) (V, bool) {
+	return tryParseHostPortValue(f, text, from, to, name, ipv4, ipv6)
+}
+
+// ---- the reads of a mailbox ----
+
+func parseMailbox[T text](f *MailboxFormat, text T, from, to int) (Mailbox, error) {
+	part := text[from:to]
+	r, j := judgeMailbox(f, part, true)
+	if !j.ok() {
+		return Mailbox{}, refuseMailboxRead(f, text, from, to, j)
+	}
+	return Mailbox{ownString(part), r}, nil
+}
+
+func tryParseMailbox[T text](f *MailboxFormat, text T, from, to int) (Mailbox, bool) {
+	part := text[from:to]
+	r, j := judgeMailbox(f, part, true)
+	if !j.ok() {
+		return Mailbox{}, false
+	}
+	return Mailbox{ownString(part), r}, true
+}
+
+func parseMailboxString[T text](f *MailboxFormat, text T, from, to int) (string, error) {
+	part := text[from:to]
+	if _, j := judgeMailbox(f, part, false); !j.ok() {
+		return "", refuseMailboxRead(f, text, from, to, j)
+	}
+	return stringOf(part), nil
+}
+
+func tryParseMailboxString[T text](f *MailboxFormat, text T, from, to int) (string, bool) {
+	part := text[from:to]
+	if _, j := judgeMailbox(f, part, false); !j.ok() {
+		return "", false
+	}
+	return stringOf(part), true
+}
+
+func validMailbox[T text](f *MailboxFormat, part T) bool {
+	_, j := judgeMailbox(f, part, false)
+	return j.ok()
+}
+
+// Parse reads text as a mailbox: by default RFC 5321's, a local part of dot-atom-text of at most 64
+// octets and a domain that is a host name of ASCII. AllowDotAtomDomain reads the domain as
+// dot-atom-text too, and judges the length first, before a character is read;
+// AllowInternationalized admits UTF-8 beyond ASCII on both sides. The refusal is the format's
+// MailboxReadRefusal's, by default a [*MailboxSyntaxError] or a [*MailboxConstraintError], and
+// the Mailbox beside it is the zero one.
+func (f *MailboxFormat) Parse(text string) (Mailbox, error) {
+	return parseMailbox(f, text, 0, len(text))
+}
+
+// ParseRange reads text[from:to] as [MailboxFormat.Parse] reads a text. An index of a refusal
+// counts from the start of text, and not from from. A range out of the text panics, as
+// text[from:to] does.
+func (f *MailboxFormat) ParseRange(text string, from, to int) (Mailbox, error) {
+	return parseMailbox(f, text, from, to)
+}
+
+// ParseBytes reads text[from:to] as [MailboxFormat.Parse] reads a text. It judges the octets where
+// they are, and copies them for the Mailbox alone. An index counts octets from the start of text. A
+// range out of the array panics.
+func (f *MailboxFormat) ParseBytes(text []byte, from, to int) (Mailbox, error) {
+	return parseMailbox(f, text, from, to)
+}
+
+// TryParse reads text as [MailboxFormat.Parse] does, and answers false where Parse refuses, with
+// the zero Mailbox. It calls no refusal and makes no error.
+func (f *MailboxFormat) TryParse(text string) (Mailbox, bool) {
+	return tryParseMailbox(f, text, 0, len(text))
+}
+
+// TryParseRange reads text[from:to] as [MailboxFormat.ParseRange] does, and answers false where it
+// refuses.
+func (f *MailboxFormat) TryParseRange(text string, from, to int) (Mailbox, bool) {
+	return tryParseMailbox(f, text, from, to)
+}
+
+// TryParseBytes reads text[from:to] as [MailboxFormat.ParseBytes] does, and answers false where it
+// refuses.
+func (f *MailboxFormat) TryParseBytes(text []byte, from, to int) (Mailbox, bool) {
+	return tryParseMailbox(f, text, from, to)
+}
+
+// ParseString reads text as [MailboxFormat.Parse] does, judged by every option alike, and answers
+// the text as it was given, the same string.
+func (f *MailboxFormat) ParseString(text string) (string, error) {
+	return parseMailboxString(f, text, 0, len(text))
+}
+
+// ParseStringRange reads text[from:to] as [MailboxFormat.ParseString] does, and answers that slice
+// of the text.
+func (f *MailboxFormat) ParseStringRange(text string, from, to int) (string, error) {
+	return parseMailboxString(f, text, from, to)
+}
+
+// ParseStringBytes reads text[from:to] as [MailboxFormat.ParseString] does, and answers its octets
+// as a new string.
+func (f *MailboxFormat) ParseStringBytes(text []byte, from, to int) (string, error) {
+	return parseMailboxString(f, text, from, to)
+}
+
+// TryParseString reads text as [MailboxFormat.ParseString] does, and answers false where it
+// refuses.
+func (f *MailboxFormat) TryParseString(text string) (string, bool) {
+	return tryParseMailboxString(f, text, 0, len(text))
+}
+
+// TryParseStringRange reads text[from:to] as [MailboxFormat.ParseStringRange] does, and answers
+// false where it refuses.
+func (f *MailboxFormat) TryParseStringRange(text string, from, to int) (string, bool) {
+	return tryParseMailboxString(f, text, from, to)
+}
+
+// TryParseStringBytes reads text[from:to] as [MailboxFormat.ParseStringBytes] does, and answers
+// false where it refuses.
+func (f *MailboxFormat) TryParseStringBytes(text []byte, from, to int) (string, bool) {
+	return tryParseMailboxString(f, text, from, to)
+}
+
+// Valid reports whether [MailboxFormat.Parse] reads text. It calls no refusal and makes no error,
+// and allocates nothing for a mailbox of ASCII.
+func (f *MailboxFormat) Valid(text string) bool { return validMailbox(f, text) }
+
+// ValidRange reports whether [MailboxFormat.ParseRange] reads text[from:to].
+func (f *MailboxFormat) ValidRange(text string, from, to int) bool {
+	return validMailbox(f, text[from:to])
+}
+
+// ValidBytes reports whether [MailboxFormat.ParseBytes] reads text[from:to].
+func (f *MailboxFormat) ValidBytes(text []byte, from, to int) bool {
+	return validMailbox(f, text[from:to])
+}
+
+func parseMailboxValue[T text, V any](f *MailboxFormat, text T, from, to int,
+	value func(mailbox string, at int) V) (V, error) {
+	if value == nil {
+		panic("internet: a value function is nil")
+	}
+	part := text[from:to]
+	r, j := judgeMailbox(f, part, false)
+	if !j.ok() {
+		var zero V
+		return zero, refuseMailboxRead(f, text, from, to, j)
+	}
+	return value(stringOf(part), r), nil
+}
+
+func tryParseMailboxValue[T text, V any](f *MailboxFormat, text T, from, to int,
+	value func(mailbox string, at int) V) (V, bool) {
+	if value == nil {
+		panic("internet: a value function is nil")
+	}
+	part := text[from:to]
+	r, j := judgeMailbox(f, part, false)
+	if !j.ok() {
+		var zero V
+		return zero, false
+	}
+	return value(stringOf(part), r), true
+}
+
+// ParseMailboxValue reads text as [MailboxFormat.Parse] does, and answers what the value function
+// makes of what the read found, the mailbox's text as it was read, and the index in it of the "@"
+// between its local part and its domain. A refusal is the format's, and the function is not called;
+// a function answered is returned as it is. A nil function panics.
+func ParseMailboxValue[V any](f *MailboxFormat, text string,
+	value func(mailbox string, at int) V) (V, error) {
+	return parseMailboxValue(f, text, 0, len(text), value)
+}
+
+// ParseMailboxValueRange reads text[from:to] as [ParseMailboxValue] reads a text, an index counted
+// from the start of text.
+func ParseMailboxValueRange[V any](f *MailboxFormat, text string, from, to int,
+	value func(mailbox string, at int) V) (V, error) {
+	return parseMailboxValue(f, text, from, to, value)
+}
+
+// ParseMailboxValueBytes reads text[from:to] as [MailboxFormat.ParseBytes] does, and answers as
+// [ParseMailboxValue] does.
+func ParseMailboxValueBytes[V any](f *MailboxFormat, text []byte, from, to int,
+	value func(mailbox string, at int) V) (V, error) {
+	return parseMailboxValue(f, text, from, to, value)
+}
+
+// TryParseMailboxValue reads text as [ParseMailboxValue] does, and answers false where it refuses,
+// without calling a refusal or the value function.
+func TryParseMailboxValue[V any](f *MailboxFormat, text string,
+	value func(mailbox string, at int) V) (V, bool) {
+	return tryParseMailboxValue(f, text, 0, len(text), value)
+}
+
+// TryParseMailboxValueRange reads text[from:to] as [ParseMailboxValueRange] does, and answers false
+// where it refuses.
+func TryParseMailboxValueRange[V any](f *MailboxFormat, text string, from, to int,
+	value func(mailbox string, at int) V) (V, bool) {
+	return tryParseMailboxValue(f, text, from, to, value)
+}
+
+// TryParseMailboxValueBytes reads text[from:to] as [ParseMailboxValueBytes] does, and answers false
+// where it refuses.
+func TryParseMailboxValueBytes[V any](f *MailboxFormat, text []byte, from, to int,
+	value func(mailbox string, at int) V) (V, bool) {
+	return tryParseMailboxValue(f, text, from, to, value)
 }

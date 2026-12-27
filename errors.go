@@ -127,15 +127,15 @@ func constraintMessage(what string, c Constraint) string { return what + ": " + 
 // lengthMessage is a length constraint's message: the constraint, and the figure that the length
 // was held to, in code points, where the error has it. A Bound of -1 is none and 0 or more is a
 // figure: a caller that builds the error sets Bound, since the zero value is 0.
-func lengthMessage(what string, c Constraint, bound int) string {
+func lengthMessage(what string, c Constraint, bound int64) string {
 	s := constraintMessage(what, c)
 	if bound < 0 || c != ConstraintMinLength && c != ConstraintMaxLength {
 		return s
 	}
 	if c == ConstraintMinLength {
-		return s + ", fewer than " + strconv.Itoa(bound) + " code points"
+		return s + ", fewer than " + strconv.FormatInt(bound, 10) + " code points"
 	}
-	return s + ", more than " + strconv.Itoa(bound) + " code points"
+	return s + ", more than " + strconv.FormatInt(bound, 10) + " code points"
 }
 
 // The syntax errors. Each holds a reason and an index and nothing of the text, so that no way of
@@ -349,7 +349,7 @@ type IRIConstraintError struct {
 
 // Error names the constraint, and for a length the figure in code points.
 func (e *IRIConstraintError) Error() string {
-	return lengthMessage("internet: reference", e.Constraint, e.Bound)
+	return lengthMessage("internet: reference", e.Constraint, int64(e.Bound))
 }
 
 // A MailboxConstraintError is the refusal of a mailbox for its length, which MinLength or
@@ -360,7 +360,12 @@ type MailboxConstraintError struct {
 	// Bound is the MinLength or the MaxLength that the text was held to, in code points, and -1 for
 	// every other constraint. It is the option's figure and nothing of the text. A caller that
 	// builds the error sets Bound, since Go's zero value is 0, and -1 means none.
-	Bound int
+	Bound int64
+
+	// Count is the text's length in code points, each ill-formed subpart of UTF-8 as one, where
+	// the text was refused for its length, and -1 for every other constraint: of a write, the text
+	// it would have written. It is a figure and nothing of the text.
+	Count int64
 }
 
 // Error names the constraint, and for a length the figure in code points.
@@ -380,7 +385,7 @@ type URITemplateConstraintError struct {
 
 // Error names the constraint, and for a length the figure in code points.
 func (e *URITemplateConstraintError) Error() string {
-	return lengthMessage("internet: URI Template", e.Constraint, e.Bound)
+	return lengthMessage("internet: URI Template", e.Constraint, int64(e.Bound))
 }
 
 // A HostPortConstraintError is the refusal of a host and port by an option.

@@ -56,17 +56,8 @@ func TestZeroValues(t *testing.T) {
 	if p, _ := internet.NewURIParser(internet.IRIOptions{}); !p.Equal(internet.IRIParser{}) {
 		t.Error("the zero IRIParser is not the parser of no option")
 	}
-	if p, _ := internet.NewMailboxParser(internet.MailboxOptions{}); !p.Equal(internet.MailboxParser{}) {
-		t.Error("the zero MailboxParser is not the parser of no option")
-	}
-	if p, _ := internet.NewHostPortParser(internet.HostPortOptions{}); !p.Equal(internet.HostPortParser{}) {
-		t.Error("the zero HostPortParser is not the parser of no option")
-	}
 	if p, _ := internet.NewURITemplateParser(internet.URITemplateOptions{}); !p.Equal(internet.URITemplateParser{}) {
 		t.Error("the zero URITemplateParser is not the parser of no option")
-	}
-	if p, _ := internet.NewHostNameParser(internet.HostNameOptions{}); !p.Equal(internet.HostNameParser{}) {
-		t.Error("the zero HostNameParser is not the parser of no option")
 	}
 	// The zero parsers read as the functions do.
 	if _, err := (internet.IRIParser{}).Parse("a:b"); err != nil {
@@ -122,14 +113,27 @@ func TestEqualParsers(t *testing.T) {
 	if hi, ok := internet.StandardIPv6Network.MaxPrefix(); ok || hi != 128 {
 		t.Errorf("MaxPrefix of no option: %d, %v", hi, ok)
 	}
-	yes := true
-	h1, _ := internet.NewHostNameParser(internet.HostNameOptions{AllowIDN: &yes})
-	if !h1.Equal(internet.HostNameParser{}) || h1.Options().AllowIDN != nil {
-		t.Error("AllowIDN at its default is not held as unset")
+	yes, no := true, false
+	if h1, _ := internet.NewHostNameFormat(internet.HostNameOptions{AllowIDN: &yes}); !h1.AllowIDN() ||
+		!internet.StandardHostName.AllowIDN() {
+		t.Error("AllowIDN at its default is not true")
 	}
-	mp1, _ := internet.NewHostPortParser(internet.HostPortOptions{AllowNoPort: &yes, AllowIDN: &yes})
-	if !mp1.Equal(internet.HostPortParser{}) {
-		t.Error("the host and port options at their defaults are not unset")
+	if h2, _ := internet.NewHostNameFormat(internet.HostNameOptions{AllowIDN: &no}); h2.AllowIDN() {
+		t.Error("AllowIDN given false is true")
+	}
+	mp1, _ := internet.NewHostPortFormat(internet.HostPortOptions{AllowNoPort: &no, MaxPort: new(8080)})
+	if lo, ok := mp1.MinPort(); mp1.AllowNoPort() || !mp1.AllowIDN() || ok || lo != 0 {
+		t.Error("the host and port options are not as given")
+	}
+	if hi, ok := mp1.MaxPort(); !ok || hi != 8080 {
+		t.Errorf("MaxPort: %d, %v", hi, ok)
+	}
+	if hi, ok := internet.StandardHostPort.MaxPort(); ok || hi != 65535 {
+		t.Errorf("MaxPort of no option: %d, %v", hi, ok)
+	}
+	if f := internet.StandardMailbox; f.MaxLength() != 1024 || f.MinLength() != 0 || f.AllowDotAtomDomain() ||
+		f.AllowInternationalized() {
+		t.Error("the standard mailbox format's options")
 	}
 	// A list that is changed after the parser is made changes nothing.
 	list := []netip.Prefix{prefix("10.0.0.0/8")}
@@ -178,13 +182,13 @@ func TestNoRefusalShowsTheText(t *testing.T) {
 	add(e)
 	_, e = internet.StandardEUI.Parse(secret)
 	add(e)
-	_, e = internet.ParseHostName(secret + "-.")
+	_, e = internet.StandardHostName.Parse(secret + "-.")
 	add(e)
-	_, e = internet.ParseHost(secret + "%x")
+	_, e = internet.StandardHost.Parse(secret + "%x")
 	add(e)
-	_, e = internet.ParseHostPort(secret + ":x")
+	_, e = internet.StandardHostPort.Parse(secret + ":x")
 	add(e)
-	_, e = internet.ParseMailbox(secret)
+	_, e = internet.StandardMailbox.Parse(secret)
 	add(e)
 	_, e = internet.ParseURI("a:b c" + secret)
 	add(e)
@@ -220,7 +224,7 @@ func TestMessages(t *testing.T) {
 	if got, want := e.Error(), "internet: address: UNEXPECTED_END at byte 5"; got != want {
 		t.Errorf("%q, want %q", got, want)
 	}
-	_, e = internet.ParseHostName("")
+	_, e = internet.StandardHostName.Parse("")
 	if got, want := e.Error(), "internet: host: EMPTY at byte 0"; got != want {
 		t.Errorf("%q, want %q", got, want)
 	}
@@ -236,7 +240,7 @@ func TestMessages(t *testing.T) {
 
 // A host and port that is refused for its host unwraps to the host's refusal.
 func TestHostPortUnwraps(t *testing.T) {
-	_, e := internet.ParseHostPort("a_b:80")
+	_, e := internet.StandardHostPort.Parse("a_b:80")
 	var hp *internet.HostPortSyntaxError
 	var h *internet.HostSyntaxError
 	if !errors.As(e, &hp) || !errors.As(e, &h) {
@@ -245,13 +249,18 @@ func TestHostPortUnwraps(t *testing.T) {
 	if hp.Reason != internet.ReasonHost {
 		t.Errorf("%s", hp.Reason)
 	}
+	// A read of a range counts both indexes from the text's start.
+	_, e = internet.StandardHostPort.ParseRange("x\u00e9a..b:80", 3, 10)
+	if !errors.As(e, &hp) || !errors.As(e, &h) || hp.Index != 5 || h.Reason != internet.ReasonEmptyLabel || h.Index != 5 {
+		t.Errorf("a range: %v, %v", hp, h)
+	}
 }
 
 // What an octet that is no UTF-8 does, which the suite's cases of text cannot state: it is a
 // character no format admits, and a read of it is a refusal at its byte.
 func TestOctetsThatAreNoUTF8(t *testing.T) {
 	bad := "a\xffb"
-	if _, err := internet.ParseHostName(bad); err == nil {
+	if _, err := internet.StandardHostName.Parse(bad); err == nil {
 		t.Error("a host name of an octet that is no UTF-8")
 	}
 	if _, err := internet.ParseURI("a:b" + bad); err == nil {
@@ -260,7 +269,7 @@ func TestOctetsThatAreNoUTF8(t *testing.T) {
 	if _, err := internet.ParseIRI("a:b" + bad); err == nil {
 		t.Error("an IRI of an octet that is no UTF-8")
 	}
-	if _, err := internet.ParseMailbox(bad + "@a.b"); err == nil {
+	if _, err := internet.StandardMailbox.Parse(bad + "@a.b"); err == nil {
 		t.Error("a mailbox of an octet that is no UTF-8")
 	}
 	if _, err := internet.ParseURITemplate(bad); err == nil {
@@ -316,7 +325,7 @@ func TestValuesAreCopies(t *testing.T) {
 func TestKeptValuesHoldNoLargerText(t *testing.T) {
 	big := "x" + strings.Repeat("y", 1<<20)
 	slice := big[:5]
-	if _, err := internet.ParseHostName(slice); err != nil {
+	if _, err := internet.StandardHostName.Parse(slice); err != nil {
 		t.Fatal(err)
 	}
 	r, err := internet.ParseURI("a:" + strings.Repeat("b", 100))

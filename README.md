@@ -24,11 +24,11 @@ out, err := internet.StandardIPv6Address.Append(nil, a)     // "2001:db8::1"
 n, err := internet.StandardIPv4Network.Parse("10.0.0.0/8")  // a netip.Prefix, with no host bits
 n, err = internet.ParseIPv4Network("10.1.2.3/8")            // the host bits are kept
 eui, err := internet.StandardEUI.ParseUint64("00-1B-63-84-45-E6")
-name, err := internet.ParseHostName("Bücher.Example")
+name, err := internet.StandardHostName.Parse("Bücher.Example")
 name.Unicode()                                        // "bücher.example"
 name.ASCII()                                          // "xn--bcher-kva.example"
-hp, err := internet.ParseHostPort("[::1]:8080")
-m, err := internet.ParseMailbox("user@example.com")
+hp, err := internet.StandardHostPort.Parse("[::1]:8080")
+m, err := internet.StandardMailbox.Parse("user@example.com")
 r, err := internet.ParseIRI("https://example.org/a?b#c")
 t, err := internet.ParseURITemplate("/users{/id}{?q,page}")
 out, err := t.ExpandMap(map[string]internet.Value{"id": internet.StringValue("a b")})
@@ -39,13 +39,15 @@ host name and a template.
 
 ### Formats
 
-An address, a network and an EUI are read and written by a format, made of options and immutable,
-which any number of goroutines share: `IPv4AddressFormat`, `IPv6AddressFormat`,
-`IPv4NetworkFormat`, `IPv6NetworkFormat` and `EUIFormat`. `NewIPv4AddressFormat(IPv4AddressOptions{
-Within: ...})` makes one, and the format of no option is a package variable:
-`StandardIPv4Address`, `StandardIPv6Address`, `StandardIPv4Network`, `StandardIPv6Network`,
-`StandardEUI` and `StandardEUI64`. Options are a struct, with a pointer where zero is a value of
-its own and a nil list for none; options that no format holds are refused with an `*OptionError`,
+An address, a network, an EUI, a host name, a host, a host and port and a mailbox are read and
+written by a format, made of options and immutable, which any number of goroutines share:
+`IPv4AddressFormat`, `IPv6AddressFormat`, `IPv4NetworkFormat`, `IPv6NetworkFormat`, `EUIFormat`,
+`HostNameFormat`, `HostFormat`, `HostPortFormat` and `MailboxFormat`.
+`NewIPv4AddressFormat(IPv4AddressOptions{Within: ...})` makes one, and the format of no option is a
+package variable: `StandardIPv4Address`, `StandardIPv6Address`, `StandardIPv4Network`,
+`StandardIPv6Network`, `StandardEUI`, `StandardEUI64`, `StandardHostName`, `StandardHost`,
+`StandardHostPort` and `StandardMailbox`. Options are a struct, with a pointer where zero is a value
+of its own and a nil list for none; options that no format holds are refused with an `*OptionError`,
 and no format beside it. The zero format reads nothing, and panics where it is used.
 
 A format reads a text in fifteen ways: `Parse` the whole of a string, `ParseRange` a range of one,
@@ -55,26 +57,31 @@ the same three forms, read the text as given and answer it. An index counts from
 text and not from the range. An EUI's format reads to a `uint64` as well, by `ParseUint64` and its
 forms. `ParseIPv4AddressValue` and its kin read to a caller's own type, by a function handed the
 parts: an IPv4 address's 32 bits, an IPv6 address's two halves, a network's bits and prefix length,
-an EUI's number.
+an EUI's number, a host name's text and whether it is an IDN, a host's by three functions, one of
+each kind, a host and port's the same with the port, and a mailbox's text and its `@`. A read by a
+value function does not make a host name's two forms.
 
-A format writes by `Append(dst, v)`, by `Append` of the parts (`AppendBits`, `AppendUint64`), and by
+A format writes by `Append(dst, v)`, by `Append` of the parts (`AppendBits`, `AppendUint64`,
+`AppendIPv4Bits` and `AppendIPv6Bits` of a host and of a host and port), and by
 `AppendString` of a text as given, with `Writable` of each. What it writes it reads back. A value
 that its read would refuse in its text is refused alike, for the same reason, index or constraint:
 an IPv6 address written by an IPv4 format, a network with host bits, an address that `Within`
 refuses. A value that no text spells is a `*TextError` of its `TextReason`: the zero `Addr` or
 `Prefix` (`ZERO_ADDRESS`), an address with a zone (`SCOPED_ADDRESS`), a prefix length outside the
-width (`PREFIX_LENGTH`) and an EUI of the other width (`EUI_WIDTH`). A refused write leaves the
-destination as it was.
+width (`PREFIX_LENGTH`), an EUI of the other width (`EUI_WIDTH`) and a port outside -1 to 65535
+written by parts (`PORT`). The zero `HostName`, `Host`, `HostPort` and `Mailbox` are refused as the
+read refuses the empty text. A refused write leaves the destination as it was.
 
 A caller who wants errors of its own gives a format a `ReadRefusal` and a `WriteRefusal`, an
 interface of one method a kind of refusal, handed the text, its range and why: a network's has
-`Syntax`, `Constraint`, `HostBits` and `Bound`. A write's refusal is handed the text it would write
-and never the value. Where they are nil the library's own errors are returned.
+`Syntax`, `Constraint`, `HostBits` and `Bound`, a host and port's a `Bound` of its port, and a
+mailbox's a `Length`, handed the text's count of code points and the bound. A write's refusal is
+handed the text it would write and never the value. Where they are nil the library's own errors
+are returned.
 
-A host name, a host and port, a mailbox, a reference and a template are read by a parser, which
-holds the read to options: `NewHostNameParser`, `NewHostPortParser`, `NewMailboxParser`,
-`NewURIParser`, `NewIRIParser`, `NewURITemplateParser`. Each has `Parse`, `Valid`, `Violation`,
-`Options` and `Equal`.
+A reference and a template are read by a parser, which holds the read to options: `NewURIParser`,
+`NewIRIParser`, `NewURITemplateParser`. Each has `Parse`, `Valid`, `Violation`, `Options` and
+`Equal`.
 
 An address is a `net/netip.Addr` and a network a `net/netip.Prefix`, the host's own types. An EUI is
 a `[]byte` of six or eight octets, or a `uint64`. A host name, a host, a host and port, a mailbox, a
@@ -96,13 +103,15 @@ one keeps a default arm.
 A refusal is one of three kinds: syntax, a constraint, or a limit. The `*...ConstraintError` of a
 reference, a mailbox and a URI Template has a `Bound`, the `MinLength` or `MaxLength` that the text
 was held to, in code points; it is -1 for every other constraint, a port, a prefix and a template's
-level among them. A limit is a refusal that no option moves: Punycode of more than 256 code points,
-read or written, is a `*PunycodeLimitError` with `Limit` (`LimitTooLong`, text `TOO_LONG`), `Bound`
-(256, an `int64`) and `Index` (-1 of a text written). Each family has an interface that its
-errors alone implement, `AddressParserError`, `NetworkParserError`, `HostParserError`,
-`IRIParserError`, `MailboxParserError`, `URITemplateParserError` and `HostPortParserError`, and
-`PunycodeError` for the two Punycode errors; `errors.As` finds any. The EUI family has one kind and
-no interface. An `*ExpansionError` and an `*OptionError` are none of them.
+level among them. A mailbox's has a `Count` beside it, the text's length in code points, and -1
+where the constraint is no length. A limit is a refusal that no option moves: Punycode of more than
+256 code points, read or written, is a `*PunycodeLimitError` with `Limit` (`LimitTooLong`, text
+`TOO_LONG`), `Bound` (256, an `int64`) and `Index` (-1 of a text written). Each family has an
+interface that its errors alone implement, `AddressParserError`, `NetworkParserError`,
+`HostParserError`, `IRIParserError`, `MailboxParserError`, `URITemplateParserError` and
+`HostPortParserError`, and `PunycodeError` for the two Punycode errors; `errors.As` finds any. The
+EUI family has one kind and no interface. An `*ExpansionError` and an `*OptionError` are none of
+them.
 
 ### Zero values
 
@@ -195,13 +204,12 @@ promise. `LTR8_COST=1 go test -run 'TestCostReport|TestNoTextIsDearer' -v` print
 
 **A host name has no bound on its cost but the text's length.** The contract judges `NAME_TOO_LONG`
 after the labels, so every label of a name of any length is read, and a name has no maximum length
-here. This reaches `ParseHostName`, `ParseHost`, `ParseHostPort`, `UnmarshalText` of each and
-`encoding/json`, and `ParseMailbox`, whose domain is read as a host name before `DOMAIN_TOO_LONG` is
-judged: a 1 MB domain of A-labels is read in the time of the table, with or without
-`AllowInternationalized`. A mailbox with `AllowDotAtomDomain` is bounded at 1,024 code points by
-default.
-Cost grows with the text, linearly, and a caller who takes a name from a source that is not bounded
-bounds it first. Reading a megabyte of labels takes:
+here. This reaches every read of `HostNameFormat`, `HostFormat` and `HostPortFormat`,
+`UnmarshalText` of each and `encoding/json`, and `MailboxFormat`, whose domain is read as a host
+name before `DOMAIN_TOO_LONG` is judged: a 1 MB domain of A-labels is read in the time of the table,
+with or without `AllowInternationalized`. A mailbox with `AllowDotAtomDomain` is bounded at 1,024
+code points by default. Cost grows with the text, linearly, and a caller who takes a name from a
+source that is not bounded bounds it first. Reading a megabyte of labels takes:
 
 | Name | Time per MB | Allocated, a multiple of the name |
 |---|---|---|

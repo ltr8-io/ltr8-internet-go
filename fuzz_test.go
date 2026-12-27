@@ -67,6 +67,9 @@ func formsAgree[V any](f interface {
 	return nil
 }
 
+var wideMailbox, _ = internet.NewMailboxFormat(internet.MailboxOptions{AllowDotAtomDomain: true,
+	AllowInternationalized: true})
+
 func compareForms(text string) error {
 	addrIndex := func(err error) int {
 		if e, ok := err.(*internet.AddressSyntaxError); ok {
@@ -81,6 +84,18 @@ func compareForms(text string) error {
 		return -1
 	}
 	euiIndex := func(err error) int { return err.(*internet.EUISyntaxError).Index }
+	hostIndex := func(err error) int {
+		if e, ok := err.(*internet.HostSyntaxError); ok {
+			return e.Index
+		}
+		return -1
+	}
+	mailboxIndex := func(err error) int {
+		if e, ok := err.(*internet.MailboxSyntaxError); ok {
+			return e.Index
+		}
+		return -1
+	}
 	for _, err := range []error{
 		formsAgree[netip.Addr](internet.StandardIPv4Address, text, addrIndex),
 		formsAgree[netip.Addr](internet.StandardIPv6Address, text, addrIndex),
@@ -88,6 +103,13 @@ func compareForms(text string) error {
 		formsAgree[netip.Prefix](internet.StandardIPv6Network, text, netIndex),
 		formsAgree[[]byte](internet.StandardEUI, text, euiIndex),
 		formsAgree[[]byte](internet.StandardEUI64, text, euiIndex),
+		formsAgree[internet.HostName](internet.StandardHostName, text, hostIndex),
+		formsAgree[internet.Host](internet.StandardHost, text, hostIndex),
+		formsAgree[internet.HostPort](internet.StandardHostPort, text, func(err error) int {
+			return err.(*internet.HostPortSyntaxError).Index
+		}),
+		formsAgree[internet.Mailbox](internet.StandardMailbox, text, mailboxIndex),
+		formsAgree[internet.Mailbox](wideMailbox, text, mailboxIndex),
 	} {
 		if err != nil {
 			return err
@@ -137,12 +159,12 @@ func compare(text string) error {
 			return errors.New("EUI-48")
 		}
 	}
-	if n, err := internet.ParseHostName(text); err == nil {
-		if !internet.ValidHostName(text) {
+	if n, err := internet.StandardHostName.Parse(text); err == nil {
+		if !internet.StandardHostName.Valid(text) {
 			return errors.New("name valid and refused")
 		}
 		for _, form := range []string{n.ASCII(), n.Unicode()} {
-			m, err := internet.ParseHostName(form)
+			m, err := internet.StandardHostName.Parse(form)
 			if err != nil || m != n {
 				return fmt.Errorf("name %q has form %q which reads as %v, %v", text, form, m, err)
 			}
@@ -155,22 +177,22 @@ func compare(text string) error {
 				}
 			}
 		}
-	} else if internet.ValidHostName(text) {
+	} else if internet.StandardHostName.Valid(text) {
 		return errors.New("name valid and refused")
 	} else if e := checkIndex(err, len(text), err.(*internet.HostSyntaxError).Index); e != nil {
 		return e
 	}
-	if h, err := internet.ParseHostPort(text); err == nil {
+	if h, err := internet.StandardHostPort.Parse(text); err == nil {
 		out := h.String()
-		if g, err := internet.ParseHostPort(out); err != nil || g != h {
+		if g, err := internet.StandardHostPort.Parse(out); err != nil || g != h {
 			return fmt.Errorf("host and port %q written as %q", text, out)
 		}
 	}
-	if m, err := internet.ParseMailbox(text); err == nil {
+	if m, err := internet.StandardMailbox.Parse(text); err == nil {
 		if m.LocalPart()+"@"+m.Domain() != m.String() || m.String() != text {
 			return fmt.Errorf("mailbox %q", text)
 		}
-		if !internet.ValidMailbox(text) {
+		if !internet.StandardMailbox.Valid(text) {
 			return errors.New("mailbox valid and refused")
 		}
 	}

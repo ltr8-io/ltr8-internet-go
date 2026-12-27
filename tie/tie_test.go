@@ -78,6 +78,10 @@ func TestAFieldBindsByShape(t *testing.T) {
 		{internet.StandardIPv6Network, reflect.TypeFor[netip.Prefix](), "2001:db8::/32"},
 		{internet.StandardEUI, bytesType, "00-1B-63-84-45-E6"},
 		{internet.StandardEUI64, reflect.TypeFor[uint64](), "00-1B-63-FF-FE-84-45-E6"},
+		{internet.StandardHostName, reflect.TypeFor[internet.HostName](), "b\u00fccher.example"},
+		{internet.StandardHost, reflect.TypeFor[internet.Host](), "2001:db8::1"},
+		{internet.StandardHostPort, reflect.TypeFor[internet.HostPort](), "[2001:db8::1]:8080"},
+		{internet.StandardMailbox, reflect.TypeFor[internet.Mailbox](), "user@example.com"},
 	} {
 		values := bind(t, tc.format, tc.typ)
 		got, err := call(values.read, tc.text)
@@ -97,7 +101,7 @@ func TestAFieldBindsByShape(t *testing.T) {
 		if err != nil || same != tc.text {
 			t.Fatalf("%q: the text read %q, %v", tc.text, same, err)
 		}
-		if _, err := call(texts.read, "a"); err == nil {
+		if _, err := call(texts.read, "a_b"); err == nil {
 			t.Fatalf("%q: the text read takes what the format refuses", tc.text)
 		}
 		if out, err := call(texts.write, []byte(nil), tc.text); err != nil || string(out.([]byte)) != tc.text {

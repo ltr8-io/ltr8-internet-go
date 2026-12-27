@@ -49,7 +49,7 @@ func TestEveryKindOfMessageIsHeldWhole(t *testing.T) {
 		"a_b:80":  "internet: host and port: HOST at byte 1",
 		"a:99999": "internet: host and port: PORT_RANGE at byte 2",
 	} {
-		_, err := internet.ParseHostPort(text)
+		_, err := internet.StandardHostPort.Parse(text)
 		if err == nil || err.Error() != want {
 			t.Errorf("%q: %v, want %q", text, err, want)
 		}
@@ -80,7 +80,7 @@ func TestAPrefixOfACompositeIsRefusedAtTheName(t *testing.T) {
 
 // A host name that is too long for a host and port unwraps to the host name's refusal.
 func TestHostTooLongUnwrapsToNameTooLong(t *testing.T) {
-	_, err := internet.ParseHostPort(strings.Repeat("a.", 130) + "a:80")
+	_, err := internet.StandardHostPort.Parse(strings.Repeat("a.", 130) + "a:80")
 	var hp *internet.HostPortSyntaxError
 	var h *internet.HostSyntaxError
 	if !errors.As(err, &hp) || hp.Reason != internet.ReasonHostTooLong || hp.Index != -1 {
@@ -90,11 +90,11 @@ func TestHostTooLongUnwrapsToNameTooLong(t *testing.T) {
 		t.Fatalf("%#v", err)
 	}
 	// The other reasons hold no host's refusal.
-	_, err = internet.ParseHostPort("a:99999")
+	_, err = internet.StandardHostPort.Parse("a:99999")
 	if errors.Unwrap(err) != nil {
 		t.Errorf("%#v unwraps", err)
 	}
-	_, err = internet.ParseHostPort("a_b:80")
+	_, err = internet.StandardHostPort.Parse("a_b:80")
 	if errors.Unwrap(err) == nil {
 		t.Errorf("%#v does not unwrap", err)
 	}
@@ -160,10 +160,10 @@ func TestOptionsAreInOrderByAddressThenLength(t *testing.T) {
 // digit after its "v", is no host; and in a reference it is refused as an IPvFuture.
 func TestAnIPvFutureNeedsADigit(t *testing.T) {
 	for _, text := range []string{"[v.ab]", "[v.]"} {
-		if _, err := internet.ParseHost(text); err == nil {
+		if _, err := internet.StandardHost.Parse(text); err == nil {
 			t.Errorf("host %q is read", text)
 		}
-		if _, err := internet.ParseHostPort(text + ":80"); err == nil {
+		if _, err := internet.StandardHostPort.Parse(text + ":80"); err == nil {
 			t.Errorf("host and port %q is read", text)
 		}
 	}
@@ -189,14 +189,14 @@ func TestTheTwoKindsOfArabicDigitsAreNotMixed(t *testing.T) {
 		{"a۰٠", 1},
 		{"۰۱٠", 0},
 	} {
-		_, err := internet.ParseHostName(c.text)
+		_, err := internet.StandardHostName.Parse(c.text)
 		var e *internet.HostSyntaxError
 		if !errors.As(err, &e) || e.Reason != internet.ReasonCharacterNotPermitted || e.Index != c.index {
 			t.Errorf("%+q: %#v, want CHARACTER_NOT_PERMITTED at %d", c.text, err, c.index)
 		}
 	}
 	for _, text := range []string{"٠١", "۰۱"} {
-		if _, err := internet.ParseHostName("a" + text); err != nil {
+		if _, err := internet.StandardHostName.Parse("a" + text); err != nil {
 			// A digit label may not end a name, but its characters are permitted.
 			var e *internet.HostSyntaxError
 			if errors.As(err, &e) && e.Reason == internet.ReasonCharacterNotPermitted {
@@ -209,8 +209,7 @@ func TestTheTwoKindsOfArabicDigitsAreNotMixed(t *testing.T) {
 // In a domain that is a dot-atom, an "@" after a dot is a second "@", as it is after an atom; in a
 // local part an empty atom is refused where it is.
 func TestADotThenAtInADotAtomDomain(t *testing.T) {
-	yes := true
-	p, err := internet.NewMailboxParser(internet.MailboxOptions{AllowDotAtomDomain: &yes})
+	p, err := internet.NewMailboxFormat(internet.MailboxOptions{AllowDotAtomDomain: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -294,7 +293,7 @@ func TestTheKindsOfTheSurface(t *testing.T) {
 	// Every error is a pointer of its own type, and holds no cause but a host and port's.
 	for _, text := range []string{"1.2.3", "a_b", ""} {
 		_, e1 := internet.StandardIPv4Address.Parse(text)
-		_, e2 := internet.ParseHostName(text)
+		_, e2 := internet.StandardHostName.Parse(text)
 		for _, e := range []error{e1, e2} {
 			if e == nil {
 				continue
@@ -403,12 +402,12 @@ func allReasons() []internet.Reason {
 // anywhere else.
 func TestGereshAndGershayimFollowAHebrewLetter(t *testing.T) {
 	for _, text := range []string{"\u05d0\u05f3", "\u05d0\u05f4", "\u05d0\u05f3\u05d0", "\u05d0\u05f3\u05f3"} {
-		if _, err := internet.ParseHostName(text); err != nil {
+		if _, err := internet.StandardHostName.Parse(text); err != nil {
 			t.Errorf("%+q: %v", text, err)
 		}
 	}
 	for text, at := range map[string]int{"\u05f3\u05d0": 0, "a\u05f3": 1} {
-		_, err := internet.ParseHostName(text)
+		_, err := internet.StandardHostName.Parse(text)
 		var e *internet.HostSyntaxError
 		if !errors.As(err, &e) || e.Reason != internet.ReasonCharacterNotPermitted || e.Index != at {
 			t.Errorf("%+q: %#v", text, err)
@@ -513,14 +512,14 @@ func TestNetworkHalves(t *testing.T) {
 func TestAnOctetOfNoCharacterBeforeAMarkIsNotNFC(t *testing.T) {
 	for lead := 0x80; lead <= 0xff; lead++ {
 		text := "de" + string([]byte{byte(lead)}) + "̀"
-		_, err := internet.ParseHostName(text)
+		_, err := internet.StandardHostName.Parse(text)
 		var e *internet.HostSyntaxError
 		if !errors.As(err, &e) || e.Reason != internet.ReasonNotNFC || e.Index != 0 {
 			t.Errorf("%q: %#v, want NOT_NFC at 0", text, err)
 		}
 	}
 	// The octets as the contract's case states them.
-	_, err := internet.ParseHostName("de\xf0\xcd\x80")
+	_, err := internet.StandardHostName.Parse("de\xf0\xcd\x80")
 	var e *internet.HostSyntaxError
 	if !errors.As(err, &e) || e.Reason != internet.ReasonNotNFC {
 		t.Errorf("%#v", err)

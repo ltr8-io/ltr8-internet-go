@@ -5,6 +5,7 @@ package internet_test
 import (
 	"net/netip"
 	"runtime/debug"
+	"strings"
 	"syscall"
 	"testing"
 	"unsafe"
@@ -47,7 +48,9 @@ func readableText(t *testing.T, n, readable int) string {
 
 // The length is judged before any byte of the text is read, where the length in octets settles it:
 // a text of more than four octets for each code point of the maximum has more code points than the
-// maximum. Every text here is of memory that faults, so a scan before the judgement is a failed
+// maximum. A format's quiet read and its check are held to it, and a format's refusal is not, since
+// it counts the text whole to hand the count. Every text here is of memory that faults, so a scan
+// before the judgement is a failed
 // test and no crash.
 func TestNoTextThatTheLengthRefusesIsRead(t *testing.T) {
 	debug.SetPanicOnFault(true)
@@ -56,8 +59,15 @@ func TestNoTextThatTheLengthRefusesIsRead(t *testing.T) {
 	p1, _ := internet.NewURIParser(internet.IRIOptions{MaxLength: &small})
 	p2, _ := internet.NewIRIParser(internet.IRIOptions{MaxLength: &large})
 	tp, _ := internet.NewURITemplateParser(internet.URITemplateOptions{MaxLength: &small})
-	dot := true
-	mp, _ := internet.NewMailboxParser(internet.MailboxOptions{AllowDotAtomDomain: &dot})
+	mp, _ := internet.NewMailboxFormat(internet.MailboxOptions{AllowDotAtomDomain: true})
+	// A format's refusal of a length counts the whole text, to hold the count; its quiet read and
+	// its check read nothing past the judgement.
+	quiet := func(s string) error {
+		if _, ok := mp.TryParse(s); ok {
+			return nil
+		}
+		return errSame
+	}
 	for _, tc := range []struct {
 		name  string
 		n     int
@@ -70,8 +80,8 @@ func TestNoTextThatTheLengthRefusesIsRead(t *testing.T) {
 		{"URI parser, a maximum", 401, func(s string) error { _, err := p1.Parse(s); return err }, p1.Valid},
 		{"IRI parser, the upper bound", 262145, func(s string) error { _, err := p2.Parse(s); return err }, p2.Valid},
 		{"template parser, a maximum", 401, func(s string) error { _, err := tp.Parse(s); return err }, tp.Valid},
-		{"mailbox parser, dot-atom", 4097, func(s string) error { _, err := mp.Parse(s); return err }, mp.Valid},
-		{"mailbox parser, dot-atom, far", 100000, func(s string) error { _, err := mp.Parse(s); return err }, mp.Valid},
+		{"mailbox format, dot-atom", 4097, quiet, mp.Valid},
+		{"mailbox format, dot-atom, far", 100000, quiet, mp.Valid},
 	} {
 		text := guardedText(t, tc.n)
 		if err := tc.parse(text); err == nil {
@@ -175,5 +185,29 @@ func TestARefusalIsHandedTheVeryText(t *testing.T) {
 	text := "1::2::3"
 	if _, err := f.AppendString(nil, text); err != errSame || write.data != unsafe.StringData(text) {
 		t.Error("AppendString hands another string")
+	}
+}
+
+// A value that a format reads from a range of a larger string holds a copy of its own and none of
+// the larger text, so that a value kept does not keep the text it was read from.
+func TestAReadValueHoldsNoneOfTheText(t *testing.T) {
+	big := "x" + strings.Repeat("y", 1<<16) + "user@example.com" + "b\u00fccher.example"
+	inside := func(s string) bool {
+		p := uintptr(unsafe.Pointer(unsafe.StringData(s)))
+		base := uintptr(unsafe.Pointer(unsafe.StringData(big)))
+		return s != "" && base <= p && p < base+uintptr(len(big))
+	}
+	from := 1 + 1<<16
+	m, err := internet.StandardMailbox.ParseRange(big, from, from+16)
+	if err != nil || inside(m.String()) {
+		t.Errorf("a mailbox holds the text it was read from: %v", err)
+	}
+	n, err := internet.StandardHostName.ParseRange(big, from+16, len(big))
+	if err != nil || inside(n.ASCII()) || inside(n.Unicode()) {
+		t.Errorf("a host name holds the text it was read from: %v", err)
+	}
+	h, err := internet.StandardHost.ParseRange(big, from+21, from+28)
+	if name, _ := h.Name(); err != nil || inside(name.ASCII()) || inside(name.Unicode()) {
+		t.Errorf("a host holds the text it was read from: %v", err)
 	}
 }

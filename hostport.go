@@ -2,7 +2,6 @@ package internet
 
 import (
 	"strconv"
-	"strings"
 )
 
 // A HostPort is a host and an optional port: RFC 3986 sections 3.2.2 and 3.2.3's host [ ":" port ].
@@ -53,90 +52,95 @@ type hostPortFault struct {
 	cause refusal
 }
 
-func scanHostPort(text string) (HostPort, hostPortFault) {
-	var hostText string
+// hostPortRead is what a read of a host and a port found: the host and port, a name among it where
+// it was built, whether a name's label is an A-label or a U-label, and where the host's text ends.
+type hostPortRead struct {
+	hp     HostPort
+	idn    bool
+	hostTo int
+}
+
+func scanHostPort[T text](text T, build bool) (hostPortRead, hostPortFault) {
+	var hostText T
 	portAt := -1
 	switch {
-	case strings.HasPrefix(text, "["):
-		end := strings.IndexByte(text, ']')
+	case hasPrefix(text, "["):
+		end := indexByte(text, ']')
 		if end < 0 {
-			return HostPort{}, hostPortFault{refusal: refusal{ReasonUnclosedIPLiteral, 0}}
+			return hostPortRead{}, hostPortFault{refusal: refusal{ReasonUnclosedIPLiteral, 0}}
 		}
 		hostText = text[:end+1]
 		if end+1 < len(text) {
 			if text[end+1] != ':' {
-				return HostPort{}, hostPortFault{refusal: refusal{ReasonAfterIPLiteral, end + 1}}
+				return hostPortRead{}, hostPortFault{refusal: refusal{ReasonAfterIPLiteral, end + 1}}
 			}
 			portAt = end + 2
 		}
 	default:
-		colon := strings.IndexByte(text, ':')
+		colon := indexByte(text, ':')
 		if colon < 0 {
 			hostText = text
 		} else {
-			if second := strings.IndexByte(text[colon+1:], ':'); second >= 0 {
-				return HostPort{}, hostPortFault{refusal: refusal{ReasonUnbracketedIPv6, colon + 1 + second}}
+			if second := indexByte(text[colon+1:], ':'); second >= 0 {
+				return hostPortRead{}, hostPortFault{refusal: refusal{ReasonUnbracketedIPv6, colon + 1 + second}}
 			}
 			hostText, portAt = text[:colon], colon+1
 		}
 	}
-	host, r := scanHost(hostText)
+	host, idn, r := scanHost(hostText, build)
 	if r.reason != "" {
 		if r.reason == ReasonNameTooLong {
-			return HostPort{}, hostPortFault{refusal{ReasonHostTooLong, -1}, r}
+			return hostPortRead{}, hostPortFault{refusal{ReasonHostTooLong, -1}, r}
 		}
-		return HostPort{}, hostPortFault{refusal{ReasonHost, r.index}, r}
+		return hostPortRead{}, hostPortFault{refusal{ReasonHost, r.index}, r}
 	}
-	out := HostPort{host: host}
+	out := hostPortRead{hp: HostPort{host: host}, idn: idn, hostTo: len(hostText)}
 	if portAt < 0 || portAt == len(text) {
 		return out, hostPortFault{}
 	}
-	port := 0
 	for i := portAt; i < len(text); i++ {
 		if !isDigit(text[i]) {
-			return HostPort{}, hostPortFault{refusal: refusal{ReasonPort, i}}
+			return hostPortRead{}, hostPortFault{refusal: refusal{ReasonPort, i}}
 		}
 	}
-	digits := strings.TrimLeft(text[portAt:], "0")
-	if len(digits) > 5 {
-		return HostPort{}, hostPortFault{refusal: refusal{ReasonPortRange, portAt}}
+	first := portAt
+	for first < len(text) && text[first] == '0' {
+		first++
 	}
-	for i := 0; i < len(digits); i++ {
-		port = port*10 + int(digits[i]-'0')
+	if len(text)-first > 5 {
+		return hostPortRead{}, hostPortFault{refusal: refusal{ReasonPortRange, portAt}}
+	}
+	port := 0
+	for i := first; i < len(text); i++ {
+		port = port*10 + int(text[i]-'0')
 	}
 	if port > 65535 {
-		return HostPort{}, hostPortFault{refusal: refusal{ReasonPortRange, portAt}}
+		return hostPortRead{}, hostPortFault{refusal: refusal{ReasonPortRange, portAt}}
 	}
-	out.port, out.hasPort = uint16(port), true
+	out.hp.port, out.hp.hasPort = uint16(port), true
 	return out, hostPortFault{}
 }
 
-func hostPortError(f hostPortFault) *HostPortSyntaxError {
-	e := &HostPortSyntaxError{Reason: f.reason, Index: f.index}
+func hostPortError(f hostPortFault, from int) *HostPortSyntaxError {
+	e := &HostPortSyntaxError{Reason: f.reason, Index: f.at(from)}
 	if f.cause.reason != "" {
-		e.cause = &HostSyntaxError{f.cause.reason, f.cause.index}
+		c := f.cause
+		if c.index >= 0 {
+			c.index += from
+		}
+		e.cause = &HostSyntaxError{c.reason, c.index}
 	}
 	return e
 }
 
-// ParseHostPort reads a host and a port. The delimiters are found first: a text that begins "[" has
-// its host to the first "]", which only ":" or the end may follow; any other has its host to the
-// first ":", and a second ":" is an IPv6 address written without brackets. The host is then read as
-// ParseHost reads it, and the port is digits alone, 0 to 65535, with leading zeros read as the
-// number. An empty port is no port. A host that is empty, an IPvFuture literal and a zone
-// identifier are refused. It refuses with a *HostPortSyntaxError.
-func ParseHostPort(text string) (HostPort, error) {
-	h, f := scanHostPort(text)
-	if f.reason != "" {
-		return HostPort{}, hostPortError(f)
+func (f hostPortFault) at(from int) int {
+	if f.index < 0 {
+		return f.index
 	}
-	return h, nil
+	return from + f.index
 }
 
-// ValidHostPort reports whether text is a host and a port.
-func ValidHostPort(text string) bool { _, f := scanHostPort(text); return f.reason == "" }
-
-// HostPortOptions are the options of a host and port parser. A nil pointer is unset.
+// HostPortOptions are the options of a [HostPortFormat]. A nil pointer is unset.
 type HostPortOptions struct {
 	// AllowIDN, where false, refuses a host that is a name with an A-label or a U-label. True where
 	// unset.
@@ -148,110 +152,290 @@ type HostPortOptions struct {
 	MinPort *int
 	// MaxPort admits no port, or a port of at most this, in 0 to 65535.
 	MaxPort *int
+	// ReadRefusal makes the error of a refused read, and is the library's own where nil.
+	ReadRefusal HostPortReadRefusal
+	// WriteRefusal makes the error of a refused write, and is the library's own where nil.
+	WriteRefusal HostPortWriteRefusal
 }
 
-// A HostPortParser reads hosts and ports held to options. Its zero value is the parser of no
-// option.
-type HostPortParser struct {
-	_ [0]func()
-	// noIDN and noNoPort hold a default as false; the ports are the bound plus 1, and 0 where
-	// unset.
+// A HostPortFormat reads and writes a host and an optional port under its options. It is made by
+// [NewHostPortFormat] and never changes. Its zero value reads nothing, and panics where it is used.
+type HostPortFormat struct {
+	_               [0]func()
+	made            bool
 	noIDN, noNoPort bool
 	min, max        int
+	minSet, maxSet  bool
+	read            HostPortReadRefusal
+	write           HostPortWriteRefusal
 }
 
-// NewHostPortParser makes a parser of the options, or refuses them with an *OptionError that names
-// the first at fault: MinPort or MaxPort outside 0 to 65535, or MinPort above MaxPort.
-func NewHostPortParser(o HostPortOptions) (HostPortParser, error) {
-	p := HostPortParser{noIDN: o.AllowIDN != nil && !*o.AllowIDN, noNoPort: o.AllowNoPort != nil && !*o.AllowNoPort}
-	for _, b := range []struct {
-		name string
-		v    *int
-		dst  *int
-		dflt int
-	}{{"MinPort", o.MinPort, &p.min, 0}, {"MaxPort", o.MaxPort, &p.max, 65535}} {
-		if b.v == nil {
-			continue
+// StandardHostPort is the format of no option.
+var StandardHostPort = must(NewHostPortFormat(HostPortOptions{}))
+
+// NewHostPortFormat makes the format of the options, or refuses them with an *OptionError that
+// names the first at fault, and a nil format: MinPort or MaxPort outside 0 to 65535, or MinPort
+// above MaxPort.
+func NewHostPortFormat(o HostPortOptions) (*HostPortFormat, error) {
+	f := &HostPortFormat{made: true, noIDN: o.AllowIDN != nil && !*o.AllowIDN,
+		noNoPort: o.AllowNoPort != nil && !*o.AllowNoPort, max: 65535, read: o.ReadRefusal,
+		write: o.WriteRefusal}
+	if o.MinPort != nil {
+		if *o.MinPort < 0 || *o.MinPort > 65535 {
+			return nil, &OptionError{"MinPort"}
 		}
-		if *b.v < 0 || *b.v > 65535 {
-			return HostPortParser{}, &OptionError{b.name}
+		f.min, f.minSet = *o.MinPort, true
+	}
+	if o.MaxPort != nil {
+		if *o.MaxPort < 0 || *o.MaxPort > 65535 {
+			return nil, &OptionError{"MaxPort"}
 		}
-		if *b.v != b.dflt {
-			*b.dst = *b.v + 1
-		}
+		f.max, f.maxSet = *o.MaxPort, true
 	}
-	hi := 65535
-	if p.max > 0 {
-		hi = p.max - 1
+	if f.min > f.max {
+		return nil, &OptionError{"MinPort"}
 	}
-	if max(p.min-1, 0) > hi {
-		return HostPortParser{}, &OptionError{"MinPort"}
-	}
-	return p, nil
+	return f, nil
 }
 
-// Options answers the options the parser was made from, a default as unset.
-func (p HostPortParser) Options() HostPortOptions {
-	var o HostPortOptions
-	f := false
-	if p.noIDN {
-		o.AllowIDN = &f
-	}
-	if p.noNoPort {
-		g := false
-		o.AllowNoPort = &g
-	}
-	if p.min > 0 {
-		v := p.min - 1
-		o.MinPort = &v
-	}
-	if p.max > 0 {
-		v := p.max - 1
-		o.MaxPort = &v
-	}
-	return o
+func (f *HostPortFormat) check() { madeCheck(f.made, "NewHostPortFormat") }
+
+// AllowIDN reports whether the format reads a host that is a name with an A-label or a U-label.
+func (f *HostPortFormat) AllowIDN() bool { f.check(); return !f.noIDN }
+
+// AllowNoPort reports whether the format reads a text with no port.
+func (f *HostPortFormat) AllowNoPort() bool { f.check(); return !f.noNoPort }
+
+// MinPort answers the least port the format reads, 0 where unset, and whether it was given.
+func (f *HostPortFormat) MinPort() (int, bool) { f.check(); return f.min, f.minSet }
+
+// MaxPort answers the greatest port the format reads, 65535 where unset, and whether it was given.
+func (f *HostPortFormat) MaxPort() (int, bool) { f.check(); return f.max, f.maxSet }
+
+// A HostPortReadRefusal makes the error that a refused read of a [HostPortFormat] returns, and the
+// read returns it as it is. A method is called only where a read refuses: never by a TryParse or
+// a Valid. Each is handed the very string the read was given, and the range read; a read of a
+// []byte hands the whole array as a new string, made for the call alone. Then the format that
+// refused, and why. An error answered must not be nil: a nil one panics.
+type HostPortReadRefusal interface {
+	// Syntax is the error for text[from:to], which is no host and port: why, and where, as a byte
+	// index into text, counted from its start and not from from, or -1.
+	Syntax(text string, from, to int, f *HostPortFormat, reason Reason, index int) error
+	// Constraint is the error for text[from:to], which AllowIDN or AllowNoPort refuses.
+	Constraint(text string, from, to int, f *HostPortFormat, constraint Constraint) error
+	// Bound is the error for text[from:to], whose port MinPort or MaxPort refuses, with the bound
+	// it broke.
+	Bound(text string, from, to int, f *HostPortFormat, constraint Constraint, port, bound int) error
 }
 
-// Equal reports whether two parsers are made of the same options, once resolved.
-func (p HostPortParser) Equal(o HostPortParser) bool {
-	return p.noIDN == o.noIDN && p.noNoPort == o.noNoPort && p.min == o.min && p.max == o.max
+// A HostPortWriteRefusal makes the error that a refused write of a [HostPortFormat] returns, and
+// the write returns it as it is, with the destination unchanged. A method is called only where a
+// write refuses: never by a Writable. Each is handed text and never the value: the caller's own
+// string, or the text the write would have appended, made for the call alone. An error answered
+// must not be nil: a nil one panics.
+type HostPortWriteRefusal interface {
+	// Syntax is the error for text, which the format's read refuses for the reason at the byte
+	// index into text: the caller's own string, or the empty text of a HostPort of the zero Host.
+	Syntax(text string, f *HostPortFormat, reason Reason, index int) error
+	// Constraint is the error for a host and port that AllowIDN or AllowNoPort refuses.
+	Constraint(text string, f *HostPortFormat, constraint Constraint) error
+	// Bound is the error for a port that MinPort or MaxPort refuses.
+	Bound(text string, f *HostPortFormat, constraint Constraint, port, bound int) error
+	// Unwritable is the error for a port outside -1 to 65535, which a write by parts may be given.
+	// It is handed nothing of the value.
+	Unwritable(f *HostPortFormat, reason TextReason) error
 }
 
-// Violation names the constraint that a host and port breaks, in the order AllowIDN, AllowNoPort,
-// MinPort, MaxPort, and whether it breaks one. The zero HostPort breaks NotAValue.
-func (p HostPortParser) Violation(h HostPort) (Constraint, bool) {
-	if h.host.IsZero() {
-		return ConstraintNotAValue, true
+// violation judges a host and port by the options, in the order of their fields.
+func (f *HostPortFormat) violation(idn, hasPort bool, port int) judged {
+	switch {
+	case f.noIDN && idn:
+		return constraintOf(ConstraintAllowIDN)
+	case f.noNoPort && !hasPort:
+		return constraintOf(ConstraintAllowNoPort)
+	case hasPort && port < f.min:
+		return judged{kind: kindBound, constraint: ConstraintMinPort, figure: int64(port)}
+	case hasPort && port > f.max:
+		return judged{kind: kindBound, constraint: ConstraintMaxPort, figure: int64(port)}
 	}
-	if n, ok := h.host.Name(); p.noIDN && ok && n.hasIDN() {
-		return ConstraintAllowIDN, true
+	return judged{}
+}
+
+func (f *HostPortFormat) bound(c Constraint) int {
+	if c == ConstraintMinPort {
+		return f.min
 	}
-	if p.noNoPort && !h.hasPort {
-		return ConstraintAllowNoPort, true
+	return f.max
+}
+
+func judgeHostPort[T text](f *HostPortFormat, part T, build bool) (hostPortRead, judged) {
+	f.check()
+	r, fault := scanHostPort(part, build)
+	if fault.reason != "" {
+		j := syntaxOf(fault.refusal)
+		j.cause = fault.cause
+		return hostPortRead{}, j
 	}
+	return r, f.violation(r.idn, r.hp.hasPort, int(r.hp.port))
+}
+
+// hostPortError is the library's own refusal of a host and port.
+func (f *HostPortFormat) hostPortError(j judged, from int) error {
+	if j.kind == kindSyntax {
+		return hostPortError(hostPortFault{refusal{j.reason, j.index}, j.cause}, from)
+	}
+	return &HostPortConstraintError{j.constraint}
+}
+
+func refuseHostPortRead[T text](f *HostPortFormat, text T, from, to int, j judged) error {
+	if f.read == nil {
+		return f.hostPortError(j, from)
+	}
+	whole := stringOf(text)
+	const name = "HostPortReadRefusal"
+	switch j.kind {
+	case kindConstraint:
+		return answered(f.read.Constraint(whole, from, to, f, j.constraint), name, "Constraint")
+	case kindBound:
+		return answered(f.read.Bound(whole, from, to, f, j.constraint, int(j.figure), f.bound(j.constraint)),
+			name, "Bound")
+	}
+	return answered(f.read.Syntax(whole, from, to, f, j.reason, j.at(from)), name, "Syntax")
+}
+
+// valueOfHostPort is what the value functions make of a host and port read: of an address its
+// bits, and of a name its text as read and whether it is an IDN, with the port, or -1 for none.
+func valueOfHostPort[T text, V any](r hostPortRead, part T, name func(name string, idn bool, port int) V,
+	ipv4 func(bits uint32, port int) V, ipv6 func(high, low uint64, port int) V) V {
+	port := -1
+	if r.hp.hasPort {
+		port = int(r.hp.port)
+	}
+	switch a := r.hp.host.addr; {
+	case a.Is4():
+		return ipv4(ipv4Bits(a.As4()), port)
+	case a.Is6():
+		high, low := ipv6Halves(a.As16())
+		return ipv6(high, low, port)
+	}
+	return name(stringOf(part[:r.hostTo]), r.idn, port)
+}
+
+// appendHostPort appends a host and port's text: the host's, an IPv6 address in brackets, then ":"
+// and the port in its fewest digits where there is one.
+func appendHostPort(dst []byte, h Host, port int) []byte {
+	if h.addr.Is6() {
+		dst = append(dst, '[')
+		dst = h.addr.AppendTo(dst)
+		dst = append(dst, ']')
+	} else {
+		dst = appendHost(dst, h)
+	}
+	if port >= 0 {
+		dst = append(dst, ':')
+		dst = strconv.AppendInt(dst, int64(port), 10)
+	}
+	return dst
+}
+
+// judgeValue judges a host and port to write: a port outside -1 to 65535 has no text, the zero
+// Host is judged as the read judges the empty text, and the rest by the options.
+func (f *HostPortFormat) judgeValue(h Host, port int) judged {
+	f.check()
+	switch {
+	case port < -1 || port > 65535:
+		return unwritable(TextReasonPort)
+	case h.IsZero():
+		_, j := judgeHostPort(f, "", false)
+		return j
+	}
+	return f.violation(h.name.hasIDN(), port >= 0, port)
+}
+
+func portOf(h HostPort) int {
 	if h.hasPort {
-		if p.min > 0 && int(h.port) < p.min-1 {
-			return ConstraintMinPort, true
-		}
-		if p.max > 0 && int(h.port) > p.max-1 {
-			return ConstraintMaxPort, true
-		}
+		return int(h.port)
 	}
-	return "", false
+	return -1
 }
 
-// Parse reads a host and a port and holds them to the options. It refuses with a
-// *HostPortSyntaxError, or a *HostPortConstraintError.
-func (p HostPortParser) Parse(text string) (HostPort, error) {
-	h, err := ParseHostPort(text)
-	if err != nil {
-		return HostPort{}, err
-	}
-	if c, bad := p.Violation(h); bad {
-		return HostPort{}, &HostPortConstraintError{c}
-	}
-	return h, nil
+// Append appends the host and port as [HostPort.String] writes it, which the format's read reads
+// back to an equal value, and answers the destination. It refuses what the options refuse, and a
+// HostPort of the zero Host as the read refuses the empty text, ReasonHost at 0. The refusal is the
+// format's HostPortWriteRefusal's, by default a [*HostPortSyntaxError] or a
+// [*HostPortConstraintError], and beside it the destination is as it was given.
+func (f *HostPortFormat) Append(dst []byte, h HostPort) ([]byte, error) {
+	return f.appendParts(dst, h.host, portOf(h))
 }
 
-// Valid reports whether the parser reads text.
-func (p HostPortParser) Valid(text string) bool { _, err := p.Parse(text); return err == nil }
+// AppendIPv4Bits appends the host of the IPv4 address of the 32 bits, the first octet in the
+// highest, and the port, or none where port is -1, as [HostPortFormat.Append] does. A port outside
+// -1 to 65535 is [TextReasonPort].
+func (f *HostPortFormat) AppendIPv4Bits(dst []byte, bits uint32, port int) ([]byte, error) {
+	return f.appendParts(dst, Host{addr: ipv4Of(bits)}, port)
+}
+
+// AppendIPv6Bits appends the host of the IPv6 address of the two halves of its 128 bits, the high
+// first, in brackets, and the port, or none where port is -1, as [HostPortFormat.Append] does. A
+// port outside -1 to 65535 is [TextReasonPort].
+func (f *HostPortFormat) AppendIPv6Bits(dst []byte, high, low uint64, port int) ([]byte, error) {
+	return f.appendParts(dst, Host{addr: ipv6Of(high, low)}, port)
+}
+
+func (f *HostPortFormat) appendParts(dst []byte, h Host, port int) ([]byte, error) {
+	if j := f.judgeValue(h, port); !j.ok() {
+		if j.kind == kindUnwritable {
+			if f.write == nil {
+				return dst, &TextError{j.text}
+			}
+			return dst, answered(f.write.Unwritable(f, j.text), "HostPortWriteRefusal", "Unwritable")
+		}
+		text := ""
+		if !h.IsZero() {
+			text = string(appendHostPort(nil, h, port))
+		}
+		return dst, f.refuseWrite(text, j)
+	}
+	return appendHostPort(dst, h, port), nil
+}
+
+// AppendString appends text as it is given, where [HostPortFormat.ParseString] reads it, and
+// refuses it otherwise, as that read does, handing the refusal the caller's own string.
+func (f *HostPortFormat) AppendString(dst []byte, text string) ([]byte, error) {
+	if _, j := judgeHostPort(f, text, false); !j.ok() {
+		return dst, f.refuseWrite(text, j)
+	}
+	return append(dst, text...), nil
+}
+
+// Writable reports whether [HostPortFormat.Append] writes the host and port. It allocates nothing
+// and calls no refusal.
+func (f *HostPortFormat) Writable(h HostPort) bool { return f.judgeValue(h.host, portOf(h)).ok() }
+
+// WritableIPv4Bits reports whether [HostPortFormat.AppendIPv4Bits] writes the parts.
+func (f *HostPortFormat) WritableIPv4Bits(bits uint32, port int) bool {
+	return f.judgeValue(Host{addr: ipv4Of(bits)}, port).ok()
+}
+
+// WritableIPv6Bits reports whether [HostPortFormat.AppendIPv6Bits] writes the parts.
+func (f *HostPortFormat) WritableIPv6Bits(high, low uint64, port int) bool {
+	return f.judgeValue(Host{addr: ipv6Of(high, low)}, port).ok()
+}
+
+// WritableString reports whether [HostPortFormat.AppendString] writes text.
+func (f *HostPortFormat) WritableString(text string) bool { return f.Valid(text) }
+
+func (f *HostPortFormat) refuseWrite(text string, j judged) error {
+	if f.write == nil {
+		return f.hostPortError(j, 0)
+	}
+	const name = "HostPortWriteRefusal"
+	switch j.kind {
+	case kindConstraint:
+		return answered(f.write.Constraint(text, f, j.constraint), name, "Constraint")
+	case kindBound:
+		return answered(f.write.Bound(text, f, j.constraint, int(j.figure), f.bound(j.constraint)), name,
+			"Bound")
+	}
+	return answered(f.write.Syntax(text, f, j.reason, j.index), name, "Syntax")
+}

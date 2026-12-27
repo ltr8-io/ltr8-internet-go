@@ -74,7 +74,7 @@ func labelOf(c string, n int, a bool) string {
 			}
 			l = "xn--" + p
 		}
-		if internet.ValidHostName(l) {
+		if internet.StandardHostName.Valid(l) {
 			return l
 		}
 	}
@@ -102,8 +102,7 @@ func TestNoTextIsDearerThanTheCeiling(t *testing.T) {
 			chars = append(chars, string(r))
 		}
 	}
-	yes := true
-	mp, err := internet.NewMailboxParser(internet.MailboxOptions{AllowInternationalized: &yes})
+	mp, err := internet.NewMailboxFormat(internet.MailboxOptions{AllowInternationalized: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -129,12 +128,12 @@ func TestNoTextIsDearerThanTheCeiling(t *testing.T) {
 					ceiling float64
 					f       func(string)
 				}{
-					{"ValidHostName", ceilingValidBytesPerOctet, func(s string) { internet.ValidHostName(s) }},
-					{"ParseHostName", ceilingParseBytesPerOctet, func(s string) { _, _ = internet.ParseHostName(s) }},
-					{"ParseHost", ceilingParseBytesPerOctet, func(s string) { _, _ = internet.ParseHost(s) }},
-					{"ParseHostPort", ceilingParseBytesPerOctet, func(s string) { _, _ = internet.ParseHostPort(s + ":80") }},
+					{"ValidHostName", ceilingValidBytesPerOctet, func(s string) { internet.StandardHostName.Valid(s) }},
+					{"ParseHostName", ceilingParseBytesPerOctet, func(s string) { _, _ = internet.StandardHostName.Parse(s) }},
+					{"ParseHost", ceilingParseBytesPerOctet, func(s string) { _, _ = internet.StandardHost.Parse(s) }},
+					{"ParseHostPort", ceilingParseBytesPerOctet, func(s string) { _, _ = internet.StandardHostPort.Parse(s + ":80") }},
 					{"ParseMailbox", ceilingParseBytesPerOctet, func(s string) { _, _ = mp.Parse("a@" + s) }},
-					{"ParseMailbox, ASCII", ceilingParseBytesPerOctet, func(s string) { _, _ = internet.ParseMailbox("a@" + s) }},
+					{"ParseMailbox, ASCII", ceilingParseBytesPerOctet, func(s string) { _, _ = internet.StandardMailbox.Parse("a@" + s) }},
 				} {
 					if ci >= len(named) && !strings.HasSuffix(rd.name, "HostName") {
 						continue // the other reads call these two; the characters that stand out try each
@@ -176,8 +175,9 @@ func TestCostReport(t *testing.T) {
 	uri, _ := internet.NewURIParser(internet.IRIOptions{MaxLength: &up})
 	iri, _ := internet.NewIRIParser(internet.IRIOptions{MaxLength: &up})
 	tp, _ := internet.NewURITemplateParser(internet.URITemplateOptions{MaxLength: &up})
-	yes, mx := true, internet.UpperMailboxMaxLength
-	mp, _ := internet.NewMailboxParser(internet.MailboxOptions{AllowDotAtomDomain: &yes, AllowInternationalized: &yes, MaxLength: &mx})
+	mx := internet.UpperMailboxMaxLength
+	mp, _ := internet.NewMailboxFormat(internet.MailboxOptions{AllowDotAtomDomain: true, AllowInternationalized: true,
+		MaxLength: new(int64(mx))})
 	// rep repeats a unit as many whole times as fit in n octets.
 	rep := func(s string, n int) string { return strings.Repeat(s, n/len(s)) }
 	// label joins labels of one kind into the longest host name that is read.
@@ -185,7 +185,7 @@ func TestCostReport(t *testing.T) {
 		name := l
 		for {
 			next := name + "." + l
-			if _, err := internet.ParseHostName(next); err != nil {
+			if _, err := internet.StandardHostName.Parse(next); err != nil {
 				return name
 			}
 			name = next
@@ -214,17 +214,17 @@ func TestCostReport(t *testing.T) {
 		{"mailbox, 8,192 of a.", "a@" + rep("a.", mx-4) + "a", mp.Valid},
 		{"mailbox, 8,192 code points of \u00e9.", "\u00e9@" + strings.Repeat("\u00e9.", (mx-4)/2) + "a", mp.Valid},
 		{"mailbox, 8,192 code points of a four-octet character", "\U00010000@" + strings.Repeat("\U00010000.", (mx-4)/2) + "a", mp.Valid},
-		{"mailbox, local part 64 and a domain of 253", "a@" + label("a"), internet.ValidMailbox},
-		{"host name, 253 of a.", label("a"), internet.ValidHostName},
-		{"host name, 253 of 63-octet labels", label(strings.Repeat("a", 63)), internet.ValidHostName},
-		{"host name, U-labels of \u00e9", label(strings.Repeat("\u00e9", 29)), internet.ValidHostName},
-		{"host name, labels of Arabic", label(strings.Repeat("\u0645", 29)), internet.ValidHostName},
-		{"host name, A-labels of xn--", label("xn--bcher-kva"), internet.ValidHostName},
-		{"host name, 59 combining marks after a letter", "a" + strings.Repeat("\u0301", 29), internet.ValidHostName},
-		{"host name, U-label of 59 Han", strings.Repeat("\u4e2d", 20), internet.ValidHostName},
-		{"host name, 59 of ZWNJ context", strings.Repeat("\u0915\u094d\u200c", 19), internet.ValidHostName},
-		{"host name, 59 of katakana middle dot", strings.Repeat("\u30fb", 19), internet.ValidHostName},
-		{"host and port", "[" + strings.Repeat("0:", 7) + "0]:80", internet.ValidHostPort},
+		{"mailbox, local part 64 and a domain of 253", "a@" + label("a"), internet.StandardMailbox.Valid},
+		{"host name, 253 of a.", label("a"), internet.StandardHostName.Valid},
+		{"host name, 253 of 63-octet labels", label(strings.Repeat("a", 63)), internet.StandardHostName.Valid},
+		{"host name, U-labels of \u00e9", label(strings.Repeat("\u00e9", 29)), internet.StandardHostName.Valid},
+		{"host name, labels of Arabic", label(strings.Repeat("\u0645", 29)), internet.StandardHostName.Valid},
+		{"host name, A-labels of xn--", label("xn--bcher-kva"), internet.StandardHostName.Valid},
+		{"host name, 59 combining marks after a letter", "a" + strings.Repeat("\u0301", 29), internet.StandardHostName.Valid},
+		{"host name, U-label of 59 Han", strings.Repeat("\u4e2d", 20), internet.StandardHostName.Valid},
+		{"host name, 59 of ZWNJ context", strings.Repeat("\u0915\u094d\u200c", 19), internet.StandardHostName.Valid},
+		{"host name, 59 of katakana middle dot", strings.Repeat("\u30fb", 19), internet.StandardHostName.Valid},
+		{"host and port", "[" + strings.Repeat("0:", 7) + "0]:80", internet.StandardHostPort.Valid},
 		{"IPv6 network", "ffff:ffff:ffff:ffff:ffff:ffff:255.255.255.255/128", internet.ValidIPv6Network},
 		{"punycode, 256 octets", "a" + rep("b", 255), func(s string) bool { _, err := internet.DecodePunycode(s); return err == nil }},
 		{"punycode, 256 octets of digits", rep("a9", 256), func(s string) bool { _, err := internet.DecodePunycode(s); return err == nil }},

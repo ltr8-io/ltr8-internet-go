@@ -6,16 +6,18 @@ strictly, and holds a read to options and to a length.
 
 `scan.go`, `addr.go`, `punycode.go`, `idna.go`, `hostname.go`, `hostport.go`, `mailbox.go`,
 `reference.go` and `template.go` each read one family and answer a reason and an index, with no
-allocation on the way. `format.go` holds what every format shares, and `address.go`, `network.go`
-and `eui.go` the formats of addresses, networks and EUIs, each made of options and reading and
-writing one type. `reads.go` holds the fifteen reads of every format, of one pattern. `errors.go`
+allocation on the way. `format.go` holds what every format shares, and `address.go`, `network.go`,
+`eui.go`, `hostformat.go`, `hostport.go` and `mailbox.go` the formats of addresses, networks, EUIs,
+host names, hosts, hosts and ports and mailboxes, each made of options and reading and writing one
+type. `reads.go` holds the fifteen reads of every format, of one pattern. `errors.go`
 holds the refusals and `text.go` the text and JSON forms. `README.md` is the account a consumer
 reads.
 
 This repository is the Go port of the ltr8-internet project, one library in several languages,
-managed from its hub, `../ltr8-internet` ([ltr8-io/ltr8-internet](https://github.com/ltr8-io/ltr8-internet)).
-The hub holds the issues for every port, `conformance/` (the suite), `docs/surface.md`,
-`docs/differences.md` and `docs/releasing.md`.
+managed from its hub, `../ltr8-internet`
+([ltr8-io/ltr8-internet](https://github.com/ltr8-io/ltr8-internet)). The hub holds the issues for
+every port, `conformance/` (the suite), `docs/surface.md`, `docs/differences.md` and
+`docs/releasing.md`.
 
 Five rules are the project's:
 
@@ -39,11 +41,11 @@ released) for the length of a text in code points, each ill-formed subpart of UT
 limits of a reference, a template and a mailbox, Punycode's 256 and a label's characters. A limit
 of a standard stays in octets and is Go's own `len`: a label's 63, a name's 253 and a local part's
 64. It depends also on ltr8-unicode-identifier-go (the module `ltr8.io/unicode-identifier`), for
-Bidi_Class, Joining_Type, Script, Virama, NFKC_Casefold, Default_Ignorable and White_Space. It
-carries no Unicode table of its own and never imports `golang.org/x/text`: the library does, for
-normalization, and this package reaches it only through that library. `go.mod` requires the
-library at `v1.1.0`, released, and no `replace` stands in for it. CI fetches both modules of the
-family as a user's build does, through the proxy and the checksum database.
+    Bidi_Class, Joining_Type, Script, Virama, NFKC_Casefold, Default_Ignorable and White_Space. It
+    carries no Unicode table of its own and never imports `golang.org/x/text`: the library does, for
+    normalization, and this package reaches it only through that library. `go.mod` requires the
+    library at `v1.1.0`, released, and no `replace` stands in for it. CI fetches both modules of the
+    family as a user's build does, through the proxy and the checksum database.
 
 ## Build
 
@@ -156,12 +158,14 @@ Each is easy to break silently; the test that holds it is named.
   (`TestNetworkContains`, `TestNetworkHalves`): every length, in either family, and an IPv4-mapped
   network is of IPv6.
 - **A value holds its own copy and no more than its text** (`TestValuesAreCopies`,
-  `TestKeptValuesHoldNoLargerText`, `TestKeptValueSizes`), and an index counts from the start of the
-  slice read (`TestIndexOfASlice`).
+  `TestKeptValuesHoldNoLargerText`, `TestKeptValueSizes`, `TestAReadValueHoldsNoneOfTheText`), and
+  an index counts from the start of the slice read (`TestIndexOfASlice`).
 - **A read allocates only what it answers, and `Valid` nothing**
   (`TestNoReadAllocatesWhereItNeedNot`).
 - **A length is judged before the text is parsed**, and before `UnmarshalText` copies it, and a text
   is counted once (`TestNoTextThatTheLengthRefusesIsRead`, `TestUnmarshalTextJudgesTheLengthFirst`).
+  A format's quiet read and its check are held to it; a format's refusal of a length counts the
+  text whole, once refused, to hold the count.
   A text of more than four octets for each code point of the maximum is not read at all, a text of
   at most the maximum is passed unread, and one between is read no further than the maximum
   (`TestAnOverlongTextIsReadNoFurtherThanItsMaximum`).
@@ -169,8 +173,9 @@ Each is easy to break silently; the test that holds it is named.
   and one over, for characters of one to four octets and for the subparts `E2 82`, `F0 9F 98` and
   `BF` (`TestLengthsCountCodePoints`, `TestUnmarshalTextCountsCodePoints`,
   `TestPunycodeCountsCodePoints`, `TestALabelsCharactersAreCodePoints`). A local part stays 64
-  octets (`TestALocalPartIsOctets`). `MailboxParser.Violation` counts the same
-  (`TestMailboxViolationCountsCodePoints`), and a maximal subpart is one character wherever a
+  octets (`TestALocalPartIsOctets`). A mailbox format's write counts the same, and a
+  refusal of a length holds the count, of a character beyond U+FFFF as one
+  (`TestMailboxWriteCountsCodePoints`), and a maximal subpart is one character wherever a
   character is read, as in the reserved hyphens
   (`TestTheReservedHyphensAreAtCharactersAndASubpartIsOne`). A length's message states the limit and
   no field holds it.
@@ -180,18 +185,19 @@ Each is easy to break silently; the test that holds it is named.
   `-race`).
 - **A format reads, refuses and writes as the Go shape of the formats says**. A caller's refusal is
   handed the text, its range and an index from the text's start, and a write's the text it would
-  write and never the value (`TestACallersRefusalIsHandedWhatItSays`); a read of a string hands the
-  very string, and one of octets a string of its own (`TestARefusalIsHandedTheVeryText`). No quiet
-  read, check or success calls a refusal (`TestTheQuietReadsCallNoRefusal`), a refusal that answers
-  nil panics (`TestARefusalThatAnswersNilPanics`), and so does the zero format
+  write and never the value (`TestACallersRefusalIsHandedWhatItSays`,
+  `TestACallersRefusalOfAHostIsHandedWhatItSays`); a read of a string hands the very string, and one
+  of octets a string of its own (`TestARefusalIsHandedTheVeryText`). No quiet read, check or success
+  calls a refusal (`TestTheQuietReadsCallNoRefusal`, `TestTheQuietReadsOfAHostCallNoRefusal`), a
+  refusal that answers nil panics (`TestARefusalThatAnswersNilPanics`), and so does the zero format
   (`TestTheZeroFormatPanics`). Options that no format holds are an `*OptionError` and no format
   (`TestOptionsThatNoFormatHolds`), and the accessors make the format again
   (`TestTheAccessorsMakeTheFormatAgain`). What a format writes it reads back, what it would refuse
   of that text the write refuses alike, a refused write leaves the destination as it was, and a
-  value of no text is a `*TextError` (`TestTheWriteRule`); the parts write as the value does, and
-  the value function hands them (`TestThePartsWriteAsTheValue`). Every read of every format runs
-  every case of its family, a range of a padded text and octets among them (`TestHub`). A caller
-  binds a type to one read and one write by their signatures alone (`tie/`,
+  value of no text is a `*TextError` (`TestTheWriteRule`, `TestTheWriteRuleOfAHost`); the parts
+  write as the value does, and the value function hands them (`TestThePartsWriteAsTheValue`). Every
+  read of every format runs every case of its family, a range of a padded text and octets among them
+  (`TestHub`). A caller binds a type to one read and one write by their signatures alone (`tie/`,
   `TestAFieldBindsByShape`, `TestACallersTypeBindsThroughTheValueFunction`).
 - **JSON and text forms** are as the README says (`TestJSON`, `TestJSONV2`).
 - **The README's lengths are the constants** (`TestReadmeLengths`).

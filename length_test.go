@@ -53,9 +53,8 @@ func TestLengthsCountCodePoints(t *testing.T) {
 	iriUpper, _ := internet.NewIRIParser(internet.IRIOptions{MaxLength: &large})
 	tplParser, _ := internet.NewURITemplateParser(internet.URITemplateOptions{MinLength: &small, MaxLength: &small})
 	tplUpper, _ := internet.NewURITemplateParser(internet.URITemplateOptions{MaxLength: &large})
-	dot, intl := true, true
-	box, _ := internet.NewMailboxParser(internet.MailboxOptions{AllowDotAtomDomain: &dot,
-		AllowInternationalized: &intl, MinLength: &small, MaxLength: &small})
+	box, _ := internet.NewMailboxFormat(internet.MailboxOptions{AllowDotAtomDomain: true,
+		AllowInternationalized: true, MinLength: new(int64(small)), MaxLength: new(int64(small))})
 	for _, u := range lengthUnits {
 		for _, c := range []struct {
 			name  string
@@ -91,7 +90,7 @@ func TestLengthsCountCodePoints(t *testing.T) {
 				func(s string) error { _, err := uriParser.Parse(s); return err }, uriParser.Valid},
 			{"template parser", func(n int) string { return strings.Repeat(u.unit, n) },
 				func(s string) error { _, err := tplParser.Parse(s); return err }, tplParser.Valid},
-			{"mailbox parser", func(n int) string { return "a@" + strings.Repeat(u.unit, n-2) },
+			{"mailbox format", func(n int) string { return "a@" + strings.Repeat(u.unit, n-2) },
 				func(s string) error { _, err := box.Parse(s); return err }, box.Valid},
 		} {
 			if err := c.parse(c.text(4)); isLength(err, internet.ConstraintMinLength) || isLength(err, internet.ConstraintMaxLength) {
@@ -176,7 +175,7 @@ func TestPunycodeCountsCodePoints(t *testing.T) {
 func TestALabelsCharactersAreCodePoints(t *testing.T) {
 	for _, u := range lengthUnits[1:] {
 		for _, n := range []int{58, 59} {
-			_, err := internet.ParseHostName(strings.Repeat(u.unit, n))
+			_, err := internet.StandardHostName.Parse(strings.Repeat(u.unit, n))
 			pe, ok := err.(*internet.HostSyntaxError)
 			if !ok {
 				t.Errorf("%d of %s: %v", n, u.name, err)
@@ -184,16 +183,16 @@ func TestALabelsCharactersAreCodePoints(t *testing.T) {
 				t.Errorf("%d of %s: refused as too long: %v", n, u.name, err)
 			}
 		}
-		_, err := internet.ParseHostName(strings.Repeat(u.unit, 60))
+		_, err := internet.StandardHostName.Parse(strings.Repeat(u.unit, 60))
 		if pe, ok := err.(*internet.HostSyntaxError); !ok || pe.Reason != internet.ReasonLabelTooLong || pe.Index != 0 {
 			t.Errorf("60 of %s: %v", u.name, err)
 		}
 	}
 	// ASCII is 63 octets.
-	if _, err := internet.ParseHostName(strings.Repeat("a", 63)); err != nil {
+	if _, err := internet.StandardHostName.Parse(strings.Repeat("a", 63)); err != nil {
 		t.Error(err)
 	}
-	if _, err := internet.ParseHostName(strings.Repeat("a", 64)); err == nil {
+	if _, err := internet.StandardHostName.Parse(strings.Repeat("a", 64)); err == nil {
 		t.Error("a label of 64 was read")
 	}
 }
@@ -202,8 +201,7 @@ func illFormed(s string) bool { return !utf8.ValidString(s) }
 
 // A local part is of 64 octets, whatever its characters are.
 func TestALocalPartIsOctets(t *testing.T) {
-	intl := true
-	p, _ := internet.NewMailboxParser(internet.MailboxOptions{AllowInternationalized: &intl})
+	p, _ := internet.NewMailboxFormat(internet.MailboxOptions{AllowInternationalized: true})
 	for _, unit := range []string{"a", "é", "ࠀ", "\U00020000"} {
 		whole := 64 / len(unit)
 		kept := strings.Repeat(unit, whole) + strings.Repeat("a", 64-whole*len(unit))
@@ -239,7 +237,7 @@ func TestEveryRefusalHoldsNothingOfTheText(t *testing.T) {
 		}
 		errs = append(errs, err)
 	}
-	three, no, yes := 3, false, true
+	three, no := 3, false
 	long := strings.Repeat(marker, 9000)
 	iri, _ := internet.NewIRIParser(internet.IRIOptions{MaxLength: &three})
 	min, _ := internet.NewIRIParser(internet.IRIOptions{MinLength: new(500)})
@@ -249,11 +247,12 @@ func TestEveryRefusalHoldsNothingOfTheText(t *testing.T) {
 	tpl, _ := internet.NewURITemplateParser(internet.URITemplateOptions{MaxLength: &three})
 	tplMin, _ := internet.NewURITemplateParser(internet.URITemplateOptions{MinLength: new(500)})
 	tplLevel, _ := internet.NewURITemplateParser(internet.URITemplateOptions{MaxLevel: new(1)})
-	box, _ := internet.NewMailboxParser(internet.MailboxOptions{AllowDotAtomDomain: &yes, AllowInternationalized: &yes, MaxLength: new(10)})
-	boxMin, _ := internet.NewMailboxParser(internet.MailboxOptions{AllowDotAtomDomain: &yes, MinLength: new(500)})
-	boxIntl, _ := internet.NewMailboxParser(internet.MailboxOptions{AllowInternationalized: &yes})
-	noIDN, _ := internet.NewHostNameParser(internet.HostNameOptions{AllowIDN: &no})
-	portNoIDN, _ := internet.NewHostPortParser(internet.HostPortOptions{AllowIDN: &no})
+	box, _ := internet.NewMailboxFormat(internet.MailboxOptions{AllowDotAtomDomain: true, AllowInternationalized: true,
+		MaxLength: new(int64(10))})
+	boxMin, _ := internet.NewMailboxFormat(internet.MailboxOptions{AllowDotAtomDomain: true, MinLength: new(int64(500))})
+	boxIntl, _ := internet.NewMailboxFormat(internet.MailboxOptions{AllowInternationalized: true})
+	noIDN, _ := internet.NewHostNameFormat(internet.HostNameOptions{AllowIDN: &no})
+	portNoIDN, _ := internet.NewHostPortFormat(internet.HostPortOptions{AllowIDN: &no})
 	var e error
 	_, e = iri.Parse("http://h/" + marker)
 	add(e)
@@ -285,25 +284,25 @@ func TestEveryRefusalHoldsNothingOfTheText(t *testing.T) {
 	add(e)
 	_, e = boxIntl.Parse(strings.Repeat("é", 40) + "@" + marker)
 	add(e)
-	_, e = internet.ParseMailbox(marker + "@example.com")
+	_, e = internet.StandardMailbox.Parse(marker + "@example.com")
 	add(e)
-	_, e = internet.ParseMailbox("a@" + marker)
+	_, e = internet.StandardMailbox.Parse("a@" + marker)
 	add(e)
 	_, e = noIDN.Parse("bücher.example")
 	add(e)
 	_, e = portNoIDN.Parse("bücher.example:80")
 	add(e)
-	_, e = internet.ParseHostName(marker)
+	_, e = internet.StandardHostName.Parse(marker)
 	add(e)
-	_, e = internet.ParseHostName(strings.Repeat(marker, 3))
+	_, e = internet.StandardHostName.Parse(strings.Repeat(marker, 3))
 	add(e)
-	_, e = internet.ParseHost("[" + marker + "]")
+	_, e = internet.StandardHost.Parse("[" + marker + "]")
 	add(e)
-	_, e = internet.ParseHostPort(marker + ":80")
+	_, e = internet.StandardHostPort.Parse(marker + ":80")
 	add(e)
-	_, e = internet.ParseHostPort("a." + marker + ":x")
+	_, e = internet.StandardHostPort.Parse("a." + marker + ":x")
 	add(e)
-	_, e = internet.ParseHostPort(strings.Repeat("a.", 200) + "b:80")
+	_, e = internet.StandardHostPort.Parse(strings.Repeat("a.", 200) + "b:80")
 	add(e)
 	_, e = internet.DecodePunycode(marker + "-a")
 	add(e)
@@ -363,7 +362,7 @@ func TestTheReservedHyphensAreAtCharactersAndASubpartIsOne(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		_, err = internet.ParseHostName(string(raw))
+		_, err = internet.StandardHostName.Parse(string(raw))
 		pe, ok := err.(*internet.HostSyntaxError)
 		if !ok || pe.Reason != c.reason || pe.Index != c.index {
 			t.Errorf("%s: %v, want %s at %d", c.hex, err, c.reason, c.index)
@@ -371,22 +370,30 @@ func TestTheReservedHyphensAreAtCharactersAndASubpartIsOne(t *testing.T) {
 	}
 }
 
-// Violation judges a mailbox by its code points, as Parse does: at the limit, one under and one
-// over, for characters of two to four octets, and a minimum that counts the same.
-func TestMailboxViolationCountsCodePoints(t *testing.T) {
-	yes := true
-	reader, err := internet.NewMailboxParser(internet.MailboxOptions{
-		AllowDotAtomDomain: &yes, AllowInternationalized: &yes, MaxLength: intPtr(8192),
+// A mailbox format's write judges a mailbox by its code points, as its read does: at the limit, one
+// under and one over, for characters of two to four octets, and a minimum that counts the same. The
+// refusal's Count is the text's code points, which a character beyond U+FFFF tells from its octets
+// and its UTF-16 units.
+func TestMailboxWriteCountsCodePoints(t *testing.T) {
+	reader, err := internet.NewMailboxFormat(internet.MailboxOptions{
+		AllowDotAtomDomain: true, AllowInternationalized: true, MaxLength: new(int64(8192)),
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	min, max := 4, 1024
-	judge, err := internet.NewMailboxParser(internet.MailboxOptions{
-		AllowDotAtomDomain: &yes, AllowInternationalized: &yes, MinLength: &min, MaxLength: &max,
+	judge, err := internet.NewMailboxFormat(internet.MailboxOptions{
+		AllowDotAtomDomain: true, AllowInternationalized: true, MinLength: new(int64(4)), MaxLength: new(int64(1024)),
 	})
 	if err != nil {
 		t.Fatal(err)
+	}
+	refused := func(m internet.Mailbox) (internet.Constraint, int64, int64) {
+		_, err := judge.Append(nil, m)
+		var c *internet.MailboxConstraintError
+		if !errors.As(err, &c) {
+			return "", 0, 0
+		}
+		return c.Constraint, c.Count, c.Bound
 	}
 	for _, u := range lengthUnits[1:4] {
 		for _, c := range []struct {
@@ -397,25 +404,33 @@ func TestMailboxViolationCountsCodePoints(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			got, bad := judge.Violation(m)
-			if got != c.want || bad != (c.want != "") {
-				t.Errorf("%d of %s: %q %v, want %q", c.count, u.name, got, bad, c.want)
+			got, count, bound := refused(m)
+			if got != c.want || judge.Writable(m) != (c.want == "") || c.want != "" && (count != int64(c.count) || bound != 1024) {
+				t.Errorf("%d of %s: %q %d %d, want %q", c.count, u.name, got, count, bound, c.want)
 			}
 		}
 		m, err := reader.Parse("a@" + u.unit)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if got, bad := judge.Violation(m); !bad || got != internet.ConstraintMinLength {
-			t.Errorf("3 of %s: %q %v, want a minimum", u.name, got, bad)
+		if got, count, bound := refused(m); got != internet.ConstraintMinLength || count != 3 || bound != 4 {
+			t.Errorf("3 of %s: %q %d %d, want a minimum", u.name, got, count, bound)
 		}
 		m, err = reader.Parse("a@" + u.unit + u.unit)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if got, bad := judge.Violation(m); bad {
+		if got, _, _ := refused(m); got != "" {
 			t.Errorf("4 of %s: %q", u.name, got)
 		}
+	}
+	// The read's refusal holds the count too, of the range read, and a caller's refusal is handed
+	// the same.
+	astral := "a@" + strings.Repeat("\U0001F600", 1023)
+	_, err = judge.ParseRange("xx"+astral, 2, 2+len(astral))
+	var c *internet.MailboxConstraintError
+	if !errors.As(err, &c) || c.Constraint != internet.ConstraintMaxLength || c.Count != 1025 || c.Bound != 1024 {
+		t.Errorf("1,025 code points of 4,094 octets: %v", err)
 	}
 }
 

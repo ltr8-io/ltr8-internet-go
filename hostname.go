@@ -6,7 +6,6 @@ import (
 	"unicode"
 
 	identifier "ltr8.io/unicode-identifier"
-	units "ltr8.io/unicode-units"
 )
 
 // Limits of a host name, which RFC 1035 section 2.3.4 sets and no option changes.
@@ -18,8 +17,7 @@ const (
 	maxULabelChars = 59
 )
 
-// labelFault judges one label, which is the span of text from start. It answers the label's A-label
-// and U-label forms.
+// labelForms are a label's A-label and U-label forms.
 type labelForms struct{ ascii, unicode string }
 
 func isMark(r rune) bool { return unicode.In(r, unicode.Mn, unicode.Mc, unicode.Me) }
@@ -68,10 +66,13 @@ func indexIf(whole bool, label string, n int) int {
 	return i
 }
 
-func judgeLabel(label string, start int) (labelForms, refusal) {
-	// A label of ASCII is as many characters as octets. Another is labelForms by
-	// ltr8-unicode-units, which counts each ill-formed subpart of UTF-8 as one and settles most
-	// labels by their size.
+// judgeLabel judges one label, the span of text from start, and answers its A-label and U-label
+// forms. A label of letters, digits and hyphens is plain, its own two forms, and they are not
+// made. A label that is not plain is made a string to be judged, since the Unicode library reads
+// strings: such a label allocates by its forms in any case.
+func judgeLabel[T text](label T, start int) (forms labelForms, plain bool, f refusal) {
+	// A label of ASCII is as many characters as octets. Another is counted by ltr8-unicode-units,
+	// which counts each ill-formed subpart of UTF-8 as one and settles most labels by their size.
 	beyond := false
 	for i := 0; i < len(label); i++ {
 		if label[i] >= 0x80 {
@@ -79,166 +80,180 @@ func judgeLabel(label string, start int) (labelForms, refusal) {
 			break
 		}
 	}
-	if beyond && units.LongerThanCodePoints(label, maxULabelChars) ||
-		!beyond && len(label) > maxLabelOctets {
-		return labelForms{}, refusal{ReasonLabelTooLong, start}
+	if beyond && longerThan(label, maxULabelChars) || !beyond && len(label) > maxLabelOctets {
+		return labelForms{}, false, refusal{ReasonLabelTooLong, start}
 	}
 	if !beyond {
-		if strings.HasPrefix(label, "xn--") {
-			points, f := decodePunycode(label[4:])
+		if hasPrefix(label, "xn--") {
+			points, f := decodePunycode(stringOf(label[4:]))
 			if f.reason != "" {
-				return labelForms{}, refusal{ReasonNotAnALabel, start}
+				return labelForms{}, false, refusal{ReasonNotAnALabel, start}
 			}
 			ascii := true
 			for _, r := range points {
 				ascii = ascii && r < 0x80
 			}
 			if ascii {
-				return labelForms{}, refusal{ReasonNotAnALabel, start}
+				return labelForms{}, false, refusal{ReasonNotAnALabel, start}
 			}
 			u := string(points)
 			if f := uLabelFault(u, start, false); f.reason != "" {
-				return labelForms{}, f
+				return labelForms{}, false, f
 			}
-			return labelForms{label, u}, refusal{}
+			return labelForms{stringOf(label), u}, false, refusal{}
 		}
 		for i := 0; i < len(label); i++ {
 			if !isLDH(label[i]) {
-				return labelForms{}, refusal{ReasonLabelCharacter, start + i}
+				return labelForms{}, false, refusal{ReasonLabelCharacter, start + i}
 			}
 		}
 		if label[0] == '-' {
-			return labelForms{}, refusal{ReasonLabelHyphen, start}
+			return labelForms{}, false, refusal{ReasonLabelHyphen, start}
 		}
 		if label[len(label)-1] == '-' {
-			return labelForms{}, refusal{ReasonLabelHyphen, start + len(label) - 1}
+			return labelForms{}, false, refusal{ReasonLabelHyphen, start + len(label) - 1}
 		}
 		if len(label) >= 4 && label[2] == '-' && label[3] == '-' {
-			return labelForms{}, refusal{ReasonReservedHyphens, start + 2}
+			return labelForms{}, false, refusal{ReasonReservedHyphens, start + 2}
 		}
-		return labelForms{label, label}, refusal{}
+		return labelForms{}, true, refusal{}
 	}
-	if f := uLabelFault(label, start, true); f.reason != "" {
-		return labelForms{}, f
+	u := stringOf(label)
+	if f := uLabelFault(u, start, true); f.reason != "" {
+		return labelForms{}, false, f
 	}
-	puny, f := encodePunycode(runesOf(label))
+	puny, f := encodePunycode(runesOf(u))
 	if f.reason != "" || len("xn--")+len(puny) > maxLabelOctets {
-		return labelForms{}, refusal{ReasonLabelTooLong, start}
+		return labelForms{}, false, refusal{ReasonLabelTooLong, start}
 	}
-	return labelForms{"xn--" + puny, label}, refusal{}
+	return labelForms{"xn--" + puny, u}, false, refusal{}
 }
 
-func lowerASCII(s string) string {
+// lowerASCII is s with ASCII's letters in lower case: s itself where it has none, and a copy
+// otherwise, so that a caller's octets are never changed.
+func lowerASCII[T text](s T) T {
 	for i := 0; i < len(s); i++ {
 		if 'A' <= s[i] && s[i] <= 'Z' {
-			b := []byte(s)
+			b := append([]byte(nil), s...)
 			for j := i; j < len(b); j++ {
 				if 'A' <= b[j] && b[j] <= 'Z' {
 					b[j] += 'a' - 'A'
 				}
 			}
-			return string(b)
+			return T(b)
 		}
 	}
 	return s
 }
 
-// scanName reads a host name by RFC 1123 section 2.1 and IDNA2008, and answers its A-label and
-// U-label forms, both in lower case. Where build is false it answers neither, and allocates
-// nothing for a name of ASCII.
-func scanName(text string, build bool) (ascii, uni string, f refusal) {
-	if text == "" {
-		return "", "", refusal{ReasonEmpty, 0}
+// writeText appends a text to a builder.
+func writeText[T text](b *strings.Builder, t T) {
+	if s, ok := any(t).(string); ok {
+		b.WriteString(s)
+		return
 	}
-	if i := strings.IndexByte(text, '%'); i >= 0 {
-		return "", "", refusal{ReasonPercentEncoded, i}
+	b.Write(any(t).([]byte))
+}
+
+// nextDot is the end of the label that begins at start: the next ".", or the text's end.
+func nextDot[T text](text T, start int) int {
+	end := indexByte(text[start:], '.')
+	if end < 0 {
+		return len(text)
+	}
+	return end + start
+}
+
+// scanName reads a host name by RFC 1123 section 2.1 and IDNA2008, and answers its A-label and
+// U-label forms, both in lower case, and whether a label is an A-label or a U-label. Where build is
+// false it answers neither form, and allocates nothing for a name of ASCII in lower case.
+func scanName[T text](text T, build bool) (ascii, uni string, idn bool, f refusal) {
+	if len(text) == 0 {
+		return "", "", false, refusal{ReasonEmpty, 0}
+	}
+	if i := indexByte(text, '%'); i >= 0 {
+		return "", "", false, refusal{ReasonPercentEncoded, i}
 	}
 	if text[len(text)-1] == '.' {
-		return "", "", refusal{ReasonTrailingDot, len(text) - 1}
+		return "", "", false, refusal{ReasonTrailingDot, len(text) - 1}
 	}
 	text = lowerASCII(text)
 	lastStart := 0
-	var lastU string
+	lastDigit := false
 	rtl := false
 	size := -1
-	// A label of ASCII that is no A-label is its own two forms, and is not kept. The rest are kept
-	// as they were labelForms, so that no label is labelForms twice.
+	// A plain label is its own two forms, and is not kept. The rest are kept as they were judged,
+	// so that no label is judged twice.
 	var kept []keptLabel
 	for start := 0; start <= len(text); {
-		end := strings.IndexByte(text[start:], '.')
-		if end < 0 {
-			end = len(text)
-		} else {
-			end += start
-		}
+		end := nextDot(text, start)
 		if end == start {
-			return "", "", refusal{ReasonEmptyLabel, start}
+			return "", "", false, refusal{ReasonEmptyLabel, start}
 		}
-		j, f := judgeLabel(text[start:end], start)
+		j, plain, f := judgeLabel(text[start:end], start)
 		if f.reason != "" {
-			return "", "", f
+			return "", "", false, f
 		}
-		if j.ascii != text[start:end] || j.unicode != text[start:end] {
+		if plain {
+			lastDigit = isDigit(text[start])
+			size += 1 + end - start
+		} else {
 			kept = append(kept, keptLabel{start, end, j})
+			rtl = rtl || IDNAHasRightToLeft(j.unicode)
+			r, _ := firstRune(j.unicode)
+			lastDigit = unicode.Is(unicode.Nd, r)
+			size += 1 + len(j.ascii)
 		}
-		rtl = rtl || IDNAHasRightToLeft(j.unicode)
-		lastStart, lastU = start, j.unicode
-		size += 1 + len(j.ascii)
+		lastStart = start
 		start = end + 1
 	}
-	if r, _ := firstRune(lastU); unicode.Is(unicode.Nd, r) {
-		return "", "", refusal{ReasonLastLabelDigit, lastStart}
+	if lastDigit {
+		return "", "", false, refusal{ReasonLastLabelDigit, lastStart}
 	}
 	if rtl {
 		k := 0
 		for start := 0; start <= len(text); {
-			end := strings.IndexByte(text[start:], '.')
-			if end < 0 {
-				end = len(text)
-			} else {
-				end += start
-			}
-			u := text[start:end]
+			end := nextDot(text, start)
+			var u string
 			if k < len(kept) && kept[k].start == start {
 				u = kept[k].j.unicode
 				k++
+			} else {
+				u = stringOf(text[start:end])
 			}
 			if bidiViolation(runesOf(u)) != 0 {
-				return "", "", refusal{ReasonBidiRule, start}
+				return "", "", false, refusal{ReasonBidiRule, start}
 			}
 			start = end + 1
 		}
 	}
 	if size > maxNameOctets {
-		return "", "", refusal{ReasonNameTooLong, -1}
+		return "", "", false, refusal{ReasonNameTooLong, -1}
 	}
+	idn = len(kept) > 0
 	if !build {
-		return "", "", refusal{}
+		return "", "", idn, refusal{}
 	}
 	var as, us strings.Builder
 	as.Grow(size)
 	k := 0
 	for start := 0; start <= len(text); {
-		end := strings.IndexByte(text[start:], '.')
-		if end < 0 {
-			end = len(text)
-		} else {
-			end += start
-		}
-		j := labelForms{text[start:end], text[start:end]}
-		if k < len(kept) && kept[k].start == start {
-			j = kept[k].j
-			k++
-		}
+		end := nextDot(text, start)
 		if start > 0 {
 			as.WriteByte('.')
 			us.WriteByte('.')
 		}
-		as.WriteString(j.ascii)
-		us.WriteString(j.unicode)
+		if k < len(kept) && kept[k].start == start {
+			as.WriteString(kept[k].j.ascii)
+			us.WriteString(kept[k].j.unicode)
+			k++
+		} else {
+			writeText(&as, text[start:end])
+			writeText(&us, text[start:end])
+		}
 		start = end + 1
 	}
-	return as.String(), us.String(), refusal{}
+	return as.String(), us.String(), idn, refusal{}
 }
 
 // keptLabel is a label that is not its own two forms, and where it stands.
@@ -270,88 +285,6 @@ func (n HostName) String() string { return n.unicode }
 
 // IsZero reports whether n is the zero HostName, which is no host name.
 func (n HostName) IsZero() bool { return n.ascii == "" }
-
-// ParseHostName reads a host name. ASCII letters are folded to lower case first, and nothing else
-// is mapped: UTS #46 is not applied. A label of ASCII is letters, digits and hyphens, an A-label
-// where it begins "xn--"; a label beyond ASCII is a U-label of RFC 5892's code points. It refuses
-// with a *HostSyntaxError. The name is labelForms by the Unicode of the Go that builds the program,
-// and by ltr8-unicode-identifier's answers.
-func ParseHostName(text string) (HostName, error) {
-	a, u, f := scanName(text, true)
-	if f.reason != "" {
-		return HostName{}, &HostSyntaxError{f.reason, f.index}
-	}
-	return HostName{strings.Clone(a), strings.Clone(u)}, nil
-}
-
-// ValidHostName reports whether text is a host name.
-func ValidHostName(text string) bool { _, _, f := scanName(text, false); return f.reason == "" }
-
-func (n HostName) hasIDN() bool {
-	for _, l := range strings.Split(n.ascii, ".") {
-		if strings.HasPrefix(l, "xn--") {
-			return true
-		}
-	}
-	return false
-}
-
-// HostNameOptions are the options of a host name parser. A nil pointer is unset.
-type HostNameOptions struct {
-	// AllowIDN, where false, refuses a name with an A-label or a U-label. It is true where unset.
-	AllowIDN *bool
-}
-
-// A HostNameParser reads host names held to options. Its zero value is the parser of no option.
-type HostNameParser struct {
-	_     [0]func()
-	noIDN bool
-}
-
-// NewHostNameParser makes a parser of the options. It cannot refuse them, and answers a nil error.
-func NewHostNameParser(o HostNameOptions) (HostNameParser, error) {
-	return HostNameParser{noIDN: o.AllowIDN != nil && !*o.AllowIDN}, nil
-}
-
-// Options answers the options the parser was made from, a default as unset.
-func (p HostNameParser) Options() HostNameOptions {
-	if p.noIDN {
-		f := false
-		return HostNameOptions{AllowIDN: &f}
-	}
-	return HostNameOptions{}
-}
-
-// Equal reports whether two parsers are made of the same options, once resolved.
-func (p HostNameParser) Equal(o HostNameParser) bool { return p.noIDN == o.noIDN }
-
-// Violation names the constraint that a name breaks, AllowIDN, and whether it breaks one. The zero
-// HostName breaks NotAValue.
-func (p HostNameParser) Violation(n HostName) (Constraint, bool) {
-	switch {
-	case n.IsZero():
-		return ConstraintNotAValue, true
-	case p.noIDN && n.hasIDN():
-		return ConstraintAllowIDN, true
-	}
-	return "", false
-}
-
-// Parse reads a host name and holds it to the options. It refuses with a *HostSyntaxError, or a
-// *HostNameConstraintError.
-func (p HostNameParser) Parse(text string) (HostName, error) {
-	n, err := ParseHostName(text)
-	if err != nil {
-		return HostName{}, err
-	}
-	if c, bad := p.Violation(n); bad {
-		return HostName{}, &HostNameConstraintError{c}
-	}
-	return n, nil
-}
-
-// Valid reports whether the parser reads text.
-func (p HostNameParser) Valid(text string) bool { _, err := p.Parse(text); return err == nil }
 
 // A Host is a host name, an IPv4 address or an IPv6 address. Its zero value is no host.
 type Host struct {
@@ -395,23 +328,28 @@ func HostOfAddr(a netip.Addr) (Host, error) {
 	return Host{addr: a}, nil
 }
 
-func scanHost(text string) (Host, refusal) {
-	if text != "" && (text[0] == '[' || strings.IndexByte(text, ':') >= 0) {
-		return scanHostV6(text)
+// scanHost reads a host. Where build is false it answers no name, but whether it is an IDN.
+func scanHost[T text](text T, build bool) (Host, bool, refusal) {
+	if len(text) != 0 && (text[0] == '[' || indexByte(text, ':') >= 0) {
+		h, r := scanHostV6(text)
+		return h, false, r
 	}
 	if v4, r := scanIPv4(text); r.reason == "" {
-		return Host{addr: netip.AddrFrom4(v4)}, refusal{}
-	} else if text != "" && onlyDigitsAndDots(text) {
-		return Host{}, refusal{ReasonNotIPv4, r.index}
+		return Host{addr: netip.AddrFrom4(v4)}, false, refusal{}
+	} else if len(text) != 0 && onlyDigitsAndDots(text) {
+		return Host{}, false, refusal{ReasonNotIPv4, r.index}
 	}
-	a, u, f := scanName(text, true)
+	a, u, idn, f := scanName(text, build)
 	if f.reason != "" {
-		return Host{}, f
+		return Host{}, false, f
 	}
-	return Host{name: HostName{strings.Clone(a), strings.Clone(u)}}, refusal{}
+	if !build {
+		return Host{}, idn, refusal{}
+	}
+	return Host{name: HostName{strings.Clone(a), strings.Clone(u)}}, idn, refusal{}
 }
 
-func onlyDigitsAndDots(s string) bool {
+func onlyDigitsAndDots[T text](s T) bool {
 	for i := 0; i < len(s); i++ {
 		if !isDigit(s[i]) && s[i] != '.' {
 			return false
@@ -420,15 +358,15 @@ func onlyDigitsAndDots(s string) bool {
 	return true
 }
 
-func scanHostV6(text string) (Host, refusal) {
-	if i := strings.IndexByte(text, '%'); i >= 0 {
+func scanHostV6[T text](text T) (Host, refusal) {
+	if i := indexByte(text, '%'); i >= 0 {
 		return Host{}, refusal{ReasonZoneIdentifier, i}
 	}
 	body, offset := text, 0
 	closed := -1
 	if text[0] == '[' {
 		offset = 1
-		closed = strings.IndexByte(text, ']')
+		closed = indexByte(text, ']')
 		if closed < 0 {
 			body = text[1:]
 		} else {
@@ -447,17 +385,3 @@ func scanHostV6(text string) (Host, refusal) {
 	}
 	return Host{addr: netip.AddrFrom16(o)}, refusal{}
 }
-
-// ParseHost reads a host: a text that begins "[" or holds ":" is an IPv6 address, bracketed or
-// bare; otherwise an IPv4 address; otherwise, where it is digits and dots, it is refused as no IPv4
-// address; otherwise a host name. A zone identifier is refused. It refuses with a *HostSyntaxError.
-func ParseHost(text string) (Host, error) {
-	h, f := scanHost(text)
-	if f.reason != "" {
-		return Host{}, &HostSyntaxError{f.reason, f.index}
-	}
-	return h, nil
-}
-
-// ValidHost reports whether text is a host.
-func ValidHost(text string) bool { _, f := scanHost(text); return f.reason == "" }
