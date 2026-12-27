@@ -18,6 +18,14 @@ var (
 	sinkUint   uint64
 )
 
+func valueIRI(text string) error {
+	_, err := internet.ParseIRIValue(internet.StandardIRI, text, func(string, int, int, int, int, string, int, int, int,
+		int) int {
+		return 0
+	})
+	return err
+}
+
 func valueName(text string) error {
 	_, err := internet.ParseHostNameValue(internet.StandardHostName, text, func(string, bool) int { return 0 })
 	return err
@@ -50,6 +58,10 @@ func TestNoReadAllocatesWhereItNeedNot(t *testing.T) {
 	mb, _ := internet.StandardMailbox.Parse("user.name@example.com")
 	no := false
 	noIDN, _ := internet.NewHostNameFormat(internet.HostNameOptions{AllowIDN: &no})
+	ref := []byte("HTTPS://user@example.org:8443/a/b?c=d#e")
+	schemes, _ := internet.NewIRIFormat(internet.IRIOptions{Schemes: []string{"http", "https"}})
+	ir, _ := internet.StandardIRI.Parse("https://example.org/a?b#c")
+	tp, _ := internet.StandardURITemplate.Parse("/u{/id}{?q}")
 	for name, tc := range map[string]struct {
 		call func()
 		want float64
@@ -97,18 +109,25 @@ func TestNoReadAllocatesWhereItNeedNot(t *testing.T) {
 		"Writable host name":           {func() { sinkValid = noIDN.Writable(hn) }, 0},
 		"host and port Append":         {func() { sinkOctets, sinkError = internet.StandardHostPort.Append(buf[:0], hp) }, 0},
 		"host and port AppendIPv6Bits": {func() { sinkOctets, sinkError = internet.StandardHostPort.AppendIPv6Bits(buf[:0], 0, 1, 80) }, 0},
+		"IRI ValidBytes":               {func() { sinkValid = internet.StandardIRI.ValidBytes(ref, 0, len(ref)) }, 0},
+		"IRI with schemes":             {func() { sinkValid = schemes.ValidBytes(ref, 0, len(ref)) }, 0},
+		"IRI value":                    {func() { sinkError = valueIRI("https://example.org/a?b#c") }, 0},
+		"IRI Append":                   {func() { sinkOctets, sinkError = internet.StandardIRI.Append(buf[:0], ir) }, 0},
+		"template Valid":               {func() { sinkValid = internet.StandardURITemplate.Valid("/u{/id}{?q}") }, 0},
+		"template ValidRange":          {func() { sinkValid = internet.StandardURITemplate.ValidRange("x/u{/id}", 1, 8) }, 0},
+		"template Append":              {func() { sinkOctets, sinkError = internet.StandardURITemplate.Append(buf[:0], tp) }, 0},
 		"mailbox Append":               {func() { sinkOctets, sinkError = internet.StandardMailbox.Append(buf[:0], mb) }, 0},
 		"Valid host name":              {func() { sinkValid = internet.StandardHostName.Valid(longName) }, 0},
 		"Valid host name, ASCII":       {func() { sinkValid = internet.StandardHostName.Valid("www.example.com") }, 0},
 		"a refused host name":          {func() { _, sinkError = internet.StandardHostName.Parse("-a") }, 1},
 		"Valid host and port":          {func() { sinkValid = internet.StandardHostPort.Valid("[::1]:80") }, 0},
 		"Valid mailbox":                {func() { sinkValid = internet.StandardMailbox.Valid(longMail) }, 0},
-		"Valid URI":                    {func() { sinkValid = internet.ValidURI(longURI) }, 0},
-		"Valid IRI":                    {func() { sinkValid = internet.ValidIRI("s://h\u00e9/p?q#f") }, 0},
-		"a refused URI":                {func() { _, sinkError = internet.ParseURI("s://h/p q") }, 1},
-		"a refusal of the length":      {func() { _, sinkError = internet.ParseURI(tooLong) }, 1},
-		"Valid template":               {func() { sinkValid = internet.ValidURITemplate("{/a*}{?b,c}{+d}{#e:3}") }, 0},
-		"a refused template":           {func() { _, sinkError = internet.ParseURITemplate("{a") }, 1},
+		"Valid URI":                    {func() { sinkValid = internet.StandardURI.Valid(longURI) }, 0},
+		"Valid IRI":                    {func() { sinkValid = internet.StandardIRI.Valid("s://h\u00e9/p?q#f") }, 0},
+		"a refused URI":                {func() { _, sinkError = internet.StandardURI.Parse("s://h/p q") }, 1},
+		"a refusal of the length":      {func() { _, sinkError = internet.StandardURI.Parse(tooLong) }, 1},
+		"Valid template":               {func() { sinkValid = internet.StandardURITemplate.Valid("{/a*}{?b,c}{+d}{#e:3}") }, 0},
+		"a refused template":           {func() { _, sinkError = internet.StandardURITemplate.Parse("{a") }, 1},
 	} {
 		if got := allocs(tc.call); got != tc.want {
 			t.Errorf("%s allocates %v times, want %v", name, got, tc.want)
@@ -120,7 +139,7 @@ func TestNoReadAllocatesWhereItNeedNot(t *testing.T) {
 // holds a copy of the slice alone.
 func TestKeptValueSizes(t *testing.T) {
 	text := strings.Repeat("a", 3000)
-	r, err := internet.ParseURI("s:" + text)
+	r, err := internet.StandardURI.Parse("s:" + text)
 	if err != nil {
 		t.Fatal(err)
 	}

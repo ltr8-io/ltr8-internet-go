@@ -42,19 +42,21 @@ func isLength(err error, constraint internet.Constraint) bool {
 // A text of the limit is not refused for its length, one over is, and one under is not: whatever
 // the units are, and whatever their octets.
 func TestLengthsCountCodePoints(t *testing.T) {
-	small := 4
-	large := 65536
+	small := int64(4)
+	large := int64(65536)
 	four := internet.IRIOptions{MinLength: &small, MaxLength: &small}
-	uriDefault := func(s string) error { _, err := internet.ParseURI(s); return err }
-	iriDefault := func(s string) error { _, err := internet.ParseIRI(s); return err }
-	tplDefault := func(s string) error { _, err := internet.ParseURITemplate(s); return err }
-	iriParser, _ := internet.NewIRIParser(four)
-	uriParser, _ := internet.NewURIParser(four)
-	iriUpper, _ := internet.NewIRIParser(internet.IRIOptions{MaxLength: &large})
-	tplParser, _ := internet.NewURITemplateParser(internet.URITemplateOptions{MinLength: &small, MaxLength: &small})
-	tplUpper, _ := internet.NewURITemplateParser(internet.URITemplateOptions{MaxLength: &large})
+	uriDefault := func(s string) error { _, err := internet.StandardURI.Parse(s); return err }
+	iriDefault := func(s string) error { _, err := internet.StandardIRI.Parse(s); return err }
+	tplDefault := func(s string) error { _, err := internet.StandardURITemplate.Parse(s); return err }
+	iriParser, _ := internet.NewIRIFormat(four)
+	uriFour := four
+	uriFour.Grammar = internet.GrammarURI
+	uriParser, _ := internet.NewIRIFormat(uriFour)
+	iriUpper, _ := internet.NewIRIFormat(internet.IRIOptions{MaxLength: &large})
+	tplParser, _ := internet.NewURITemplateFormat(internet.URITemplateOptions{MinLength: &small, MaxLength: &small})
+	tplUpper, _ := internet.NewURITemplateFormat(internet.URITemplateOptions{MaxLength: &large})
 	box, _ := internet.NewMailboxFormat(internet.MailboxOptions{AllowDotAtomDomain: true,
-		AllowInternationalized: true, MinLength: new(int64(small)), MaxLength: new(int64(small))})
+		AllowInternationalized: true, MinLength: &small, MaxLength: &small})
 	for _, u := range lengthUnits {
 		for _, c := range []struct {
 			name  string
@@ -64,8 +66,8 @@ func TestLengthsCountCodePoints(t *testing.T) {
 			{"ParseURI", 8192, uriDefault},
 			{"ParseIRI", 8192, iriDefault},
 			{"ParseURITemplate", 8192, tplDefault},
-			{"an IRI parser at its upper bound", 65536, func(s string) error { _, err := iriUpper.Parse(s); return err }},
-			{"a template parser at its upper bound", 65536, func(s string) error { _, err := tplUpper.Parse(s); return err }},
+			{"an IRI format at its upper bound", 65536, func(s string) error { _, err := iriUpper.Parse(s); return err }},
+			{"a template format at its upper bound", 65536, func(s string) error { _, err := tplUpper.Parse(s); return err }},
 		} {
 			for _, n := range []int{c.limit - 1, c.limit} {
 				if err := c.parse(strings.Repeat(u.unit, n)); isLength(err, internet.ConstraintMaxLength) {
@@ -84,11 +86,11 @@ func TestLengthsCountCodePoints(t *testing.T) {
 			parse func(string) error
 			valid func(string) bool
 		}{
-			{"IRI parser", func(n int) string { return strings.Repeat(u.unit, n) },
+			{"IRI format", func(n int) string { return strings.Repeat(u.unit, n) },
 				func(s string) error { _, err := iriParser.Parse(s); return err }, iriParser.Valid},
-			{"URI parser", func(n int) string { return strings.Repeat(u.unit, n) },
+			{"URI format", func(n int) string { return strings.Repeat(u.unit, n) },
 				func(s string) error { _, err := uriParser.Parse(s); return err }, uriParser.Valid},
-			{"template parser", func(n int) string { return strings.Repeat(u.unit, n) },
+			{"template format", func(n int) string { return strings.Repeat(u.unit, n) },
 				func(s string) error { _, err := tplParser.Parse(s); return err }, tplParser.Valid},
 			{"mailbox format", func(n int) string { return "a@" + strings.Repeat(u.unit, n-2) },
 				func(s string) error { _, err := box.Parse(s); return err }, box.Valid},
@@ -111,11 +113,11 @@ func TestLengthsCountCodePoints(t *testing.T) {
 	// A text that is read is read whole: the units that are characters are kept as they are.
 	for _, unit := range []string{"a", "é", "ࠀ", "\U00020000"} {
 		text := strings.Repeat(unit, 8192)
-		r, err := internet.ParseIRI(text)
+		r, err := internet.StandardIRI.Parse(text)
 		if err != nil || r.String() != text {
 			t.Errorf("8192 of %q: %v", unit, err)
 		}
-		if _, err := internet.ParseURITemplate(text); err != nil {
+		if _, err := internet.StandardURITemplate.Parse(text); err != nil {
 			t.Errorf("a template of 8192 of %q: %v", unit, err)
 		}
 	}
@@ -237,16 +239,17 @@ func TestEveryRefusalHoldsNothingOfTheText(t *testing.T) {
 		}
 		errs = append(errs, err)
 	}
-	three, no := 3, false
+	three, no := int64(3), false
+	uri := internet.GrammarURI
 	long := strings.Repeat(marker, 9000)
-	iri, _ := internet.NewIRIParser(internet.IRIOptions{MaxLength: &three})
-	min, _ := internet.NewIRIParser(internet.IRIOptions{MinLength: new(500)})
-	schemes, _ := internet.NewURIParser(internet.IRIOptions{Schemes: []string{"ftp"}})
-	noRel, _ := internet.NewURIParser(internet.IRIOptions{AllowRelative: &no})
-	noFrag, _ := internet.NewURIParser(internet.IRIOptions{AllowFragment: &no})
-	tpl, _ := internet.NewURITemplateParser(internet.URITemplateOptions{MaxLength: &three})
-	tplMin, _ := internet.NewURITemplateParser(internet.URITemplateOptions{MinLength: new(500)})
-	tplLevel, _ := internet.NewURITemplateParser(internet.URITemplateOptions{MaxLevel: new(1)})
+	iri, _ := internet.NewIRIFormat(internet.IRIOptions{MaxLength: &three})
+	min, _ := internet.NewIRIFormat(internet.IRIOptions{MinLength: new(int64(500))})
+	schemes, _ := internet.NewIRIFormat(internet.IRIOptions{Grammar: uri, Schemes: []string{"ftp"}})
+	noRel, _ := internet.NewIRIFormat(internet.IRIOptions{Grammar: uri, AllowRelative: &no})
+	noFrag, _ := internet.NewIRIFormat(internet.IRIOptions{Grammar: uri, AllowFragment: &no})
+	tpl, _ := internet.NewURITemplateFormat(internet.URITemplateOptions{MaxLength: &three})
+	tplMin, _ := internet.NewURITemplateFormat(internet.URITemplateOptions{MinLength: new(int64(500))})
+	tplLevel, _ := internet.NewURITemplateFormat(internet.URITemplateOptions{MaxLevel: new(1)})
 	box, _ := internet.NewMailboxFormat(internet.MailboxOptions{AllowDotAtomDomain: true, AllowInternationalized: true,
 		MaxLength: new(int64(10))})
 	boxMin, _ := internet.NewMailboxFormat(internet.MailboxOptions{AllowDotAtomDomain: true, MinLength: new(int64(500))})
@@ -264,11 +267,11 @@ func TestEveryRefusalHoldsNothingOfTheText(t *testing.T) {
 	add(e)
 	_, e = noFrag.Parse("http://h/#" + marker)
 	add(e)
-	_, e = internet.ParseURI(long)
+	_, e = internet.StandardURI.Parse(long)
 	add(e)
-	_, e = internet.ParseIRI(long)
+	_, e = internet.StandardIRI.Parse(long)
 	add(e)
-	_, e = internet.ParseIRI("http://u:" + marker + "@h/")
+	_, e = internet.StandardIRI.Parse("http://u:" + marker + "@h/")
 	add(e)
 	_, e = tpl.Parse(marker)
 	add(e)
@@ -276,7 +279,7 @@ func TestEveryRefusalHoldsNothingOfTheText(t *testing.T) {
 	add(e)
 	_, e = tplLevel.Parse("{a:3}" + marker)
 	add(e)
-	_, e = internet.ParseURITemplate(long)
+	_, e = internet.StandardURITemplate.Parse(long)
 	add(e)
 	_, e = box.Parse(marker + "@b")
 	add(e)
@@ -435,3 +438,65 @@ func TestMailboxWriteCountsCodePoints(t *testing.T) {
 }
 
 func intPtr(n int) *int { return &n }
+
+// The library's own refusal of a length holds the text's count in code points beside the bound, of
+// a read and of a write, and -1 beside a constraint that is no length. A character beyond U+FFFF is
+// one code point, two UTF-16 units and four octets, so the count tells them apart.
+func TestALengthRefusalHoldsTheCount(t *testing.T) {
+	astral := strings.Repeat("\U00020000", 8190)
+	ref, tpl := "/"+astral+"/", "/"+astral+"/"
+	wideIRI, _ := internet.NewIRIFormat(internet.IRIOptions{MaxLength: new(int64(65536))})
+	wideTpl, _ := internet.NewURITemplateFormat(internet.URITemplateOptions{MaxLength: new(int64(65536))})
+	r, _ := wideIRI.Parse(ref)
+	tv, _ := wideTpl.Parse(tpl)
+	type figures struct {
+		c            internet.Constraint
+		count, bound int64
+	}
+	of := func(err error) figures {
+		var i *internet.IRIConstraintError
+		var u *internet.URITemplateConstraintError
+		switch {
+		case errors.As(err, &i):
+			return figures{i.Constraint, i.Count, i.Bound}
+		case errors.As(err, &u):
+			return figures{u.Constraint, u.Count, u.Bound}
+		}
+		return figures{}
+	}
+	over := figures{internet.ConstraintMaxLength, 8193, 8192}
+	for name, tc := range map[string]struct {
+		call func() error
+		want figures
+	}{
+		"IRI read":       {func() error { _, err := internet.StandardIRI.Parse(ref + "a"); return err }, over},
+		"URI read":       {func() error { _, err := internet.StandardURI.ParseBytes([]byte(ref+"a"), 0, len(ref)+1); return err }, over},
+		"IRI write":      {func() error { _, err := internet.StandardIRI.Append(nil, r); return err }, figures{}},
+		"template read":  {func() error { _, err := internet.StandardURITemplate.Parse(tpl + "a"); return err }, over},
+		"template write": {func() error { _, err := internet.StandardURITemplate.Append(nil, tv); return err }, figures{}},
+		"IRI write, one over": {func() error {
+			long, _ := wideIRI.Parse(ref + "ab")
+			_, err := internet.StandardIRI.Append(nil, long)
+			return err
+		}, figures{internet.ConstraintMaxLength, 8194, 8192}},
+		"template write, one over": {func() error {
+			long, _ := wideTpl.Parse(tpl + "a")
+			_, err := internet.StandardURITemplate.Append(nil, long)
+			return err
+		}, over},
+		"IRI scheme": {func() error {
+			f, _ := internet.NewIRIFormat(internet.IRIOptions{Schemes: []string{"a"}})
+			_, err := f.Parse("b:")
+			return err
+		}, figures{internet.ConstraintSchemes, -1, -1}},
+		"template level": {func() error {
+			f, _ := internet.NewURITemplateFormat(internet.URITemplateOptions{MaxLevel: new(1)})
+			_, err := f.Parse("{+a}")
+			return err
+		}, figures{internet.ConstraintMaxLevel, -1, -1}},
+	} {
+		if got := of(tc.call()); got != tc.want {
+			t.Errorf("%s: %+v, want %+v", name, got, tc.want)
+		}
+	}
+}

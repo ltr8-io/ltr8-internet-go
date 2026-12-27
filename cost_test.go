@@ -172,9 +172,9 @@ func TestCostReport(t *testing.T) {
 		t.Skip("set LTR8_COST=1 to search for the dearest texts")
 	}
 	up := internet.UpperReferenceMaxLength
-	uri, _ := internet.NewURIParser(internet.IRIOptions{MaxLength: &up})
-	iri, _ := internet.NewIRIParser(internet.IRIOptions{MaxLength: &up})
-	tp, _ := internet.NewURITemplateParser(internet.URITemplateOptions{MaxLength: &up})
+	uri, _ := internet.NewIRIFormat(internet.IRIOptions{Grammar: internet.GrammarURI, MaxLength: new(int64(up))})
+	iri, _ := internet.NewIRIFormat(internet.IRIOptions{MaxLength: new(int64(up))})
+	tp, _ := internet.NewURITemplateFormat(internet.URITemplateOptions{MaxLength: new(int64(up))})
 	mx := internet.UpperMailboxMaxLength
 	mp, _ := internet.NewMailboxFormat(internet.MailboxOptions{AllowDotAtomDomain: true, AllowInternationalized: true,
 		MaxLength: new(int64(mx))})
@@ -249,7 +249,7 @@ func TestCostReport(t *testing.T) {
 	}
 	// The writer is not limited: an expansion is as long as its values make it.
 	big := strings.Repeat("\u00e9", 1<<20)
-	tpl, _ := internet.ParseURITemplate("{x}")
+	tpl, _ := internet.StandardURITemplate.Parse("{x}")
 	vars := map[string]internet.Value{"x": internet.StringValue(big)}
 	var before, after runtime.MemStats
 	runtime.GC()

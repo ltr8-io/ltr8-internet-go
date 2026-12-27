@@ -7,9 +7,10 @@ strictly, and holds a read to options and to a length.
 `scan.go`, `addr.go`, `punycode.go`, `idna.go`, `hostname.go`, `hostport.go`, `mailbox.go`,
 `reference.go` and `template.go` each read one family and answer a reason and an index, with no
 allocation on the way. `format.go` holds what every format shares, and `address.go`, `network.go`,
-`eui.go`, `hostformat.go`, `hostport.go` and `mailbox.go` the formats of addresses, networks, EUIs,
-host names, hosts, hosts and ports and mailboxes, each made of options and reading and writing one
-type. `reads.go` holds the fifteen reads of every format, of one pattern. `errors.go`
+`eui.go`, `hostformat.go`, `hostport.go`, `mailbox.go`, `reference.go` and `template.go` the
+formats of addresses, networks, EUIs, host names, hosts, hosts and ports, mailboxes, references and
+templates, each made of options and reading and writing one type. `reads.go` holds the reads of
+every format, of one pattern: fifteen, and ten of a template, which reads no octets. `errors.go`
 holds the refusals and `text.go` the text and JSON forms. `README.md` is the account a consumer
 reads.
 
@@ -137,14 +138,14 @@ Each is easy to break silently; the test that holds it is named.
   occurrence** (`TestEveryCodePointHasItsDerivedProperty`,
   `TestContextRulesApplyPerOccurrence`), and each of RFC 5893's six Bidi rules has a label that
   breaks it (`TestEachBidiRule`).
-- **Zero values are as documented, and equal options make equal parsers**
-  (`TestZeroValues`, `TestEqualParsers`).
+- **Zero values are as documented, and a format's accessors answer its options**
+  (`TestZeroValues`, `TestTheAccessorsAnswerTheOptions`).
 - **No refusal shows the text, and the message of every kind of error is held whole**
   (`TestNoRefusalShowsTheText`, `TestMessages`, `TestEveryKindOfMessageIsHeldWhole`). A host and
   port unwraps to the host's refusal, and `HOST_TOO_LONG` to `NAME_TOO_LONG` (`TestHostPortUnwraps`,
   `TestHostTooLongUnwrapsToNameTooLong`).
 - **The kinds of the surface are types of their own**, and the errors are pointers that wrap
-  nothing but a host and port's (`TestTheKindsOfTheSurface`). The options a parser answers are
+  nothing but a host and port's (`TestTheKindsOfTheSurface`). The options a format answers are
   copies, in order (`TestOptionsAreCopies`, `TestOptionsAreInOrderByAddressThenLength`).
 - **An octet that is no UTF-8 is a character no format admits** (`TestOctetsThatAreNoUTF8`).
 - **A text of two faults is refused for the first the reads find**: the literal of a host before
@@ -173,32 +174,34 @@ Each is easy to break silently; the test that holds it is named.
   and one over, for characters of one to four octets and for the subparts `E2 82`, `F0 9F 98` and
   `BF` (`TestLengthsCountCodePoints`, `TestUnmarshalTextCountsCodePoints`,
   `TestPunycodeCountsCodePoints`, `TestALabelsCharactersAreCodePoints`). A local part stays 64
-  octets (`TestALocalPartIsOctets`). A mailbox format's write counts the same, and a
-  refusal of a length holds the count, of a character beyond U+FFFF as one
-  (`TestMailboxWriteCountsCodePoints`), and a maximal subpart is one character wherever a
-  character is read, as in the reserved hyphens
-  (`TestTheReservedHyphensAreAtCharactersAndASubpartIsOne`). A length's message states the limit and
-  no field holds it.
+  octets (`TestALocalPartIsOctets`). A mailbox format's write counts the same, and a refusal of a
+  length holds the count, of a character beyond U+FFFF as one (`TestMailboxWriteCountsCodePoints`,
+  `TestALengthRefusalHoldsTheCount`), and a maximal subpart is one character wherever a character is
+  read, as in the reserved hyphens (`TestTheReservedHyphensAreAtCharactersAndASubpartIsOne`). A
+  length's message states the limit and no field holds it.
 - **Every path that refuses holds nothing of the text**, in no message, field, form that `fmt`
   or `encoding/json` shows, or cause (`TestEveryRefusalHoldsNothingOfTheText`).
-- **A format, a parser and a template are shared between goroutines** (`TestShared`, run with
+- **A format and a template are shared between goroutines** (`TestShared`, run with
   `-race`).
 - **A format reads, refuses and writes as the Go shape of the formats says**. A caller's refusal is
   handed the text, its range and an index from the text's start, and a write's the text it would
   write and never the value (`TestACallersRefusalIsHandedWhatItSays`,
-  `TestACallersRefusalOfAHostIsHandedWhatItSays`); a read of a string hands the very string, and one
-  of octets a string of its own (`TestARefusalIsHandedTheVeryText`). No quiet read, check or success
-  calls a refusal (`TestTheQuietReadsCallNoRefusal`, `TestTheQuietReadsOfAHostCallNoRefusal`), a
-  refusal that answers nil panics (`TestARefusalThatAnswersNilPanics`), and so does the zero format
+  `TestACallersRefusalOfAHostIsHandedWhatItSays`,
+  `TestACallersRefusalOfAReferenceIsHandedWhatItSays`); a read of a string hands the very string,
+  and one of octets a string of its own (`TestARefusalIsHandedTheVeryText`). No quiet read, check or
+  success calls a refusal (`TestTheQuietReadsCallNoRefusal`,
+  `TestTheQuietReadsOfAHostCallNoRefusal`, `TestTheQuietReadsOfAReferenceCallNoRefusal`), a refusal
+  that answers nil panics (`TestARefusalThatAnswersNilPanics`), and so does the zero format
   (`TestTheZeroFormatPanics`). Options that no format holds are an `*OptionError` and no format
   (`TestOptionsThatNoFormatHolds`), and the accessors make the format again
   (`TestTheAccessorsMakeTheFormatAgain`). What a format writes it reads back, what it would refuse
   of that text the write refuses alike, a refused write leaves the destination as it was, and a
-  value of no text is a `*TextError` (`TestTheWriteRule`, `TestTheWriteRuleOfAHost`); the parts
-  write as the value does, and the value function hands them (`TestThePartsWriteAsTheValue`). Every
-  read of every format runs every case of its family, a range of a padded text and octets among them
-  (`TestHub`). A caller binds a type to one read and one write by their signatures alone (`tie/`,
-  `TestAFieldBindsByShape`, `TestACallersTypeBindsThroughTheValueFunction`).
+  value of no text is a `*TextError` (`TestTheWriteRule`, `TestTheWriteRuleOfAHost`,
+  `TestTheWriteRuleOfAReference`); the parts write as the value does, and the value function hands
+  them (`TestThePartsWriteAsTheValue`). Every read of every format runs every case of its family, a
+  range of a padded text and octets among them (`TestHub`). A caller binds a type to one read and
+  one write by their signatures alone (`tie/`, `TestAFieldBindsByShape`,
+  `TestACallersTypeBindsThroughTheValueFunction`).
 - **JSON and text forms** are as the README says (`TestJSON`, `TestJSONV2`).
 - **The README's lengths are the constants** (`TestReadmeLengths`).
 - **The dearest texts are searched for, not guessed**: no name tried allocates or takes more per

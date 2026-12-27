@@ -2,8 +2,6 @@ package internet
 
 import (
 	"errors"
-
-	units "ltr8.io/unicode-units"
 )
 
 // ErrNoText is what a MarshalText or an UnmarshalText answers for a type that has no text form: a
@@ -79,13 +77,10 @@ func (h *HostPort) UnmarshalText(text []byte) error {
 // MarshalText is the reference as written. The zero IRI is the empty reference, and writes empty.
 func (r IRI) MarshalText() ([]byte, error) { return []byte(r.text), nil }
 
-// UnmarshalText reads an IRI reference, as ParseIRI does, which reads every URI reference too. It
-// changes nothing where it refuses.
+// UnmarshalText reads an IRI reference, as [StandardIRI] does, which reads every URI reference
+// too. It changes nothing where it refuses.
 func (r *IRI) UnmarshalText(text []byte) error {
-	if units.LongerThanCodePointsBytes(text, DefaultReferenceMaxLength) {
-		return &IRIConstraintError{ConstraintMaxLength, DefaultReferenceMaxLength}
-	}
-	v, err := IRIParser{iri: true}.read(string(text), true)
+	v, err := StandardIRI.ParseBytes(text, 0, len(text))
 	if err != nil {
 		return err
 	}
@@ -115,12 +110,10 @@ func (m *Mailbox) UnmarshalText(text []byte) error {
 // empty.
 func (t URITemplate) MarshalText() ([]byte, error) { return []byte(t.text), nil }
 
-// UnmarshalText reads a template, as ParseURITemplate does. It changes nothing where it refuses.
+// UnmarshalText reads a template, as [StandardURITemplate] does. It changes nothing where it
+// refuses.
 func (t *URITemplate) UnmarshalText(text []byte) error {
-	if units.LongerThanCodePointsBytes(text, DefaultTemplateMaxLength) {
-		return &URITemplateConstraintError{ConstraintMaxLength, DefaultTemplateMaxLength}
-	}
-	v, err := URITemplateParser{}.read(string(text))
+	v, err := parseURITemplate(StandardURITemplate, text, 0, len(text))
 	if err != nil {
 		return err
 	}
@@ -129,18 +122,6 @@ func (t *URITemplate) UnmarshalText(text []byte) error {
 }
 
 // A type that has no text form answers ErrNoText, so that encoding/json does not write it as {}.
-
-// MarshalText answers ErrNoText.
-func (IRIParser) MarshalText() ([]byte, error) { return nil, ErrNoText }
-
-// UnmarshalText answers ErrNoText.
-func (*IRIParser) UnmarshalText([]byte) error { return ErrNoText }
-
-// MarshalText answers ErrNoText.
-func (URITemplateParser) MarshalText() ([]byte, error) { return nil, ErrNoText }
-
-// UnmarshalText answers ErrNoText.
-func (*URITemplateParser) UnmarshalText([]byte) error { return ErrNoText }
 
 // MarshalText answers ErrNoText.
 func (Value) MarshalText() ([]byte, error) { return nil, ErrNoText }

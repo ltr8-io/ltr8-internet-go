@@ -20,7 +20,7 @@ func TestJSON(t *testing.T) {
 		Box  internet.Mailbox
 		Tpl  internet.URITemplate
 	}
-	in := `{"Name":"b\u00fccher.example","Host":"[::1]","Port":"[::1]:80","Ref":"a://b/c?d#e","Box":"a@b.example","Tpl":"{a,b}"}`
+	in := `{"Name":"b\u00fccher.example","Host":"[::1]","Port":"[::1]:80","Ref":"a://b/c\u00e9?d#e","Box":"a@b.example","Tpl":"{a,b}"}`
 	var d doc
 	if err := json.Unmarshal([]byte(in), &d); err != nil {
 		t.Fatal(err)
@@ -32,7 +32,7 @@ func TestJSON(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := `{"Name":"b` + "\u00fc" + `cher.example","Host":"::1","Port":"[::1]:80","Ref":"a://b/c?d#e",` +
+	want := `{"Name":"b` + "\u00fc" + `cher.example","Host":"::1","Port":"[::1]:80","Ref":"a://b/c` + "\u00e9" + `?d#e",` +
 		`"Box":"a@b.example","Tpl":"{a,b}"}`
 	if string(out) != want {
 		t.Errorf("%s", out)
@@ -53,7 +53,7 @@ func TestJSON(t *testing.T) {
 		t.Errorf("%v", err)
 	}
 	// null leaves the value as it was, under encoding/json.
-	r2, _ := internet.ParseIRI("a:b")
+	r2, _ := internet.StandardIRI.Parse("a:b")
 	if err := json.Unmarshal([]byte(`null`), &r2); err != nil || r2.String() != "a:b" {
 		t.Errorf("%v %q", err, r2.String())
 	}
@@ -61,8 +61,8 @@ func TestJSON(t *testing.T) {
 	if _, err := json.Marshal(internet.Value{}); err == nil {
 		t.Error("a Value was written as JSON")
 	}
-	if err := json.Unmarshal([]byte(`"x"`), &internet.IRIParser{}); err == nil {
-		t.Error("a parser was read from JSON")
+	if err := json.Unmarshal([]byte(`"x"`), &internet.Value{}); err == nil {
+		t.Error("a Value was read from JSON")
 	}
 	// The zero value of a type with no value is refused.
 	if _, err := json.Marshal(internet.HostName{}); err == nil {

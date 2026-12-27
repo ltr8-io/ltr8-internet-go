@@ -197,9 +197,9 @@ func compare(text string) error {
 		}
 	}
 	for _, iri := range []bool{false, true} {
-		parse, valid := internet.ParseURI, internet.ValidURI
+		parse, valid := internet.StandardURI.Parse, internet.StandardURI.Valid
 		if iri {
-			parse, valid = internet.ParseIRI, internet.ValidIRI
+			parse, valid = internet.StandardIRI.Parse, internet.StandardIRI.Valid
 		}
 		r, err := parse(text)
 		if (err == nil) != valid(text) {
@@ -214,8 +214,8 @@ func compare(text string) error {
 			}
 		}
 	}
-	t, err := internet.ParseURITemplate(text)
-	if (err == nil) != internet.ValidURITemplate(text) {
+	t, err := internet.StandardURITemplate.Parse(text)
+	if (err == nil) != internet.StandardURITemplate.Valid(text) {
 		return errors.New("template valid and the read disagree")
 	}
 	if err == nil {
@@ -254,7 +254,7 @@ func FuzzRead(f *testing.F) {
 				t.Fatalf("%q: %v", text, err)
 			}
 		}
-		max := int(n)
+		max := int64(n)
 		var o internet.IRIOptions
 		if set&1 != 0 {
 			o.MaxLength = &max
@@ -265,7 +265,10 @@ func FuzzRead(f *testing.F) {
 		if set&4 != 0 {
 			o.AllowRelative = new(false)
 		}
-		p, err := internet.NewIRIParser(o)
+		if set&8 != 0 {
+			o.Grammar = internet.GrammarURI
+		}
+		p, err := internet.NewIRIFormat(o)
 		if err != nil {
 			return
 		}
@@ -274,9 +277,17 @@ func FuzzRead(f *testing.F) {
 			t.Fatalf("%q: Valid and Parse disagree under %+v", text, o)
 		}
 		if err == nil {
-			if _, bad := p.Violation(r); bad {
-				t.Fatalf("%q: read and violates %+v", text, o)
+			if out, werr := p.Append(nil, r); werr != nil || string(out) != text {
+				t.Fatalf("%q: read, and written %q, %v under %+v", text, out, werr, o)
 			}
+		}
+		if err := formsAgree[internet.IRI](p, text, func(err error) int {
+			if e, ok := err.(*internet.IRISyntaxError); ok {
+				return e.Index
+			}
+			return -1
+		}); err != nil {
+			t.Fatalf("%q: %v under %+v", text, err, o)
 		}
 		pre := []netip.Prefix{netip.MustParsePrefix("10.0.0.0/8")}
 		ap, _ := internet.NewIPv4AddressFormat(internet.IPv4AddressOptions{Within: pre})

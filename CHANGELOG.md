@@ -48,6 +48,25 @@ every port; its patch is this port's own.
   `AllowInternationalized` are `bool`, false where unset as they were, and its `MinLength` and
   `MaxLength` `*int64`. `HostOptions` is new. `UnmarshalText` of each value reads as its standard
   format does, which is as the function it named did.
+- **Formats replace the parsers of references and templates.** `IRIFormat`, made by
+  `NewIRIFormat`, reads under its `Grammar`, `GrammarIRI` until `GrammarURI` is given, and
+  `StandardIRI` and `StandardURI` are the two of no other option. `URITemplateFormat`, made by
+  `NewURITemplateFormat`, with `StandardURITemplate`, reads a string or a range of one, and no
+  octets. Each writes the text a value holds, where its read admits it. `ParseIRIValue` hands a
+  caller's function the reference's text and where its parts stand, and `ParseURITemplateValue`
+  the template's text and level. A reference's refusal has `Length` and a `Constraint` handed where
+  the scheme ends; a template's has `Length` and a `Bound` of its level.
+- **Removed**, with the parsers they were: `ParseURI`, `ParseIRI`, `ValidURI`, `ValidIRI`,
+  `IRIParser`, `NewURIParser`, `NewIRIParser`, `ParseURITemplate`, `ValidURITemplate`,
+  `URITemplateParser` and `NewURITemplateParser`, and `ConstraintNotAValue`, which no read gives.
+  `IRIOptions` and `URITemplateOptions` are the formats' options now: their `MinLength` and
+  `MaxLength` are `*int64`, `IRIOptions` has `Grammar`, and each has the refusals.
+  `AllowRelative`, `AllowFragment` and `MaxLevel` are as they were.
+- **A reference's and a template's refusal of a length holds the count.**
+  `IRIConstraintError.Bound` and `URITemplateConstraintError.Bound` are `int64`, and `Count`, new
+  in each, is the text's length in code points, -1 where the constraint is no length. A format's
+  refusal of a length counts the text whole once it is refused; `UnmarshalText` reads as the
+  standard format does.
 - **A mailbox's refusal of a length holds the count.** `MailboxConstraintError.Bound` is an
   `int64`, and `Count`, new, is the text's length in code points, -1 where the constraint is no
   length. The message is as it was. A format's refusal counts the text whole, once it is refused;

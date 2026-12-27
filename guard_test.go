@@ -55,18 +55,24 @@ func readableText(t *testing.T, n, readable int) string {
 func TestNoTextThatTheLengthRefusesIsRead(t *testing.T) {
 	debug.SetPanicOnFault(true)
 	t.Cleanup(func() { debug.SetPanicOnFault(false) })
-	small, large := 100, 65536
-	p1, _ := internet.NewURIParser(internet.IRIOptions{MaxLength: &small})
-	p2, _ := internet.NewIRIParser(internet.IRIOptions{MaxLength: &large})
-	tp, _ := internet.NewURITemplateParser(internet.URITemplateOptions{MaxLength: &small})
+	small, large := int64(100), int64(65536)
+	p1, _ := internet.NewIRIFormat(internet.IRIOptions{Grammar: internet.GrammarURI, MaxLength: &small})
+	p2, _ := internet.NewIRIFormat(internet.IRIOptions{MaxLength: &large})
+	tp, _ := internet.NewURITemplateFormat(internet.URITemplateOptions{MaxLength: &small})
 	mp, _ := internet.NewMailboxFormat(internet.MailboxOptions{AllowDotAtomDomain: true})
 	// A format's refusal of a length counts the whole text, to hold the count; its quiet read and
 	// its check read nothing past the judgement.
-	quiet := func(s string) error {
-		if _, ok := mp.TryParse(s); ok {
+	quiet := func(ok bool) error {
+		if ok {
 			return nil
 		}
 		return errSame
+	}
+	iriQuiet := func(f *internet.IRIFormat) func(string) error {
+		return func(s string) error { _, ok := f.TryParse(s); return quiet(ok) }
+	}
+	tplQuiet := func(f *internet.URITemplateFormat) func(string) error {
+		return func(s string) error { _, ok := f.TryParse(s); return quiet(ok) }
 	}
 	for _, tc := range []struct {
 		name  string
@@ -74,14 +80,15 @@ func TestNoTextThatTheLengthRefusesIsRead(t *testing.T) {
 		parse func(string) error
 		valid func(string) bool
 	}{
-		{"ParseURI", 32769, func(s string) error { _, err := internet.ParseURI(s); return err }, internet.ValidURI},
-		{"ParseIRI", 32769, func(s string) error { _, err := internet.ParseIRI(s); return err }, internet.ValidIRI},
-		{"ParseURITemplate", 32769, func(s string) error { _, err := internet.ParseURITemplate(s); return err }, internet.ValidURITemplate},
-		{"URI parser, a maximum", 401, func(s string) error { _, err := p1.Parse(s); return err }, p1.Valid},
-		{"IRI parser, the upper bound", 262145, func(s string) error { _, err := p2.Parse(s); return err }, p2.Valid},
-		{"template parser, a maximum", 401, func(s string) error { _, err := tp.Parse(s); return err }, tp.Valid},
-		{"mailbox format, dot-atom", 4097, quiet, mp.Valid},
-		{"mailbox format, dot-atom, far", 100000, quiet, mp.Valid},
+		{"StandardURI", 32769, iriQuiet(internet.StandardURI), internet.StandardURI.Valid},
+		{"StandardIRI", 32769, iriQuiet(internet.StandardIRI), internet.StandardIRI.Valid},
+		{"StandardURITemplate", 32769, tplQuiet(internet.StandardURITemplate), internet.StandardURITemplate.Valid},
+		{"URI format, a maximum", 401, iriQuiet(p1), p1.Valid},
+		{"IRI format, the upper bound", 262145, iriQuiet(p2), p2.Valid},
+		{"template format, a maximum", 401, tplQuiet(tp), tp.Valid},
+		{"mailbox format, dot-atom", 4097, func(s string) error { _, ok := mp.TryParse(s); return quiet(ok) }, mp.Valid},
+		{"mailbox format, dot-atom, far", 100000, func(s string) error { _, ok := mp.TryParse(s); return quiet(ok) },
+			mp.Valid},
 	} {
 		text := guardedText(t, tc.n)
 		if err := tc.parse(text); err == nil {
@@ -100,13 +107,11 @@ func TestAnOverlongTextIsReadNoFurtherThanItsMaximum(t *testing.T) {
 	t.Cleanup(func() { debug.SetPanicOnFault(false) })
 	page := syscall.Getpagesize()
 	large := 65536
-	p, _ := internet.NewIRIParser(internet.IRIOptions{MaxLength: &large})
+	p, _ := internet.NewIRIFormat(internet.IRIOptions{MaxLength: new(int64(large))})
 	readable := (large + 1 + page - 1) / page * page
 	text := readableText(t, 200000, readable)
-	if _, err := p.Parse(text); err == nil {
+	if _, ok := p.TryParse(text); ok {
 		t.Error("a text of more than the maximum was read")
-	} else if c, ok := err.(*internet.IRIConstraintError); !ok || c.Constraint != internet.ConstraintMaxLength {
-		t.Errorf("refused as %v, not by MaxLength", err)
 	}
 	if p.Valid(text) {
 		t.Error("Valid admitted a text over its length")
@@ -209,5 +214,13 @@ func TestAReadValueHoldsNoneOfTheText(t *testing.T) {
 	h, err := internet.StandardHost.ParseRange(big, from+21, from+28)
 	if name, _ := h.Name(); err != nil || inside(name.ASCII()) || inside(name.Unicode()) {
 		t.Errorf("a host holds the text it was read from: %v", err)
+	}
+	r, err := internet.StandardIRI.ParseRange(big, from, from+16)
+	if err != nil || inside(r.String()) {
+		t.Errorf("a reference holds the text it was read from: %v", err)
+	}
+	tpl, err := internet.StandardURITemplate.ParseRange(big, from-100, from+4)
+	if err != nil || inside(tpl.String()) {
+		t.Errorf("a template holds the text it was read from: %v", err)
 	}
 }

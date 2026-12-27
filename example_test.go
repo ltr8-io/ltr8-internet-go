@@ -34,8 +34,8 @@ func ExampleHostPortFormat_Parse() {
 	// [::1]:8080 8080 <nil>
 }
 
-func ExampleParseURITemplate() {
-	t, err := internet.ParseURITemplate("/users{/id}{?q,page}")
+func ExampleURITemplateFormat_Parse() {
+	t, err := internet.StandardURITemplate.Parse("/users{/id}{?q,page}")
 	fmt.Println(t.Level(), t.Variables(), err)
 	out, _ := t.ExpandMap(map[string]internet.Value{
 		"id": internet.StringValue("a b"), "q": internet.ListValue("x", "y"), "page": internet.StringValue("2"),
@@ -46,8 +46,8 @@ func ExampleParseURITemplate() {
 	// /users/a%20b?q=x,y&page=2
 }
 
-func ExampleParseIRI() {
-	r, err := internet.ParseIRI("https://user@example.org:8443/a/b?c#d")
+func ExampleIRIFormat_Parse() {
+	r, err := internet.StandardIRI.Parse("https://user@example.org:8443/a/b?c#d")
 	scheme, _ := r.Scheme()
 	host, _ := r.Host()
 	port, _ := r.Port()

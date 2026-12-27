@@ -105,7 +105,6 @@ const (
 	ConstraintAllowNoPort   Constraint = "ALLOW_NO_PORT"
 	ConstraintMinPort       Constraint = "MIN_PORT"
 	ConstraintMaxPort       Constraint = "MAX_PORT"
-	ConstraintNotAValue     Constraint = "VALUE"
 )
 
 // refusal is what a read finds: the reason, and the byte where the text goes wrong, or -1.
@@ -344,12 +343,17 @@ type IRIConstraintError struct {
 	// Bound is the MinLength or the MaxLength that the text was held to, in code points, and -1 for
 	// every other constraint. It is the option's figure and nothing of the text. A caller that
 	// builds the error sets Bound, since Go's zero value is 0, and -1 means none.
-	Bound int
+	Bound int64
+
+	// Count is the text's length in code points, each ill-formed subpart of UTF-8 as one, where
+	// the text was refused for its length, and -1 for every other constraint: of a write, the text
+	// it would have written. It is a figure and nothing of the text.
+	Count int64
 }
 
 // Error names the constraint, and for a length the figure in code points.
 func (e *IRIConstraintError) Error() string {
-	return lengthMessage("internet: reference", e.Constraint, int64(e.Bound))
+	return lengthMessage("internet: reference", e.Constraint, e.Bound)
 }
 
 // A MailboxConstraintError is the refusal of a mailbox for its length, which MinLength or
@@ -380,12 +384,17 @@ type URITemplateConstraintError struct {
 	// Bound is the MinLength or the MaxLength that the text was held to, in code points, and -1 for
 	// every other constraint. It is the option's figure and nothing of the text. A caller that
 	// builds the error sets Bound, since Go's zero value is 0, and -1 means none.
-	Bound int
+	Bound int64
+
+	// Count is the text's length in code points, each ill-formed subpart of UTF-8 as one, where
+	// the text was refused for its length, and -1 for every other constraint: of a write, the text
+	// it would have written. It is a figure and nothing of the text.
+	Count int64
 }
 
 // Error names the constraint, and for a length the figure in code points.
 func (e *URITemplateConstraintError) Error() string {
-	return lengthMessage("internet: URI Template", e.Constraint, int64(e.Bound))
+	return lengthMessage("internet: URI Template", e.Constraint, e.Bound)
 }
 
 // A HostPortConstraintError is the refusal of a host and port by an option.
@@ -396,7 +405,7 @@ func (e *HostPortConstraintError) Error() string {
 	return constraintMessage("internet: host and port", e.Constraint)
 }
 
-// An OptionError is the refusal of options that no parser can be made of. Option names the first
+// An OptionError is the refusal of options that no format can be made of. Option names the first
 // that admits nothing or is out of range, in the order of the struct's fields. Its message holds no
 // value.
 type OptionError struct {

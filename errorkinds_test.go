@@ -32,7 +32,7 @@ func TestRefusalsAreParserErrorsAndHaveBounds(t *testing.T) {
 		t.Errorf("a host and port refusal is no HostPortParserError: %v", err)
 	}
 	var ir internet.IRIParserError
-	_, err = internet.ParseIRI("a b")
+	_, err = internet.StandardIRI.Parse("a b")
 	if !errors.As(err, &ir) {
 		t.Errorf("a reference refusal is no IRIParserError: %v", err)
 	}
@@ -42,31 +42,30 @@ func TestRefusalsAreParserErrorsAndHaveBounds(t *testing.T) {
 		t.Errorf("a mailbox refusal is no MailboxParserError: %v", err)
 	}
 	var tp internet.URITemplateParserError
-	_, err = internet.ParseURITemplate("{")
+	_, err = internet.StandardURITemplate.Parse("{")
 	if !errors.As(err, &tp) {
 		t.Errorf("a template refusal is no URITemplateParserError: %v", err)
 	}
 	// An expansion's refusal and an option's are none of them.
-	_, err = internet.NewIRIParser(internet.IRIOptions{MinLength: new(-1)})
+	_, err = internet.NewIRIFormat(internet.IRIOptions{MinLength: new(int64(-1))})
 	if errors.As(err, &ir) {
 		t.Errorf("an OptionError is an IRIParserError: %v", err)
 	}
 
-	three := 3
-	iri, _ := internet.NewIRIParser(internet.IRIOptions{MaxLength: &three})
+	iri, _ := internet.NewIRIFormat(internet.IRIOptions{MaxLength: new(int64(3))})
 	_, err = iri.Parse("http://a")
 	var ic *internet.IRIConstraintError
-	if !errors.As(err, &ic) || ic.Bound < 0 {
+	if !errors.As(err, &ic) || ic.Bound != 3 || ic.Count != 8 {
 		t.Errorf("a length refusal states no bound: %v", err)
 	}
 	long := strings.Repeat("a", 8193)
-	_, err = internet.ParseURI("http://x/" + long)
-	if !errors.As(err, &ic) || ic.Constraint != internet.ConstraintMaxLength || ic.Bound != 8192 {
+	_, err = internet.StandardURI.Parse("http://x/" + long)
+	if !errors.As(err, &ic) || ic.Constraint != internet.ConstraintMaxLength || ic.Bound != 8192 || ic.Count != 8202 {
 		t.Errorf("the default length: %#v", err)
 	}
-	schemes, _ := internet.NewIRIParser(internet.IRIOptions{Schemes: []string{"ftp"}})
+	schemes, _ := internet.NewIRIFormat(internet.IRIOptions{Schemes: []string{"ftp"}})
 	_, err = schemes.Parse("http://a")
-	if !errors.As(err, &ic) || ic.Constraint != internet.ConstraintSchemes || ic.Bound != -1 {
+	if !errors.As(err, &ic) || ic.Constraint != internet.ConstraintSchemes || ic.Bound != -1 || ic.Count != -1 {
 		t.Errorf("a scheme refusal: %#v", err)
 	}
 }
@@ -93,8 +92,7 @@ func TestPunycodeLimitIsALimitError(t *testing.T) {
 
 // A Bound of 0 is a figure and -1 is none.
 func TestABoundOfZeroIsAFigure(t *testing.T) {
-	zero := 0
-	p, err := internet.NewIRIParser(internet.IRIOptions{MaxLength: &zero})
+	p, err := internet.NewIRIFormat(internet.IRIOptions{MaxLength: new(int64(0))})
 	if err != nil {
 		t.Fatal(err)
 	}
