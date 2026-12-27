@@ -202,7 +202,8 @@ Each is easy to break silently; the test that holds it is named.
   range of a padded text and octets among them (`TestHub`). A caller binds a type to one read and
   one write by their signatures alone (`tie/`, `TestAFieldBindsByShape`,
   `TestACallersTypeBindsThroughTheValueFunction`).
-- **JSON and text forms** are as the README says (`TestJSON`, `TestJSONV2`).
+- **JSON and text forms** are as the README says (`TestJSON`, `TestJSONV2`), and `MarshalText` is
+  the standard format's write (`TestMarshalTextIsTheStandardWrite`).
 - **The README's lengths are the constants** (`TestReadmeLengths`).
 - **The dearest texts are searched for, not guessed**: no name tried allocates or takes more per
   octet than the ceilings, and a host name has no maximum length, so the README says what a name

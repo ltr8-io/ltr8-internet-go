@@ -129,8 +129,12 @@ empty text. A zero `Value` is the empty string, which is defined.
 
 ### Text and JSON
 
-A value that holds a text implements `MarshalText` and `UnmarshalText`, which changes nothing where
-it refuses. What it reads to differs by type. A reference and a template are read to the default
+A value that holds a text implements `MarshalText` and `UnmarshalText`. `MarshalText` is the
+standard format's write, `StandardIRI.Append(nil, r)` and its kin: a value read under wider options
+that the standard format would refuse in its text is refused with the standard format's error, as
+`UnmarshalText` would refuse the text, and the zero value of a type that is no value answers
+`ErrZero`. `UnmarshalText` reads as the standard format does, and changes nothing where it refuses.
+What it reads to differs by type. A reference and a template are read to the default
 length, which is judged before the text is copied. A host name, a host, a host and port and a
 mailbox have no total length by default, so the text is copied once, to a `string`, and read as long
 as it is, and a refusal keeps nothing: a mailbox of 10,485,763 octets was refused with

@@ -48,6 +48,10 @@ every port; its patch is this port's own.
   `AllowInternationalized` are `bool`, false where unset as they were, and its `MinLength` and
   `MaxLength` `*int64`. `HostOptions` is new. `UnmarshalText` of each value reads as its standard
   format does, which is as the function it named did.
+- **A mailbox's refusal of a length holds the count.** `MailboxConstraintError.Bound` is an
+  `int64`, and `Count`, new, is the text's length in code points, -1 where the constraint is no
+  length. The message is as it was. A format's refusal counts the text whole, once it is refused;
+  its quiet read and its check read no further than before.
 - **Formats replace the parsers of references and templates.** `IRIFormat`, made by
   `NewIRIFormat`, reads under its `Grammar`, `GrammarIRI` until `GrammarURI` is given, and
   `StandardIRI` and `StandardURI` are the two of no other option. `URITemplateFormat`, made by
@@ -67,10 +71,12 @@ every port; its patch is this port's own.
   in each, is the text's length in code points, -1 where the constraint is no length. A format's
   refusal of a length counts the text whole once it is refused; `UnmarshalText` reads as the
   standard format does.
-- **A mailbox's refusal of a length holds the count.** `MailboxConstraintError.Bound` is an
-  `int64`, and `Count`, new, is the text's length in code points, -1 where the constraint is no
-  length. The message is as it was. A format's refusal counts the text whole, once it is refused;
-  its quiet read and its check read no further than before.
+- **`MarshalText` is the standard format's write.** It refuses what `UnmarshalText` would refuse in
+  its text, where 1.0.0 wrote it: a reference or a template of more than 8,192 code points, read
+  under a raised `MaxLength`, and a mailbox that RFC 5321's mailbox does not hold, read under
+  `AllowDotAtomDomain` or `AllowInternationalized`. The error is the standard format's. A host
+  name, a host and a host and port are written as before, and a zero value of a type that is no
+  value still answers `ErrZero`.
 
 ## 1.0.0 - 2026-12-17
 
