@@ -20,7 +20,7 @@ func init() {
 			err := json.Unmarshal(c.value, &s)
 			return s, err
 		},
-		write: func(v any) (string, error) { return internet.EncodePunycode(v.(string)) },
-		shape: func(v any) any { return v },
+		writes: []func(v any) (string, error){func(v any) (string, error) { return internet.EncodePunycode(v.(string)) }},
+		shape:  func(v any) any { return v },
 	})
 }

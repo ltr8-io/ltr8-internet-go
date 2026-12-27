@@ -22,10 +22,10 @@ func BenchmarkRead(b *testing.B) {
 			}
 		})
 	}
-	bench("IPv4", "192.168.100.200", true, internet.ValidIPv4)
-	bench("IPv6", "2001:db8:85a3::8a2e:370:7334", true, internet.ValidIPv6)
+	bench("IPv4", "192.168.100.200", true, internet.StandardIPv4Address.Valid)
+	bench("IPv6", "2001:db8:85a3::8a2e:370:7334", true, internet.StandardIPv6Address.Valid)
 	bench("IPv4 network", "10.20.0.0/16", true, internet.ValidIPv4Network)
-	bench("EUI-64", "00-1B-63-FF-FE-84-45-E6", true, internet.ValidEUI64)
+	bench("EUI-64", "00-1B-63-FF-FE-84-45-E6", true, internet.StandardEUI64.Valid)
 	bench("host name, ASCII", "www.subdomain.example.com", true, internet.ValidHostName)
 	bench("host name, U-label", "www.b\u00fccher.example.com", true, internet.ValidHostName)
 	bench("host name, A-label", "www.xn--bcher-kva.example.com", true, internet.ValidHostName)

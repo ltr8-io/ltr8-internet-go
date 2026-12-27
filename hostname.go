@@ -20,7 +20,7 @@ const (
 
 // labelFault judges one label, which is the span of text from start. It answers the label's A-label
 // and U-label forms.
-type judged struct{ ascii, unicode string }
+type labelForms struct{ ascii, unicode string }
 
 func isMark(r rune) bool { return unicode.In(r, unicode.Mn, unicode.Mc, unicode.Me) }
 
@@ -68,9 +68,10 @@ func indexIf(whole bool, label string, n int) int {
 	return i
 }
 
-func judgeLabel(label string, start int) (judged, refusal) {
-	// A label of ASCII is as many characters as octets. Another is judged by ltr8-unicode-units,
-	// which counts each ill-formed subpart of UTF-8 as one and settles most labels by their size.
+func judgeLabel(label string, start int) (labelForms, refusal) {
+	// A label of ASCII is as many characters as octets. Another is labelForms by
+	// ltr8-unicode-units, which counts each ill-formed subpart of UTF-8 as one and settles most
+	// labels by their size.
 	beyond := false
 	for i := 0; i < len(label); i++ {
 		if label[i] >= 0x80 {
@@ -80,51 +81,51 @@ func judgeLabel(label string, start int) (judged, refusal) {
 	}
 	if beyond && units.LongerThanCodePoints(label, maxULabelChars) ||
 		!beyond && len(label) > maxLabelOctets {
-		return judged{}, refusal{ReasonLabelTooLong, start}
+		return labelForms{}, refusal{ReasonLabelTooLong, start}
 	}
 	if !beyond {
 		if strings.HasPrefix(label, "xn--") {
 			points, f := decodePunycode(label[4:])
 			if f.reason != "" {
-				return judged{}, refusal{ReasonNotAnALabel, start}
+				return labelForms{}, refusal{ReasonNotAnALabel, start}
 			}
 			ascii := true
 			for _, r := range points {
 				ascii = ascii && r < 0x80
 			}
 			if ascii {
-				return judged{}, refusal{ReasonNotAnALabel, start}
+				return labelForms{}, refusal{ReasonNotAnALabel, start}
 			}
 			u := string(points)
 			if f := uLabelFault(u, start, false); f.reason != "" {
-				return judged{}, f
+				return labelForms{}, f
 			}
-			return judged{label, u}, refusal{}
+			return labelForms{label, u}, refusal{}
 		}
 		for i := 0; i < len(label); i++ {
 			if !isLDH(label[i]) {
-				return judged{}, refusal{ReasonLabelCharacter, start + i}
+				return labelForms{}, refusal{ReasonLabelCharacter, start + i}
 			}
 		}
 		if label[0] == '-' {
-			return judged{}, refusal{ReasonLabelHyphen, start}
+			return labelForms{}, refusal{ReasonLabelHyphen, start}
 		}
 		if label[len(label)-1] == '-' {
-			return judged{}, refusal{ReasonLabelHyphen, start + len(label) - 1}
+			return labelForms{}, refusal{ReasonLabelHyphen, start + len(label) - 1}
 		}
 		if len(label) >= 4 && label[2] == '-' && label[3] == '-' {
-			return judged{}, refusal{ReasonReservedHyphens, start + 2}
+			return labelForms{}, refusal{ReasonReservedHyphens, start + 2}
 		}
-		return judged{label, label}, refusal{}
+		return labelForms{label, label}, refusal{}
 	}
 	if f := uLabelFault(label, start, true); f.reason != "" {
-		return judged{}, f
+		return labelForms{}, f
 	}
 	puny, f := encodePunycode(runesOf(label))
 	if f.reason != "" || len("xn--")+len(puny) > maxLabelOctets {
-		return judged{}, refusal{ReasonLabelTooLong, start}
+		return labelForms{}, refusal{ReasonLabelTooLong, start}
 	}
-	return judged{"xn--" + puny, label}, refusal{}
+	return labelForms{"xn--" + puny, label}, refusal{}
 }
 
 func lowerASCII(s string) string {
@@ -161,7 +162,7 @@ func scanName(text string, build bool) (ascii, uni string, f refusal) {
 	rtl := false
 	size := -1
 	// A label of ASCII that is no A-label is its own two forms, and is not kept. The rest are kept
-	// as they were judged, so that no label is judged twice.
+	// as they were labelForms, so that no label is labelForms twice.
 	var kept []keptLabel
 	for start := 0; start <= len(text); {
 		end := strings.IndexByte(text[start:], '.')
@@ -224,7 +225,7 @@ func scanName(text string, build bool) (ascii, uni string, f refusal) {
 		} else {
 			end += start
 		}
-		j := judged{text[start:end], text[start:end]}
+		j := labelForms{text[start:end], text[start:end]}
 		if k < len(kept) && kept[k].start == start {
 			j = kept[k].j
 			k++
@@ -243,7 +244,7 @@ func scanName(text string, build bool) (ascii, uni string, f refusal) {
 // keptLabel is a label that is not its own two forms, and where it stands.
 type keptLabel struct {
 	start, end int
-	j          judged
+	j          labelForms
 }
 
 func firstRune(s string) (rune, int) {
@@ -273,8 +274,8 @@ func (n HostName) IsZero() bool { return n.ascii == "" }
 // ParseHostName reads a host name. ASCII letters are folded to lower case first, and nothing else
 // is mapped: UTS #46 is not applied. A label of ASCII is letters, digits and hyphens, an A-label
 // where it begins "xn--"; a label beyond ASCII is a U-label of RFC 5892's code points. It refuses
-// with a *HostSyntaxError. The name is judged by the Unicode of the Go that builds the program, and
-// by ltr8-unicode-identifier's answers.
+// with a *HostSyntaxError. The name is labelForms by the Unicode of the Go that builds the program,
+// and by ltr8-unicode-identifier's answers.
 func ParseHostName(text string) (HostName, error) {
 	a, u, f := scanName(text, true)
 	if f.reason != "" {

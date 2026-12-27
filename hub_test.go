@@ -26,12 +26,11 @@ type impl struct {
 	readers func(c suiteCase) (rs []reader, optionsRefused bool, err error)
 	// value makes the library's value from a case's value member, for a write.
 	value func(c suiteCase) (any, error)
-	// write writes a value read or made.
-	write func(v any) (string, error)
+	// writes are the writers of a value read or made: the format's, of the greatest bounds, and
+	// the value's own where the port keeps one. Each writes the case's written text.
+	writes []func(v any) (string, error)
 	// shape renders a value read as the case's accepted shape.
 	shape func(v any) any
-	// judge asks the parser's judgement of a value; the parser is the first that readers made.
-	judge func(rs []reader, v any) (constraint string, bad bool)
 	// syntax and constraint are the types of the two refusals, and limit of a limit, nil where the
 	// format has none.
 	syntax, constraint, limit reflect.Type
@@ -44,9 +43,19 @@ type reader struct {
 	valid func(text string) bool // nil where the library has none
 	// parser is true where the reader was made from the case's options.
 	parser bool
-	// violation reads the text with the plain read and asks the parser's judgement of the value.
-	// asked is false where the constraint is on the text, which has no value to judge.
+	// violation reads the text with the standard format's read and asks the write of the case's
+	// format, which refuses the value for the constraint the read refuses its text for. asked is
+	// false where the constraint is on the text, which has no value to judge.
 	violation func(text string) (constraint string, bad bool, asked bool)
+	// offset is where the case's text begins in the text the reader reads, which an index of a
+	// refusal counts from.
+	offset int
+	// quiet is the quiet form of the read, which answers false exactly where the read refuses.
+	quiet func(text string) (any, bool)
+	// asText marks a read of the text as given, whose value is the text.
+	asText bool
+	// format is the format whose read this is, which writes the value it reads, or nil.
+	format any
 }
 
 var impls = map[string]impl{}
@@ -101,15 +110,17 @@ func ask(c suiteCase) error {
 		if err != nil {
 			return fmt.Errorf("making the value: %w", err)
 		}
-		written, err := im.write(v)
-		if c.reason != "" {
-			if err == nil {
-				return fmt.Errorf("the writer wrote %q for a value it refuses", written)
+		for i, write := range im.writes {
+			written, err := write(v)
+			if c.reason != "" {
+				if err == nil {
+					return fmt.Errorf("writer %d wrote %q for a value it refuses", i, written)
+				}
+				continue
 			}
-			return nil
-		}
-		if err != nil || written != *c.written {
-			return fmt.Errorf("written %q, %v, want %q", written, err, *c.written)
+			if err != nil || written != *c.written {
+				return fmt.Errorf("writer %d: written %q, %v, want %q", i, written, err, *c.written)
+			}
 		}
 		return nil
 	}
@@ -123,6 +134,15 @@ func ask(c suiteCase) error {
 
 func judgeRead(c suiteCase, im impl, rs []reader, r reader) error {
 	v, err := r.read(c.text)
+	if r.quiet != nil {
+		q, ok := r.quiet(c.text)
+		if ok != (err == nil) {
+			return fmt.Errorf("the quiet read answers %v where the read answers %v", ok, err)
+		}
+		if ok && !reflect.DeepEqual(q, v) {
+			return fmt.Errorf("the quiet read answers %v where the read answers %v", q, v)
+		}
+	}
 	if r.valid != nil {
 		want := c.accepted != nil
 		if got := r.valid(c.text); got != want {
@@ -142,6 +162,9 @@ func judgeRead(c suiteCase, im impl, rs []reader, r reader) error {
 			return fmt.Errorf("refused with %T, want %v: %v", err, want, err)
 		}
 		reason, index, _, _ := asFields(err)
+		if index >= 0 {
+			index -= r.offset
+		}
 		if reason != c.reason || index != c.index {
 			return fmt.Errorf("refused %s at %d, want %s at %d", reason, index, c.reason, c.index)
 		}
@@ -166,6 +189,12 @@ func judgeRead(c suiteCase, im impl, rs []reader, r reader) error {
 		if err != nil {
 			return fmt.Errorf("refused: %v", err)
 		}
+		if r.asText {
+			if v != c.text {
+				return fmt.Errorf("the text read is %q, want the text given", v)
+			}
+			return nil
+		}
 		if string(c.accepted) != "true" && string(c.accepted) != "false" {
 			var want any
 			if e := json.Unmarshal(c.accepted, &want); e != nil {
@@ -176,14 +205,22 @@ func judgeRead(c suiteCase, im impl, rs []reader, r reader) error {
 			}
 		}
 		if c.written != nil {
-			got, err := im.write(v)
-			if err != nil || got != *c.written {
-				return fmt.Errorf("written %q, %v, want %q", got, err, *c.written)
+			for i, write := range im.writes {
+				got, err := write(v)
+				if err != nil || got != *c.written {
+					return fmt.Errorf("writer %d: written %q, %v, want %q", i, got, err, *c.written)
+				}
 			}
 		}
-		if im.judge != nil && r.parser {
-			if k, bad := im.judge(rs, v); bad {
-				return fmt.Errorf("the parser's judgement of its own value is %s", k)
+		if r.format != nil {
+			if err := writeRule(r.format, v); err != nil {
+				return err
+			}
+			if c.written != nil {
+				out, err := method(r.format, "Append", []byte(nil), v)
+				if e := asError(err); e != nil || string(out.([]byte)) != *c.written {
+					return fmt.Errorf("the format wrote %q, %v, want %q", out, e, *c.written)
+				}
 			}
 		}
 	}

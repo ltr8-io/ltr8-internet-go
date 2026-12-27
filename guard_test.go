@@ -3,6 +3,7 @@
 package internet_test
 
 import (
+	"net/netip"
 	"runtime/debug"
 	"syscall"
 	"testing"
@@ -99,5 +100,80 @@ func TestAnOverlongTextIsReadNoFurtherThanItsMaximum(t *testing.T) {
 	}
 	if p.Valid(text) {
 		t.Error("Valid admitted a text over its length")
+	}
+}
+
+// sameText is a read refusal that keeps where the text it is handed lies.
+type sameText struct{ data *byte }
+
+func (s *sameText) Syntax(text string, _, _ int, _ *internet.IPv6AddressFormat, _ internet.Reason, _ int) error {
+	s.data = unsafe.StringData(text)
+	return errSame
+}
+
+func (s *sameText) Constraint(text string, _, _ int, _ *internet.IPv6AddressFormat, _ internet.Constraint) error {
+	s.data = unsafe.StringData(text)
+	return errSame
+}
+
+// sameWrite is a write refusal that keeps where the text it is handed lies.
+type sameWrite struct{ data *byte }
+
+func (s *sameWrite) Syntax(text string, _ *internet.IPv6AddressFormat, _ internet.Reason, _ int) error {
+	s.data = unsafe.StringData(text)
+	return errSame
+}
+
+func (s *sameWrite) Constraint(text string, _ *internet.IPv6AddressFormat, _ internet.Constraint) error {
+	s.data = unsafe.StringData(text)
+	return errSame
+}
+
+func (s *sameWrite) Unwritable(*internet.IPv6AddressFormat, internet.TextReason) error {
+	return errSame
+}
+
+var errSame = errSameText("refused")
+
+type errSameText string
+
+func (e errSameText) Error() string { return string(e) }
+
+// A read's refusal is handed the very string the read was given, the same bytes in memory and no
+// copy, by each read of a string, whole or a range; a read of a []byte hands a string of its own.
+// A write of a text hands the caller's own string.
+func TestARefusalIsHandedTheVeryText(t *testing.T) {
+	read, write := &sameText{}, &sameWrite{}
+	f, err := internet.NewIPv6AddressFormat(internet.IPv6AddressOptions{
+		Excluding: []netip.Prefix{netip.MustParsePrefix("2001:db8::/32")}, ReadRefusal: read, WriteRefusal: write})
+	if err != nil {
+		t.Fatal(err)
+	}
+	given := "xx1::2::3yy"
+	excluded := "2001:db8::1"
+	for name, call := range map[string]func() (string, error){
+		"Parse":       func() (string, error) { _, err := f.Parse(given); return given, err },
+		"ParseRange":  func() (string, error) { _, err := f.ParseRange(given, 2, 9); return given, err },
+		"ParseString": func() (string, error) { _, err := f.ParseStringRange(given, 2, 9); return given, err },
+		"Constraint":  func() (string, error) { _, err := f.Parse(excluded); return excluded, err },
+		"value function": func() (string, error) {
+			_, err := internet.ParseIPv6AddressValueRange(f, given, 2, 9, func(h, l uint64) uint64 { return h })
+			return given, err
+		},
+	} {
+		read.data = nil
+		text, err := call()
+		if err != errSame || read.data != unsafe.StringData(text) {
+			t.Errorf("%s: %v, handed another string", name, err)
+		}
+	}
+	octets := []byte(given)
+	read.data = nil
+	if _, err := f.ParseBytes(octets, 2, 9); err != errSame || read.data == nil || read.data == &octets[0] {
+		t.Error("ParseBytes hands the array's own memory, or nothing")
+	}
+	text := "1::2::3"
+	if _, err := f.AppendString(nil, text); err != errSame || write.data != unsafe.StringData(text) {
+		t.Error("AppendString hands another string")
 	}
 }

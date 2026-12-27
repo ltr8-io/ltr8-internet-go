@@ -93,6 +93,6 @@ func init() {
 			}
 			return func() (string, error) { return t.ExpandMap(vars) }, nil
 		},
-		write: func(v any) (string, error) { return v.(func() (string, error))() },
+		writes: []func(v any) (string, error){func(v any) (string, error) { return v.(func() (string, error))() }},
 	})
 }

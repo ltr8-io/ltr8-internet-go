@@ -12,14 +12,15 @@ import (
 	internet "ltr8.io/internet"
 )
 
-func prefixes(raw json.RawMessage, parse func(string) (netip.Prefix, error)) ([]netip.Prefix, error) {
+func prefixes(raw json.RawMessage, _ func(string) (netip.Prefix, error)) ([]netip.Prefix, error) {
 	var texts []string
 	if err := json.Unmarshal(raw, &texts); err != nil {
 		return nil, err
 	}
 	out := []netip.Prefix{}
 	for _, t := range texts {
-		p, err := parse(t)
+		var p netip.Prefix
+		var err error
 		if strings.Contains(t, ":") {
 			p, err = internet.ParseIPv6Network(t)
 		} else {
@@ -48,6 +49,18 @@ func optInt(c suiteCase, key string) (*int, error) {
 	return &n, nil
 }
 
+func optInt64(c suiteCase, key string) (*int64, error) {
+	raw, ok := c.options[key]
+	if !ok {
+		return nil, nil
+	}
+	var wide int64
+	if err := json.Unmarshal(raw, &wide); err != nil {
+		return nil, err
+	}
+	return &wide, nil
+}
+
 func optBool(c suiteCase, key string) (*bool, error) {
 	raw, ok := c.options[key]
 	if !ok {
@@ -60,102 +73,123 @@ func optBool(c suiteCase, key string) (*bool, error) {
 	return &b, nil
 }
 
+// constraintOfWrite is the constraint that a write refused, or none.
+func constraintOfWrite(err error) (string, bool) {
+	_, _, constraint, _ := asFields(err)
+	return constraint, err != nil
+}
+
+func hexOctets(text string) []byte {
+	var b []byte
+	for i := 0; i+1 < len(text); i += 2 {
+		var x byte
+		fmt.Sscanf(text[i:i+2], "%02x", &x)
+		b = append(b, x)
+	}
+	return b
+}
+
 func init() {
 	for _, v6 := range []bool{false, true} {
-		v6 := v6
 		name := map[bool]string{false: "ipv4", true: "ipv6"}[v6]
-		parseNet := internet.ParseIPv4Network
-		plain := internet.ParseIPv4
-		valid := internet.ValidIPv4
-		if v6 {
-			parseNet, plain, valid = internet.ParseIPv6Network, internet.ParseIPv6, internet.ValidIPv6
-		}
-		syntax := reflect.TypeOf((*internet.AddressSyntaxError)(nil))
 		register(name, impl{
-			syntax: syntax, constraint: reflect.TypeOf((*internet.AddressConstraintError)(nil)),
+			syntax: reflect.TypeOf((*internet.AddressSyntaxError)(nil)), constraint: reflect.TypeOf((*internet.AddressConstraintError)(nil)),
 			readers: func(c suiteCase) ([]reader, bool, error) {
-				if len(c.options) == 0 {
-					p4, _ := internet.NewIPv4Parser(internet.AddressOptions{})
-					p6, _ := internet.NewIPv6Parser(internet.AddressOptions{})
-					rs := []reader{{name: "plain", read: func(s string) (any, error) { return plain(s) }, valid: valid}}
-					if v6 {
-						rs = append(rs, reader{name: "parser", read: func(s string) (any, error) { return p6.Parse(s) }, valid: p6.Valid})
-					} else {
-						rs = append(rs, reader{name: "parser", read: func(s string) (any, error) { return p4.Parse(s) }, valid: p4.Valid})
-					}
-					return rs, false, nil
-				}
-				var o internet.AddressOptions
+				var within, excluding []netip.Prefix
 				var err error
 				if raw, ok := c.options["within"]; ok {
-					if o.Within, err = prefixes(raw, parseNet); err != nil {
+					if within, err = prefixes(raw, nil); err != nil {
 						return nil, false, err
 					}
 				}
 				if raw, ok := c.options["excluding"]; ok {
-					if o.Excluding, err = prefixes(raw, parseNet); err != nil {
+					if excluding, err = prefixes(raw, nil); err != nil {
 						return nil, false, err
 					}
 				}
+				parsed := len(c.options) > 0
 				if v6 {
-					p, err := internet.NewIPv6Parser(o)
-					if err != nil {
+					f := internet.StandardIPv6Address
+					if parsed {
+						if f, err = internet.NewIPv6AddressFormat(internet.IPv6AddressOptions{Within: within, Excluding: excluding}); err != nil {
+							return nil, true, nil
+						}
+					}
+					rs := formatReaders(f, parsed, func(s string) (any, error) {
+						return internet.ParseIPv6AddressValue(f, s, func(high, low uint64) netip.Addr { return addrOf6(high, low) })
+					})
+					rs[0].violation = func(s string) (string, bool, bool) {
+						a, err := internet.StandardIPv6Address.Parse(s)
+						_, werr := f.Append(nil, a)
+						k, bad := constraintOfWrite(werr)
+						return k, bad, err == nil
+					}
+					return rs, false, nil
+				}
+				f := internet.StandardIPv4Address
+				if parsed {
+					if f, err = internet.NewIPv4AddressFormat(internet.IPv4AddressOptions{Within: within, Excluding: excluding}); err != nil {
 						return nil, true, nil
 					}
-					return []reader{{name: "parser", parser: true, read: func(s string) (any, error) { return p.Parse(s) },
-						valid: p.Valid, violation: func(s string) (string, bool, bool) {
-							a, err := internet.ParseIPv6(s)
-							k, bad := p.Violation(a)
-							return string(k), bad, err == nil
-						}}}, false, nil
 				}
-				p, err := internet.NewIPv4Parser(o)
-				if err != nil {
-					return nil, true, nil
+				rs := formatReaders(f, parsed, func(s string) (any, error) {
+					return internet.ParseIPv4AddressValue(f, s, func(bits uint32) netip.Addr { return addrOf4(bits) })
+				})
+				rs[0].violation = func(s string) (string, bool, bool) {
+					a, err := internet.StandardIPv4Address.Parse(s)
+					_, werr := f.Append(nil, a)
+					k, bad := constraintOfWrite(werr)
+					return k, bad, err == nil
 				}
-				return []reader{{name: "parser", parser: true, read: func(s string) (any, error) { return p.Parse(s) },
-					valid: p.Valid, violation: func(s string) (string, bool, bool) {
-						a, err := internet.ParseIPv4(s)
-						k, bad := p.Violation(a)
-						return string(k), bad, err == nil
-					}}}, false, nil
+				return rs, false, nil
 			},
 			value: func(c suiteCase) (any, error) {
 				var octets string
 				if err := json.Unmarshal(c.value, &octets); err != nil {
 					return nil, err
 				}
-				var b []byte
-				for i := 0; i+1 < len(octets); i += 2 {
-					var x byte
-					fmt.Sscanf(octets[i:i+2], "%02x", &x)
-					b = append(b, x)
-				}
-				a, ok := netip.AddrFromSlice(b)
+				a, ok := netip.AddrFromSlice(hexOctets(octets))
 				if !ok {
 					return nil, errors.New("no address")
 				}
 				return a, nil
 			},
-			write: func(v any) (string, error) { return internet.AddrText(v.(netip.Addr)) },
+			writes: []func(v any) (string, error){
+				func(v any) (string, error) { return internet.AddrText(v.(netip.Addr)) },
+				func(v any) (string, error) {
+					a := v.(netip.Addr)
+					if a.Is4() {
+						b, err := internet.StandardIPv4Address.Append(nil, a)
+						return string(b), err
+					}
+					b, err := internet.StandardIPv6Address.Append(nil, a)
+					return string(b), err
+				},
+			},
 			shape: func(v any) any { return hexOf(v.(netip.Addr).AsSlice()) },
 		})
 	}
-	for _, v6 := range []bool{false, true} {
-		v6 := v6
-		for _, name := range []string{"cidr4", "cidr6", "cidr4-network", "cidr6-network"} {
-			if strings.HasSuffix(name, "6") != v6 && strings.HasSuffix(name, "6-network") != v6 && strings.HasSuffix(name, "4-network") == v6 {
-				continue
-			}
-		}
-	}
 	for _, name := range []string{"cidr4", "cidr6", "cidr4-network", "cidr6-network"} {
-		name := name
 		v6 := strings.Contains(name, "6")
 		zeroBits := strings.HasSuffix(name, "-network")
 		parseNet, valid := internet.ParseIPv4Network, internet.ValidIPv4Network
 		if v6 {
 			parseNet, valid = internet.ParseIPv6Network, internet.ValidIPv6Network
+		}
+		writes := []func(v any) (string, error){
+			func(v any) (string, error) { return internet.NetworkText(v.(netip.Prefix)) },
+		}
+		if zeroBits {
+			writes = append(writes, func(v any) (string, error) {
+				var b []byte
+				var err error
+				if v6 {
+					b, err = internet.StandardIPv6Network.Append(nil, v.(netip.Prefix))
+				} else {
+					b, err = internet.StandardIPv4Network.Append(nil, v.(netip.Prefix))
+				}
+				return string(b), err
+			})
 		}
 		register(name, impl{
 			syntax:     reflect.TypeOf((*internet.NetworkSyntaxError)(nil)),
@@ -164,46 +198,66 @@ func init() {
 				if !zeroBits {
 					return []reader{{name: "plain", read: func(s string) (any, error) { return parseNet(s) }, valid: valid}}, false, nil
 				}
-				var o internet.NetworkOptions
+				var minPrefix, maxPrefix *int64
+				var within, excluding []netip.Prefix
 				var err error
-				if o.MinPrefix, err = optInt(c, "min_prefix"); err != nil {
+				if minPrefix, err = optInt64(c, "min_prefix"); err != nil {
 					return nil, false, err
 				}
-				if o.MaxPrefix, err = optInt(c, "max_prefix"); err != nil {
+				if maxPrefix, err = optInt64(c, "max_prefix"); err != nil {
 					return nil, false, err
 				}
 				if raw, ok := c.options["within"]; ok {
-					if o.Within, err = prefixes(raw, parseNet); err != nil {
+					if within, err = prefixes(raw, nil); err != nil {
 						return nil, false, err
 					}
 				}
 				if raw, ok := c.options["excluding"]; ok {
-					if o.Excluding, err = prefixes(raw, parseNet); err != nil {
+					if excluding, err = prefixes(raw, nil); err != nil {
 						return nil, false, err
 					}
 				}
+				parsed := len(c.options) > 0
 				if v6 {
-					p, err := internet.NewIPv6NetworkParser(o)
-					if err != nil {
+					f := internet.StandardIPv6Network
+					if parsed {
+						if f, err = internet.NewIPv6NetworkFormat(internet.IPv6NetworkOptions{MinPrefix: minPrefix,
+							MaxPrefix: maxPrefix, Within: within, Excluding: excluding}); err != nil {
+							return nil, true, nil
+						}
+					}
+					rs := formatReaders(f, parsed, func(s string) (any, error) {
+						return internet.ParseIPv6NetworkValue(f, s, func(high, low uint64, n int) netip.Prefix {
+							return netip.PrefixFrom(addrOf6(high, low), n)
+						})
+					})
+					rs[0].violation = func(s string) (string, bool, bool) {
+						n, err := internet.ParseIPv6Network(s)
+						_, werr := f.Append(nil, n)
+						k, bad := constraintOfWrite(werr)
+						return k, bad, err == nil
+					}
+					return rs, false, nil
+				}
+				f := internet.StandardIPv4Network
+				if parsed {
+					if f, err = internet.NewIPv4NetworkFormat(internet.IPv4NetworkOptions{MinPrefix: minPrefix,
+						MaxPrefix: maxPrefix, Within: within, Excluding: excluding}); err != nil {
 						return nil, true, nil
 					}
-					return []reader{{name: "parser", parser: true, read: func(s string) (any, error) { return p.Parse(s) }, valid: p.Valid,
-						violation: func(s string) (string, bool, bool) {
-							n, err := internet.ParseIPv6Network(s)
-							k, bad := p.Violation(n)
-							return string(k), bad, err == nil
-						}}}, false, nil
 				}
-				p, err := internet.NewIPv4NetworkParser(o)
-				if err != nil {
-					return nil, true, nil
+				rs := formatReaders(f, parsed, func(s string) (any, error) {
+					return internet.ParseIPv4NetworkValue(f, s, func(bits uint32, n int) netip.Prefix {
+						return netip.PrefixFrom(addrOf4(bits), n)
+					})
+				})
+				rs[0].violation = func(s string) (string, bool, bool) {
+					n, err := internet.ParseIPv4Network(s)
+					_, werr := f.Append(nil, n)
+					k, bad := constraintOfWrite(werr)
+					return k, bad, err == nil
 				}
-				return []reader{{name: "parser", parser: true, read: func(s string) (any, error) { return p.Parse(s) }, valid: p.Valid,
-					violation: func(s string) (string, bool, bool) {
-						n, err := internet.ParseIPv4Network(s)
-						k, bad := p.Violation(n)
-						return string(k), bad, err == nil
-					}}}, false, nil
+				return rs, false, nil
 			},
 			value: func(c suiteCase) (any, error) {
 				var v struct {
@@ -213,19 +267,13 @@ func init() {
 				if err := json.Unmarshal(c.value, &v); err != nil {
 					return nil, err
 				}
-				var b []byte
-				for i := 0; i+1 < len(v.Address); i += 2 {
-					var x byte
-					fmt.Sscanf(v.Address[i:i+2], "%02x", &x)
-					b = append(b, x)
-				}
-				a, ok := netip.AddrFromSlice(b)
+				a, ok := netip.AddrFromSlice(hexOctets(v.Address))
 				if !ok {
 					return nil, errors.New("no address")
 				}
 				return netip.PrefixFrom(a, v.PrefixLength), nil
 			},
-			write: func(v any) (string, error) { return internet.NetworkText(v.(netip.Prefix)) },
+			writes: writes,
 			shape: func(v any) any {
 				p := v.(netip.Prefix)
 				return map[string]any{"address": hexOf(p.Addr().AsSlice()), "prefix_length": float64(p.Bits())}
@@ -233,37 +281,46 @@ func init() {
 		})
 	}
 	for _, name := range []string{"eui48", "eui64"} {
-		name := name
+		f := internet.StandardEUI
+		if name == "eui64" {
+			f = internet.StandardEUI64
+		}
 		register(name, impl{
 			syntax:     reflect.TypeOf((*internet.EUISyntaxError)(nil)),
 			constraint: reflect.TypeOf((*internet.EUISyntaxError)(nil)),
 			readers: func(c suiteCase) ([]reader, bool, error) {
-				if name == "eui48" {
-					return []reader{{name: "plain", read: func(s string) (any, error) { o, err := internet.ParseEUI48(s); return o[:], err }, valid: internet.ValidEUI48}}, false, nil
-				}
-				return []reader{{name: "plain", read: func(s string) (any, error) { o, err := internet.ParseEUI64(s); return o[:], err }, valid: internet.ValidEUI64}}, false, nil
+				return formatReaders(f, false, func(s string) (any, error) {
+					return internet.ParseEUIValue(f, s, func(eui uint64) []byte {
+						b, _ := f.AppendUint64(nil, eui)
+						o, _ := f.Parse(string(b))
+						return o
+					})
+				}), false, nil
 			},
 			value: func(c suiteCase) (any, error) {
 				var octets string
 				if err := json.Unmarshal(c.value, &octets); err != nil {
 					return nil, err
 				}
-				var b []byte
-				for i := 0; i+1 < len(octets); i += 2 {
-					var x byte
-					fmt.Sscanf(octets[i:i+2], "%02x", &x)
-					b = append(b, x)
-				}
-				return b, nil
+				return hexOctets(octets), nil
 			},
-			write: func(v any) (string, error) {
-				b := v.([]byte)
-				if len(b) == 6 {
-					return internet.EUI48Text([6]byte(b)), nil
-				}
-				return internet.EUI64Text([8]byte(b)), nil
-			},
+			writes: []func(v any) (string, error){func(v any) (string, error) {
+				b, err := f.Append(nil, v.([]byte))
+				return string(b), err
+			}},
 			shape: func(v any) any { return hexOf(v.([]byte)) },
 		})
 	}
+}
+
+func addrOf4(bits uint32) netip.Addr {
+	return netip.AddrFrom4([4]byte{byte(bits >> 24), byte(bits >> 16), byte(bits >> 8), byte(bits)})
+}
+
+func addrOf6(high, low uint64) netip.Addr {
+	var o [16]byte
+	for i := range 8 {
+		o[i], o[8+i] = byte(high>>(56-8*i)), byte(low>>(56-8*i))
+	}
+	return netip.AddrFrom16(o)
 }

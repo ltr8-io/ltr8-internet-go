@@ -133,13 +133,13 @@ func TestOptionsAreCopies(t *testing.T) {
 	if got := p.Options().Schemes; !reflect.DeepEqual(got, []string{"http", "https"}) {
 		t.Errorf("%q", got)
 	}
-	a, err := internet.NewIPv4Parser(internet.AddressOptions{Within: []netip.Prefix{netip.MustParsePrefix("10.0.0.0/8")}})
+	a, err := internet.NewIPv4AddressFormat(internet.IPv4AddressOptions{Within: []netip.Prefix{netip.MustParsePrefix("10.0.0.0/8")}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	ao := a.Options()
-	ao.Within[0] = netip.MustParsePrefix("11.0.0.0/8")
-	if got := a.Options().Within[0]; got != netip.MustParsePrefix("10.0.0.0/8") {
+	ao, _ := a.Within()
+	ao[0] = netip.MustParsePrefix("11.0.0.0/8")
+	if got, _ := a.Within(); got[0] != netip.MustParsePrefix("10.0.0.0/8") {
 		t.Errorf("%v", got)
 	}
 }
@@ -147,11 +147,11 @@ func TestOptionsAreCopies(t *testing.T) {
 // The options of a parser are a set, in order: by address, and for one address by its length.
 func TestOptionsAreInOrderByAddressThenLength(t *testing.T) {
 	short, long, other := netip.MustParsePrefix("10.0.0.0/8"), netip.MustParsePrefix("10.0.0.0/16"), netip.MustParsePrefix("9.0.0.0/8")
-	p, err := internet.NewIPv4Parser(internet.AddressOptions{Within: []netip.Prefix{long, short, other, short}})
+	p, err := internet.NewIPv4AddressFormat(internet.IPv4AddressOptions{Within: []netip.Prefix{long, short, other, short}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got, want := p.Options().Within, []netip.Prefix{other, short, long}; !reflect.DeepEqual(got, want) {
+	if got, want := first(p.Within()), []netip.Prefix{other, short, long}; !reflect.DeepEqual(got, want) {
 		t.Errorf("%v, want %v", got, want)
 	}
 }
@@ -242,7 +242,7 @@ func TestAnEmbeddedQuadAfterAHexLetter(t *testing.T) {
 		"::300.1.1.1":  "internet: address: OCTET_ABOVE_255 at byte 5",
 		"::01.2.3.4":   "internet: address: LEADING_ZERO at byte 4",
 	} {
-		if _, err := internet.ParseIPv6(text); err == nil || err.Error() != want {
+		if _, err := internet.StandardIPv6Address.Parse(text); err == nil || err.Error() != want {
 			t.Errorf("%q: %v, want %q", text, err, want)
 		}
 	}
@@ -293,7 +293,7 @@ func TestTheKindsOfTheSurface(t *testing.T) {
 	}
 	// Every error is a pointer of its own type, and holds no cause but a host and port's.
 	for _, text := range []string{"1.2.3", "a_b", ""} {
-		_, e1 := internet.ParseIPv4(text)
+		_, e1 := internet.StandardIPv4Address.Parse(text)
 		_, e2 := internet.ParseHostName(text)
 		for _, e := range []error{e1, e2} {
 			if e == nil {
@@ -526,3 +526,5 @@ func TestAnOctetOfNoCharacterBeforeAMarkIsNotNFC(t *testing.T) {
 		t.Errorf("%#v", err)
 	}
 }
+
+func first[A, B any](a A, _ B) A { return a }

@@ -130,30 +130,6 @@ func (t *URITemplate) UnmarshalText(text []byte) error {
 // A type that has no text form answers ErrNoText, so that encoding/json does not write it as {}.
 
 // MarshalText answers ErrNoText.
-func (IPv4Parser) MarshalText() ([]byte, error) { return nil, ErrNoText }
-
-// UnmarshalText answers ErrNoText.
-func (*IPv4Parser) UnmarshalText([]byte) error { return ErrNoText }
-
-// MarshalText answers ErrNoText.
-func (IPv6Parser) MarshalText() ([]byte, error) { return nil, ErrNoText }
-
-// UnmarshalText answers ErrNoText.
-func (*IPv6Parser) UnmarshalText([]byte) error { return ErrNoText }
-
-// MarshalText answers ErrNoText.
-func (IPv4NetworkParser) MarshalText() ([]byte, error) { return nil, ErrNoText }
-
-// UnmarshalText answers ErrNoText.
-func (*IPv4NetworkParser) UnmarshalText([]byte) error { return ErrNoText }
-
-// MarshalText answers ErrNoText.
-func (IPv6NetworkParser) MarshalText() ([]byte, error) { return nil, ErrNoText }
-
-// UnmarshalText answers ErrNoText.
-func (*IPv6NetworkParser) UnmarshalText([]byte) error { return ErrNoText }
-
-// MarshalText answers ErrNoText.
 func (HostNameParser) MarshalText() ([]byte, error) { return nil, ErrNoText }
 
 // UnmarshalText answers ErrNoText.

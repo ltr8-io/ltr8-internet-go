@@ -1,6 +1,7 @@
 package internet_test
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"net/netip"
@@ -18,27 +19,107 @@ func checkIndex(err error, n int, index int) error {
 	return nil
 }
 
+// formsAgree holds every read of a format to its plain read: the read of a range of a padded text
+// and of octets answers the same value and refusal, the index moved by the pad, and the quiet
+// read, the check and the text read agree; and a value read is written as a text that reads back
+// as it.
+func formsAgree[V any](f interface {
+	Parse(string) (V, error)
+	ParseRange(string, int, int) (V, error)
+	ParseBytes([]byte, int, int) (V, error)
+	TryParseRange(string, int, int) (V, bool)
+	ValidBytes([]byte, int, int) bool
+	ParseStringRange(string, int, int) (string, error)
+	Append([]byte, V) ([]byte, error)
+}, text string, index func(error) int) error {
+	pad := "\u00e9:"
+	padded := pad + text + "\U0001F600"
+	from, to := len(pad), len(pad)+len(text)
+	v, err := f.Parse(text)
+	for name, got := range map[string]func() (V, error){
+		"ParseRange": func() (V, error) { return f.ParseRange(padded, from, to) },
+		"ParseBytes": func() (V, error) { return f.ParseBytes([]byte(padded), from, to) },
+	} {
+		w, werr := got()
+		if (werr == nil) != (err == nil) || fmt.Sprint(w) != fmt.Sprint(v) {
+			return fmt.Errorf("%T %s of %q: %v, %v where Parse answers %v, %v", f, name, text, w, werr, v, err)
+		}
+		if err != nil && index(werr) != index(err)+from && index(err) != -1 {
+			return fmt.Errorf("%T %s of %q: index %d, Parse's %d", f, name, text, index(werr), index(err))
+		}
+	}
+	if _, ok := f.TryParseRange(padded, from, to); ok != (err == nil) {
+		return fmt.Errorf("%T TryParseRange of %q: %v", f, text, ok)
+	}
+	if f.ValidBytes([]byte(padded), from, to) != (err == nil) {
+		return fmt.Errorf("%T ValidBytes of %q", f, text)
+	}
+	if s, serr := f.ParseStringRange(padded, from, to); (serr == nil) != (err == nil) || serr == nil && s != text {
+		return fmt.Errorf("%T ParseStringRange of %q: %q, %v", f, text, s, serr)
+	}
+	if err == nil {
+		out, werr := f.Append(nil, v)
+		back, rerr := f.Parse(string(out))
+		if werr != nil || rerr != nil || fmt.Sprint(back) != fmt.Sprint(v) {
+			return fmt.Errorf("%T %q is written as %q, %v, read back %v, %v", f, text, out, werr, back, rerr)
+		}
+	}
+	return nil
+}
+
+func compareForms(text string) error {
+	addrIndex := func(err error) int {
+		if e, ok := err.(*internet.AddressSyntaxError); ok {
+			return e.Index
+		}
+		return -1
+	}
+	netIndex := func(err error) int {
+		if e, ok := err.(*internet.NetworkSyntaxError); ok {
+			return e.Index
+		}
+		return -1
+	}
+	euiIndex := func(err error) int { return err.(*internet.EUISyntaxError).Index }
+	for _, err := range []error{
+		formsAgree[netip.Addr](internet.StandardIPv4Address, text, addrIndex),
+		formsAgree[netip.Addr](internet.StandardIPv6Address, text, addrIndex),
+		formsAgree[netip.Prefix](internet.StandardIPv4Network, text, netIndex),
+		formsAgree[netip.Prefix](internet.StandardIPv6Network, text, netIndex),
+		formsAgree[[]byte](internet.StandardEUI, text, euiIndex),
+		formsAgree[[]byte](internet.StandardEUI64, text, euiIndex),
+	} {
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // compare asks every read of the text, and holds the answers to each other: Valid agrees with the
 // read, a value written is read again as itself, and an index lies in the text.
 func compare(text string) error {
-	if a, err := internet.ParseIPv4(text); err == nil {
-		if !internet.ValidIPv4(text) || a.String() != text {
+	if err := compareForms(text); err != nil {
+		return err
+	}
+	if a, err := internet.StandardIPv4Address.Parse(text); err == nil {
+		if !internet.StandardIPv4Address.Valid(text) || a.String() != text {
 			return fmt.Errorf("IPv4 %v", a)
 		}
-	} else if internet.ValidIPv4(text) {
+	} else if internet.StandardIPv4Address.Valid(text) {
 		return errors.New("IPv4 valid and refused")
 	} else if e := checkIndex(err, len(text), err.(*internet.AddressSyntaxError).Index); e != nil {
 		return e
 	}
-	if a, err := internet.ParseIPv6(text); err == nil {
+	if a, err := internet.StandardIPv6Address.Parse(text); err == nil {
 		out, werr := internet.AddrText(a)
-		if werr != nil || !internet.ValidIPv6(text) {
+		if werr != nil || !internet.StandardIPv6Address.Valid(text) {
 			return errors.New("IPv6")
 		}
-		if b, err := internet.ParseIPv6(out); err != nil || b != a {
+		if b, err := internet.StandardIPv6Address.Parse(out); err != nil || b != a {
 			return fmt.Errorf("IPv6 %q written as %q is %v, %v", text, out, b, err)
 		}
-	} else if internet.ValidIPv6(text) {
+	} else if internet.StandardIPv6Address.Valid(text) {
 		return errors.New("IPv6 valid and refused")
 	}
 	if p, err := internet.ParseIPv6Network(text); err == nil {
@@ -50,8 +131,9 @@ func compare(text string) error {
 	if p, err := internet.ParseIPv4Network(text); err == nil && p.String() != text {
 		return fmt.Errorf("IPv4 network %q is %v", text, p)
 	}
-	if o, err := internet.ParseEUI48(text); err == nil {
-		if q, err := internet.ParseEUI48(internet.EUI48Text(o)); err != nil || q != o {
+	if o, err := internet.StandardEUI.Parse(text); err == nil {
+		out, werr := internet.StandardEUI.Append(nil, o)
+		if q, err := internet.StandardEUI.Parse(string(out)); werr != nil || err != nil || !bytes.Equal(q, o) {
 			return errors.New("EUI-48")
 		}
 	}
@@ -175,7 +257,7 @@ func FuzzRead(f *testing.F) {
 			}
 		}
 		pre := []netip.Prefix{netip.MustParsePrefix("10.0.0.0/8")}
-		ap, _ := internet.NewIPv4Parser(internet.AddressOptions{Within: pre})
+		ap, _ := internet.NewIPv4AddressFormat(internet.IPv4AddressOptions{Within: pre})
 		if a, err := ap.Parse(text); err == nil && !pre[0].Contains(a) {
 			t.Fatalf("%q: read outside Within", text)
 		}
