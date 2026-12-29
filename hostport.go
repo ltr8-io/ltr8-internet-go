@@ -213,10 +213,10 @@ func (f *HostPortFormat) MinPort() (int, bool) { f.check(); return f.min, f.minS
 func (f *HostPortFormat) MaxPort() (int, bool) { f.check(); return f.max, f.maxSet }
 
 // A HostPortReadRefusal makes the error that a refused read of a [HostPortFormat] returns, and the
-// read returns it as it is. A method is called only where a read refuses: never by a TryParse or
-// a Valid. Each is handed the very string the read was given, and the range read; a read of a
-// []byte hands the whole array as a new string, made for the call alone. Then the format that
-// refused, and why. An error answered must not be nil: a nil one panics.
+// read returns it as it is. A method is called only where a read refuses: never by a TryParse or a
+// Valid. Each is handed the very string the read was given, and the range read; a read of a []byte
+// hands a new string of the array's octets up to the range's end, made for the call alone. Then the
+// format that refused, and why. An error answered must not be nil: a nil one panics.
 type HostPortReadRefusal interface {
 	// Syntax is the error for text[from:to], which is no host and port: why, and where, as a byte
 	// index into text, counted from its start and not from from, or -1.
