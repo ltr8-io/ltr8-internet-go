@@ -138,7 +138,8 @@ host bits, stay, as do `AddrText`, `NetworkText`, `NetworkContains` and `Network
 A check, `Valid` or `Writable`, and a quiet read, `TryParse`, of a text refused allocate nothing. A
 refused read or write allocates its error alone, and a write that succeeds nothing beyond growing
 `dst`. A read answers an address, a network and an EUI's `uint64` with no allocation, and an EUI's
-`[]byte` with one. These part from that, and `TestTheReadmesAllocationFigures` holds each:
+`[]byte` with one. These part from that, and `TestTheReadmesAllocationFigures` holds each, on a
+platform of 64 bits; a normalized name allocates once less on one of 32 bits:
 
 - A host name's read makes its two forms: `Parse` of `www.example.com` allocates 5 times, and of
   `bücher.example` 18.
