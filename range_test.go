@@ -237,6 +237,7 @@ func TestARefusalOfOctetsIsHandedTheTextToTheRangesEnd(t *testing.T) {
 		{"mailbox", func() error {
 			return err2(internet.ParseMailboxValueBytes(h.box, []byte("a@b secret"), 0, 3, func(string, int) int { return 0 }))
 		}, `read Length "a@b" 0 3 MIN_LENGTH 3 4`},
+		{"mailbox syntax", func() error { return err2(h.box.ParseBytes([]byte("xa.@bc secret"), 1, 6)) }, `read Syntax "xa.@bc" 1 6 EMPTY_ATOM 3`},
 	} {
 		h.c.got = nil
 		if err := tc.call(); err != errOwn || len(h.c.got) != 1 || h.c.got[0] != tc.want {
