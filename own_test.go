@@ -52,16 +52,15 @@ func TestZeroValues(t *testing.T) {
 	if got, err := tpl.ExpandMap(nil); got != "" || err != nil {
 		t.Errorf("the zero template expands to %q, %v", got, err)
 	}
-	// The zero parsers are the parsers of no option.
-	if p, _ := internet.NewURIParser(internet.IRIOptions{}); !p.Equal(internet.IRIParser{}) {
-		t.Error("the zero IRIParser is not the parser of no option")
+	// The zero IRI and the zero template are written where the empty text is read.
+	if out, err := internet.StandardIRI.Append(nil, r); err != nil || len(out) != 0 {
+		t.Errorf("the zero IRI is written as %q, %v", out, err)
 	}
-	if p, _ := internet.NewURITemplateParser(internet.URITemplateOptions{}); !p.Equal(internet.URITemplateParser{}) {
-		t.Error("the zero URITemplateParser is not the parser of no option")
+	if out, err := internet.StandardURITemplate.Append(nil, tpl); err != nil || len(out) != 0 {
+		t.Errorf("the zero template is written as %q, %v", out, err)
 	}
-	// The zero parsers read as the functions do.
-	if _, err := (internet.IRIParser{}).Parse("a:b"); err != nil {
-		t.Error(err)
+	if _, err := must(internet.NewIRIFormat(internet.IRIOptions{MinLength: new(int64(1))})).Append(nil, r); err == nil {
+		t.Error("the zero IRI is written where the empty text is refused")
 	}
 	// A zero address and a zero prefix are no value.
 	if _, err := internet.AddrText(netip.Addr{}); err == nil {
@@ -83,7 +82,7 @@ func TestZeroValues(t *testing.T) {
 
 // Parsers made of the same options once resolved are equal, and an option at its default is held
 // as unset.
-func TestEqualParsers(t *testing.T) {
+func TestTheAccessorsAnswerTheOptions(t *testing.T) {
 	a, _ := internet.NewIPv4AddressFormat(internet.IPv4AddressOptions{Within: []netip.Prefix{prefix("10.0.0.0/8"), prefix("10.0.0.0/8"), prefix("1.0.0.0/8")}})
 	if got, ok := a.Within(); !ok || !slices.Equal(got, []netip.Prefix{prefix("1.0.0.0/8"), prefix("10.0.0.0/8")}) {
 		t.Errorf("Within is not held as a set in order: %v", got)
@@ -98,10 +97,16 @@ func TestEqualParsers(t *testing.T) {
 	if got, ok := e.Excluding(); ok || got != nil {
 		t.Errorf("an empty Excluding is not unset: %v, %v", got, ok)
 	}
-	eight := 8192
-	p1, _ := internet.NewURIParser(internet.IRIOptions{MaxLength: &eight})
-	if !p1.Equal(internet.IRIParser{}) || p1.Options().MaxLength != nil {
-		t.Error("the default maximum is not held as unset")
+	if f := internet.StandardIRI; f.Grammar() != internet.GrammarIRI || f.MaxLength() != 8192 || f.MinLength() != 0 ||
+		!f.AllowRelative() || !f.AllowFragment() {
+		t.Error("the standard IRI format's options")
+	}
+	if got, ok := internet.StandardURI.Schemes(); internet.StandardURI.Grammar() != internet.GrammarURI || ok ||
+		got != nil {
+		t.Error("the standard URI format's options")
+	}
+	if f := internet.StandardURITemplate; f.MaxLength() != 8192 || f.MinLength() != 0 || f.MaxLevel() != 4 {
+		t.Error("the standard template format's options")
 	}
 	n1, _ := internet.NewIPv4NetworkFormat(internet.IPv4NetworkOptions{MinPrefix: new(int64(0)), MaxPrefix: new(int64(32))})
 	if lo, ok := n1.MinPrefix(); !ok || lo != 0 {
@@ -153,14 +158,20 @@ func TestEqualParsers(t *testing.T) {
 	if f, err := internet.NewIPv4AddressFormat(internet.IPv4AddressOptions{Within: []netip.Prefix{}}); f != nil || !errors.As(err, &oe) || oe.Option != "Within" {
 		t.Errorf("an empty list: %v", err)
 	}
-	if _, err := internet.NewURIParser(internet.IRIOptions{Schemes: []string{}}); !errors.As(err, &oe) || oe.Option != "Schemes" {
+	if _, err := internet.NewIRIFormat(internet.IRIOptions{Schemes: []string{}}); !errors.As(err, &oe) || oe.Option != "Schemes" {
 		t.Errorf("an empty list of schemes: %v", err)
 	}
-	// A schemes list is held as folded, sorted and unique.
-	s1, _ := internet.NewURIParser(internet.IRIOptions{Schemes: []string{"HTTP", "ftp", "http"}})
-	s2, _ := internet.NewURIParser(internet.IRIOptions{Schemes: []string{"ftp", "http"}})
-	if !s1.Equal(s2) {
-		t.Error("schemes are not held as a set of folded names")
+	// A schemes list is held as folded, sorted and unique, and the list answered is the caller's.
+	schemes := []string{"HTTP", "ftp", "http"}
+	s1, _ := internet.NewIRIFormat(internet.IRIOptions{Schemes: schemes})
+	schemes[1] = "gopher"
+	held, ok := s1.Schemes()
+	if !ok || !slices.Equal(held, []string{"ftp", "http"}) {
+		t.Errorf("schemes are not held as a set of folded names: %q", held)
+	}
+	held[0] = "gopher"
+	if _, err := s1.Parse("FTP://a"); err != nil {
+		t.Error("Schemes() shares its list with the format:", err)
 	}
 }
 
@@ -190,18 +201,18 @@ func TestNoRefusalShowsTheText(t *testing.T) {
 	add(e)
 	_, e = internet.StandardMailbox.Parse(secret)
 	add(e)
-	_, e = internet.ParseURI("a:b c" + secret)
+	_, e = internet.StandardURI.Parse("a:b c" + secret)
 	add(e)
-	_, e = internet.ParseIRI("a:\u00e9\uE000" + secret)
+	_, e = internet.StandardIRI.Parse("a:\u00e9\uE000" + secret)
 	add(e)
-	_, e = internet.ParseURITemplate("{" + secret)
+	_, e = internet.StandardURITemplate.Parse("{" + secret)
 	add(e)
 	_, e = internet.DecodePunycode(secret + "!")
 	add(e)
-	_, e = internet.ParseURI(strings.Repeat(secret, 1000))
+	_, e = internet.StandardURI.Parse(strings.Repeat(secret, 1000))
 	add(e)
-	_, e = internet.ParseURITemplate("{a}{b}")
-	tpl, _ := internet.ParseURITemplate("{" + secret + ":2}")
+	_, e = internet.StandardURITemplate.Parse("{a}{b}")
+	tpl, _ := internet.StandardURITemplate.Parse("{" + secret + ":2}")
 	_, e = tpl.ExpandMap(map[string]internet.Value{secret: internet.ListValue(secret)})
 	add(e)
 	for _, err := range errs {
@@ -228,7 +239,7 @@ func TestMessages(t *testing.T) {
 	if got, want := e.Error(), "internet: host: EMPTY at byte 0"; got != want {
 		t.Errorf("%q, want %q", got, want)
 	}
-	p, _ := internet.NewURITemplateParser(internet.URITemplateOptions{MaxLevel: new(1)})
+	p, _ := internet.NewURITemplateFormat(internet.URITemplateOptions{MaxLevel: new(1)})
 	_, e = p.Parse("{a:3}")
 	if got, want := e.Error(), "internet: URI Template: MAX_LEVEL"; got != want {
 		t.Errorf("%q, want %q", got, want)
@@ -263,16 +274,16 @@ func TestOctetsThatAreNoUTF8(t *testing.T) {
 	if _, err := internet.StandardHostName.Parse(bad); err == nil {
 		t.Error("a host name of an octet that is no UTF-8")
 	}
-	if _, err := internet.ParseURI("a:b" + bad); err == nil {
+	if _, err := internet.StandardURI.Parse("a:b" + bad); err == nil {
 		t.Error("a URI of an octet that is no UTF-8")
 	}
-	if _, err := internet.ParseIRI("a:b" + bad); err == nil {
+	if _, err := internet.StandardIRI.Parse("a:b" + bad); err == nil {
 		t.Error("an IRI of an octet that is no UTF-8")
 	}
 	if _, err := internet.StandardMailbox.Parse(bad + "@a.b"); err == nil {
 		t.Error("a mailbox of an octet that is no UTF-8")
 	}
-	if _, err := internet.ParseURITemplate(bad); err == nil {
+	if _, err := internet.StandardURITemplate.Parse(bad); err == nil {
 		t.Error("a template of an octet that is no UTF-8")
 	}
 	_, err := internet.EncodePunycode(bad)
@@ -280,7 +291,7 @@ func TestOctetsThatAreNoUTF8(t *testing.T) {
 	if !errors.As(err, &pe) || pe.Reason != internet.ReasonNotUnicode {
 		t.Errorf("Punycode of an octet that is no UTF-8: %v", err)
 	}
-	tpl, _ := internet.ParseURITemplate("{x}")
+	tpl, _ := internet.StandardURITemplate.Parse("{x}")
 	_, err = tpl.ExpandMap(map[string]internet.Value{"x": internet.StringValue(bad)})
 	var xe *internet.ExpansionError
 	if !errors.As(err, &xe) || xe.Reason != internet.ReasonNotUnicode {
@@ -293,7 +304,7 @@ func TestValuesAreCopies(t *testing.T) {
 	list := []string{"a", "b"}
 	v := internet.ListValue(list...)
 	list[0] = "x"
-	tpl, _ := internet.ParseURITemplate("{l}")
+	tpl, _ := internet.StandardURITemplate.Parse("{l}")
 	got, err := tpl.ExpandMap(map[string]internet.Value{"l": v})
 	if err != nil || got != "a,b" {
 		t.Errorf("%q, %v", got, err)
@@ -306,7 +317,7 @@ func TestValuesAreCopies(t *testing.T) {
 		t.Errorf("%q", got)
 	}
 	// Variables answers a slice that the caller owns.
-	tp2, _ := internet.ParseURITemplate("{a,b}{a}")
+	tp2, _ := internet.StandardURITemplate.Parse("{a,b}{a}")
 	vs := tp2.Variables()
 	vs[0] = "zzz"
 	if again := tp2.Variables(); again[0] != "a" || len(again) != 2 {
@@ -314,7 +325,7 @@ func TestValuesAreCopies(t *testing.T) {
 	}
 	// Expand holds a template and its text apart from the caller's.
 	b := []byte("{a}")
-	t3, _ := internet.ParseURITemplate(string(b))
+	t3, _ := internet.StandardURITemplate.Parse(string(b))
 	b[1] = 'z'
 	if t3.String() != "{a}" {
 		t.Error("the template shares its text")
@@ -328,7 +339,7 @@ func TestKeptValuesHoldNoLargerText(t *testing.T) {
 	if _, err := internet.StandardHostName.Parse(slice); err != nil {
 		t.Fatal(err)
 	}
-	r, err := internet.ParseURI("a:" + strings.Repeat("b", 100))
+	r, err := internet.StandardURI.Parse("a:" + strings.Repeat("b", 100))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -350,7 +361,7 @@ func TestIndexOfASlice(t *testing.T) {
 // Parsers and values are shared between goroutines, and a template is expanded by several.
 func TestShared(t *testing.T) {
 	p, _ := internet.NewIPv4AddressFormat(internet.IPv4AddressOptions{Within: []netip.Prefix{prefix("10.0.0.0/8")}})
-	tpl, _ := internet.ParseURITemplate("{/a*}{?b}")
+	tpl, _ := internet.StandardURITemplate.Parse("{/a*}{?b}")
 	done := make(chan string, 8)
 	for range 8 {
 		go func() {
@@ -429,7 +440,7 @@ func TestTheFirstFaultOfATextOfTwo(t *testing.T) {
 		{"//[vg-a]-", internet.ReasonIPFuture, 3},
 		{"//[::1]x", internet.ReasonAfterIPLiteral, 7},
 	} {
-		_, err := internet.ParseURI(tc.text)
+		_, err := internet.StandardURI.Parse(tc.text)
 		var ie *internet.IRISyntaxError
 		if !errors.As(err, &ie) || ie.Reason != tc.reason || ie.Index != tc.index {
 			t.Errorf("%+q: %v, want %s at %d", tc.text, err, tc.reason, tc.index)

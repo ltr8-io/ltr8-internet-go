@@ -32,15 +32,15 @@ func BenchmarkRead(b *testing.B) {
 	bench("host name, Arabic", "\u0645\u062b\u0627\u0644.\u0625\u062e\u062a\u0628\u0627\u0631", true, internet.StandardHostName.Valid)
 	bench("host and port", "[2001:db8::1]:8080", true, internet.StandardHostPort.Valid)
 	bench("mailbox", "first.last@mail.example.com", true, internet.StandardMailbox.Valid)
-	bench("URI", "https://user@example.com:8443/a/b/c?query=1&b=2#frag", true, internet.ValidURI)
-	bench("IRI", "https://b\u00fccher.example/p\u00e4th?q=\u00e9#f", true, internet.ValidIRI)
-	bench("URI of 8,000 octets", "s://h/"+strings.Repeat("a", 8000), true, internet.ValidURI)
-	bench("template", "/users{/id}{?q,page}{&sort:3,order*}", true, internet.ValidURITemplate)
+	bench("URI", "https://user@example.com:8443/a/b/c?query=1&b=2#frag", true, internet.StandardURI.Valid)
+	bench("IRI", "https://b\u00fccher.example/p\u00e4th?q=\u00e9#f", true, internet.StandardIRI.Valid)
+	bench("URI of 8,000 octets", "s://h/"+strings.Repeat("a", 8000), true, internet.StandardURI.Valid)
+	bench("template", "/users{/id}{?q,page}{&sort:3,order*}", true, internet.StandardURITemplate.Valid)
 	bench("a refused host name", "a_b.example.com", false, internet.StandardHostName.Valid)
 }
 
 func BenchmarkExpand(b *testing.B) {
-	t, err := internet.ParseURITemplate("/users{/id}{?q,page}{&sort:3,order*}")
+	t, err := internet.StandardURITemplate.Parse("/users{/id}{?q,page}{&sort:3,order*}")
 	if err != nil {
 		b.Fatal(err)
 	}

@@ -440,6 +440,9 @@ func TestTheZeroFormatPanics(t *testing.T) {
 		"HostFormat":        {func() { new(internet.HostFormat).AppendIPv4Bits(nil, 0) }, "NewHostFormat"},
 		"HostPortFormat":    {func() { new(internet.HostPortFormat).MaxPort() }, "NewHostPortFormat"},
 		"MailboxFormat":     {func() { new(internet.MailboxFormat).Writable(internet.Mailbox{}) }, "NewMailboxFormat"},
+		"IRIFormat":         {func() { new(internet.IRIFormat).Grammar() }, "NewIRIFormat"},
+		"IRIFormat reads":   {func() { new(internet.IRIFormat).ValidBytes(nil, 0, 0) }, "NewIRIFormat"},
+		"URITemplateFormat": {func() { new(internet.URITemplateFormat).AppendString(nil, "") }, "NewURITemplateFormat"},
 	} {
 		func() {
 			defer func() {
@@ -469,7 +472,12 @@ func TestOptionsThatNoFormatHolds(t *testing.T) {
 		"MaxPrefix": func() (any, error) {
 			return internet.NewIPv6NetworkFormat(internet.IPv6NetworkOptions{MaxPrefix: new(int64(129))})
 		},
-		"Width": func() (any, error) { return internet.NewEUIFormat(internet.EUIOptions{Width: 2}) },
+		"Width":   func() (any, error) { return internet.NewEUIFormat(internet.EUIOptions{Width: 2}) },
+		"Grammar": func() (any, error) { return internet.NewIRIFormat(internet.IRIOptions{Grammar: 2}) },
+		"Schemes": func() (any, error) { return internet.NewIRIFormat(internet.IRIOptions{Schemes: []string{}}) },
+		"MaxLevel": func() (any, error) {
+			return internet.NewURITemplateFormat(internet.URITemplateOptions{MaxLevel: new(5)})
+		},
 	} {
 		f, err := call()
 		if !errors.As(err, &oe) || oe.Option != want || !strings.HasPrefix(err.Error(), "internet: ") {
@@ -1037,5 +1045,264 @@ func TestTheWriteRuleOfAHost(t *testing.T) {
 	}
 	if written < 3000 || refused < 3000 {
 		t.Errorf("%d written and %d refused: the values ask too little", written, refused)
+	}
+}
+
+type iriRead struct{ *calls }
+
+func (r iriRead) Syntax(text string, from, to int, _ *internet.IRIFormat, reason internet.Reason, i int) error {
+	return r.add("read Syntax %+q %d %d %s %d", text, from, to, reason, i)
+}
+
+func (r iriRead) Length(text string, from, to int, _ *internet.IRIFormat, c internet.Constraint, count, bound int64) error {
+	return r.add("read Length %+q %d %d %s %d %d", text, from, to, c, count, bound)
+}
+
+func (r iriRead) Constraint(text string, from, to int, _ *internet.IRIFormat, c internet.Constraint, schemeEnd int) error {
+	return r.add("read Constraint %+q %d %d %s %d", text, from, to, c, schemeEnd)
+}
+
+type iriWrite struct{ *calls }
+
+func (w iriWrite) Syntax(text string, _ *internet.IRIFormat, reason internet.Reason, i int) error {
+	return w.add("write Syntax %+q %s %d", text, reason, i)
+}
+
+func (w iriWrite) Length(_ *internet.IRIFormat, c internet.Constraint, count, bound int64) error {
+	return w.add("write Length %s %d %d", c, count, bound)
+}
+
+func (w iriWrite) Constraint(text string, _ *internet.IRIFormat, c internet.Constraint, schemeEnd int) error {
+	return w.add("write Constraint %+q %s %d", text, c, schemeEnd)
+}
+
+type tplRead struct{ *calls }
+
+func (r tplRead) Syntax(text string, from, to int, _ *internet.URITemplateFormat, reason internet.Reason, i int) error {
+	return r.add("read Syntax %+q %d %d %s %d", text, from, to, reason, i)
+}
+
+func (r tplRead) Length(text string, from, to int, _ *internet.URITemplateFormat, c internet.Constraint, count,
+	bound int64) error {
+	return r.add("read Length %+q %d %d %s %d %d", text, from, to, c, count, bound)
+}
+
+func (r tplRead) Bound(text string, from, to int, _ *internet.URITemplateFormat, c internet.Constraint, level,
+	bound int) error {
+	return r.add("read Bound %+q %d %d %s %d %d", text, from, to, c, level, bound)
+}
+
+type tplWrite struct{ *calls }
+
+func (w tplWrite) Syntax(text string, _ *internet.URITemplateFormat, reason internet.Reason, i int) error {
+	return w.add("write Syntax %+q %s %d", text, reason, i)
+}
+
+func (w tplWrite) Length(_ *internet.URITemplateFormat, c internet.Constraint, count, bound int64) error {
+	return w.add("write Length %s %d %d", c, count, bound)
+}
+
+func (w tplWrite) Bound(text string, _ *internet.URITemplateFormat, c internet.Constraint, level, bound int) error {
+	return w.add("write Bound %+q %s %d %d", text, c, level, bound)
+}
+
+// referencesRecorded are formats of references and templates made with a recording refusal each
+// way.
+type referencesRecorded struct {
+	c   *calls
+	uri *internet.IRIFormat
+	iri *internet.IRIFormat
+	tpl *internet.URITemplateFormat
+}
+
+func recordedReferences(t *testing.T) referencesRecorded {
+	t.Helper()
+	c := &calls{}
+	no := false
+	return referencesRecorded{c: c,
+		uri: must(internet.NewIRIFormat(internet.IRIOptions{Grammar: internet.GrammarURI, MaxLength: new(int64(12)),
+			Schemes: []string{"http", "FTP"}, AllowFragment: &no, ReadRefusal: iriRead{c}, WriteRefusal: iriWrite{c}})),
+		iri: must(internet.NewIRIFormat(internet.IRIOptions{MinLength: new(int64(4)), AllowRelative: &no,
+			ReadRefusal: iriRead{c}, WriteRefusal: iriWrite{c}})),
+		tpl: must(internet.NewURITemplateFormat(internet.URITemplateOptions{MinLength: new(int64(2)),
+			MaxLength: new(int64(8)), MaxLevel: new(2), ReadRefusal: tplRead{c}, WriteRefusal: tplWrite{c}})),
+	}
+}
+
+// A caller's refusal of a reference or a template is handed what the shape says, as of an address:
+// a reference's scheme end an index into the text, and a length's count in code points.
+func TestACallersRefusalOfAReferenceIsHandedWhatItSays(t *testing.T) {
+	r := recordedReferences(t)
+	err2 := func(_ any, err error) error { return err }
+	wide, _ := internet.NewIRIFormat(internet.IRIOptions{MaxLength: new(int64(100))})
+	rel, _ := wide.Parse("/a")
+	long, _ := wide.Parse("http://\U0001F600\U0001F600.ex/")
+	frag, _ := wide.Parse("ftp://a#b")
+	level3, _ := internet.StandardURITemplate.Parse("{a,b}")
+	for _, tc := range []struct {
+		name string
+		call func() error
+		want string
+	}{
+		{"URI Parse, beyond ASCII", func() error { return err2(r.uri.Parse("a:b/\u00e9")) }, `read Syntax "a:b/\u00e9" 0 6 NON_ASCII 4`},
+		{"URI ParseRange, length", func() error { return err2(r.uri.ParseRange("xx\U0001F600http://h/abcdef", 6, 21)) },
+			`read Length "xx\U0001f600http://h/abcdef" 6 21 MAX_LENGTH 15 12`},
+		{"URI ParseBytes, scheme", func() error { return err2(r.uri.ParseBytes([]byte("\u00e9https://a"), 2, 11)) },
+			`read Constraint "\u00e9https://a" 2 11 SCHEMES 7`},
+		{"URI ParseRange, no scheme", func() error { return err2(r.uri.ParseRange("x//a/b", 1, 6)) },
+			`read Constraint "x//a/b" 1 6 SCHEMES -1`},
+		{"URI fragment", func() error { return err2(r.uri.Parse("FTP://a#b")) }, `read Constraint "FTP://a#b" 0 9 ALLOW_FRAGMENT 3`},
+		{"URI value", func() error {
+			return err2(internet.ParseIRIValueRange(r.uri, "xa:%zz", 1, 6, func(string, int, int, int, int, string, int, int, int,
+				int) int {
+				return 0
+			}))
+		}, `read Syntax "xa:%zz" 1 6 PERCENT_ENCODING 3`},
+		{"IRI MinLength", func() error { return err2(r.iri.ParseBytes([]byte("\U0001F600a:"), 0, 6)) },
+			`read Length "\U0001f600a:" 0 6 MIN_LENGTH 3 4`},
+		{"IRI relative", func() error { return err2(r.iri.ParseRange("xx/abcd", 2, 7)) }, `read Constraint "xx/abcd" 2 7 ALLOW_RELATIVE -1`},
+		{"IRI Append", func() error { return err2(r.iri.Append(nil, rel)) }, `write Length MIN_LENGTH 2 4`},
+		{"URI Append, length", func() error { return err2(r.uri.Append(nil, long)) }, `write Length MAX_LENGTH 13 12`},
+		{"URI Append, fragment", func() error { return err2(r.uri.Append(nil, frag)) }, `write Constraint "ftp://a#b" ALLOW_FRAGMENT 3`},
+		{"URI AppendString", func() error { return err2(r.uri.AppendString(nil, "a b")) }, `write Syntax "a b" CHARACTER 1`},
+		{"template Parse", func() error { return err2(r.tpl.Parse("{a")) }, `read Syntax "{a" 0 2 UNCLOSED_EXPRESSION 0`},
+		{"template ParseRange, level", func() error { return err2(r.tpl.ParseRange("x{a,b}", 1, 6)) },
+			`read Bound "x{a,b}" 1 6 MAX_LEVEL 3 2`},
+		{"template length", func() error { return err2(r.tpl.ParseRange("x\U0001F600", 1, 5)) }, `read Length "x\U0001f600" 1 5 MIN_LENGTH 1 2`},
+		{"template value", func() error {
+			internet.TryParseURITemplateValueRange(r.tpl, "x", 0, 1, func(string, int) error { return nil })
+			return nil
+		}, ``},
+		{"template Append", func() error { return err2(r.tpl.Append(nil, level3)) }, `write Bound "{a,b}" MAX_LEVEL 3 2`},
+		{"template AppendString", func() error { return err2(r.tpl.AppendString(nil, "/aaaa{b}")) }, ``},
+		{"template AppendString, long", func() error { return err2(r.tpl.AppendString(nil, "/aaaaa{b}")) },
+			`write Length MAX_LENGTH 9 8`},
+		{"template AppendString, syntax", func() error { return err2(r.tpl.AppendString(nil, "a}")) },
+			`write Syntax "a}" LITERAL 1`},
+	} {
+		r.c.got = nil
+		err := tc.call()
+		if tc.want == "" {
+			if len(r.c.got) != 0 {
+				t.Errorf("%s: handed %q", tc.name, r.c.got)
+			}
+			continue
+		}
+		if err != errOwn || len(r.c.got) != 1 || r.c.got[0] != tc.want {
+			t.Errorf("%s: %v, handed %q, want %q", tc.name, err, r.c.got, tc.want)
+		}
+	}
+}
+
+// The quiet reads and the checks of a reference or a template call no refusal.
+func TestTheQuietReadsOfAReferenceCallNoRefusal(t *testing.T) {
+	r := recordedReferences(t)
+	for _, text := range []string{"", "a b", "/a", "a:b/\u00e9", "https://a", "ftp://a#b", "http://h/abcdefgh",
+		"{a,b}", "{a", "x", "\xff", "{a}"} {
+		b, n := []byte(text), len(text)
+		for _, f := range []*internet.IRIFormat{r.uri, r.iri} {
+			f.TryParse(text)
+			f.TryParseBytes(b, 0, n)
+			f.TryParseStringRange(text, 0, n)
+			f.ValidBytes(b, 0, n)
+			f.Valid(text)
+			f.WritableString(text)
+			internet.TryParseIRIValueBytes(f, b, 0, n, func(string, int, int, int, int, string, int, int, int, int) int {
+				return 0
+			})
+		}
+		r.tpl.TryParse(text)
+		r.tpl.TryParseRange(text, 0, n)
+		r.tpl.TryParseString(text)
+		r.tpl.ValidRange(text, 0, n)
+		r.tpl.WritableString(text)
+		internet.TryParseURITemplateValue(r.tpl, text, func(string, int) int { return 0 })
+	}
+	r.uri.Writable(internet.IRI{})
+	r.iri.Writable(internet.IRI{})
+	r.tpl.Writable(internet.URITemplate{})
+	if _, err := r.uri.Parse("http://a/"); err != nil {
+		t.Fatal(err)
+	}
+	if len(r.c.got) != 0 {
+		t.Errorf("a refusal was called: %q", r.c.got)
+	}
+}
+
+// The write rule of a reference and a template: what a format writes it reads back as the same
+// value, and a value its read would refuse in its text the write refuses alike, with the same
+// count of a length.
+func TestTheWriteRuleOfAReference(t *testing.T) {
+	rnd := rand.New(rand.NewPCG(3986, 6570))
+	no := false
+	uri := internet.GrammarURI
+	iris := []*internet.IRIFormat{internet.StandardIRI, internet.StandardURI,
+		must(internet.NewIRIFormat(internet.IRIOptions{Grammar: uri, MinLength: new(int64(6)), MaxLength: new(int64(20)),
+			Schemes: []string{"http"}})),
+		must(internet.NewIRIFormat(internet.IRIOptions{AllowRelative: &no, AllowFragment: &no, MaxLength: new(int64(14))}))}
+	tpls := []*internet.URITemplateFormat{internet.StandardURITemplate,
+		must(internet.NewURITemplateFormat(internet.URITemplateOptions{MaxLevel: new(2), MinLength: new(int64(3)),
+			MaxLength: new(int64(12))}))}
+	wideTpl := must(internet.NewURITemplateFormat(internet.URITemplateOptions{MaxLength: new(int64(1000))}))
+	parts := []string{"http:", "HTTP:", "ftp:", "//", "u@", "h", "\u00e9", "[::1]", ":80", "/", "a", "%41", "?", "q",
+		"#", "f", "\U0001F600", "{", "}", "+", ",", "*", ":3", "b"}
+	some := func() string {
+		var sb strings.Builder
+		for range 1 + rnd.IntN(8) {
+			sb.WriteString(parts[rnd.IntN(len(parts))])
+		}
+		return sb.String()
+	}
+	written, refused := 0, 0
+	for range 20000 {
+		text := some()
+		if v, err := wideIRI.Parse(text); err == nil {
+			for _, f := range iris {
+				out, werr := f.Append(nil, v)
+				_, rerr := f.Parse(text)
+				if fmt.Sprint(werr) != fmt.Sprint(rerr) || f.Writable(v) != (werr == nil) {
+					t.Fatalf("%q: written %v, read %v, Writable %v", text, werr, rerr, f.Writable(v))
+				}
+				var we, re *internet.IRIConstraintError
+				if errors.As(werr, &we) && (!errors.As(rerr, &re) || *we != *re) {
+					t.Fatalf("%q: the write's %+v, the read's %+v", text, we, re)
+				}
+				if werr != nil {
+					refused++
+					if len(out) != 0 {
+						t.Fatalf("%q: a refused write wrote %q", text, out)
+					}
+					continue
+				}
+				written++
+				if back, err := f.Parse(string(out)); err != nil || back != v {
+					t.Fatalf("%q: written %q, read back %v, %v", text, out, back, err)
+				}
+			}
+		}
+		if v, err := wideTpl.Parse(text); err == nil {
+			for _, f := range tpls {
+				out, werr := f.Append(nil, v)
+				_, rerr := f.Parse(text)
+				if fmt.Sprint(werr) != fmt.Sprint(rerr) || f.Writable(v) != (werr == nil) {
+					t.Fatalf("%q: written %v, read %v", text, werr, rerr)
+				}
+				var we, re *internet.URITemplateConstraintError
+				if errors.As(werr, &we) && (!errors.As(rerr, &re) || *we != *re) {
+					t.Fatalf("%q: the write's %+v, the read's %+v", text, we, re)
+				}
+				if werr != nil {
+					refused++
+					continue
+				}
+				written++
+				if back, err := f.Parse(string(out)); err != nil || back != v {
+					t.Fatalf("%q: written %q, read back %v, %v", text, out, back, err)
+				}
+			}
+		}
+	}
+	if written < 5000 || refused < 5000 {
+		t.Errorf("%d written and %d refused: the texts ask too little", written, refused)
 	}
 }

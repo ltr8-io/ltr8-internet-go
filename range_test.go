@@ -51,6 +51,9 @@ func rangeFormats() []struct {
 		{"host", internet.StandardHost, "[2001:db8::1]"},
 		{"host and port", internet.StandardHostPort, "example.com:80"},
 		{"mailbox", internet.StandardMailbox, "a@example.com"},
+		{"IRI", internet.StandardIRI, "http://example.com/a"},
+		{"URI", internet.StandardURI, "http://example.com/a"},
+		{"URI Template", internet.StandardURITemplate, "/a{b}"},
 	}
 }
 
@@ -91,9 +94,9 @@ func TestARangePastTheLengthPanics(t *testing.T) {
 			}
 		}
 	}
-	// Eight formats of fifteen reads and an EUI's twenty: ten of a range and of octets each, and
-	// the EUI's ParseUint64 forms four more.
-	if want := 8*10 + 2*14; asked != want {
+	// Ten formats of fifteen reads and an EUI's twenty: ten of a range and of octets each, and
+	// the EUI's ParseUint64 forms four more; and a template's five reads of a range.
+	if want := 10*10 + 2*14 + 5; asked != want {
 		t.Errorf("%d ranged reads asked, want %d", asked, want)
 	}
 }
@@ -163,12 +166,40 @@ func TestARangePastTheLengthPanicsInAValueRead(t *testing.T) {
 		{"TryParseMailboxValueBytes", func() {
 			internet.TryParseMailboxValueBytes(internet.StandardMailbox, b, 0, 8, func(string, int) int { return 0 })
 		}},
+		{"ParseIRIValueBytes", func() {
+			internet.ParseIRIValueBytes(internet.StandardIRI, b, 0, 8, iriParts)
+		}},
+		{"TryParseIRIValueBytes", func() {
+			internet.TryParseIRIValueBytes(internet.StandardURI, b, 0, 8, iriParts)
+		}},
 	} {
 		if got := rangePanic(tc.call); got != "internet: the range [0, 8) is out of a text of length 3" {
 			t.Errorf("%s(b[:3], 0, 8): %s", tc.name, got)
 		}
 	}
 }
+
+// A template's value read of a range out of its string panics alike.
+func TestARangePastTheLengthPanicsInATemplatesValueRead(t *testing.T) {
+	part := func(string, int) int { return 0 }
+	for _, tc := range []struct {
+		name string
+		call func()
+	}{
+		{"ParseURITemplateValueRange", func() { internet.ParseURITemplateValueRange(internet.StandardURITemplate, "/a{b}", 0, 6, part) }},
+		{"TryParseURITemplateValueRange", func() {
+			internet.TryParseURITemplateValueRange(internet.StandardURITemplate, "/a{b}", 3, 2, part)
+		}},
+		{"ParseIRIValueRange", func() { internet.ParseIRIValueRange(internet.StandardIRI, "/a", -1, 2, iriParts) }},
+	} {
+		if got := rangePanic(tc.call); !strings.HasPrefix(got, "internet: the range [") {
+			t.Errorf("%s: %s", tc.name, got)
+		}
+	}
+}
+
+// iriParts is a reference's value function that keeps nothing.
+func iriParts(string, int, int, int, int, string, int, int, int, int) int { return 0 }
 
 // What a refused read of octets hands a caller's refusal is the octets up to the range's end, and
 // none past it.
@@ -207,6 +238,28 @@ func TestARefusalOfOctetsIsHandedTheTextToTheRangesEnd(t *testing.T) {
 			return err2(internet.ParseMailboxValueBytes(h.box, []byte("a@b secret"), 0, 3, func(string, int) int { return 0 }))
 		}, `read Length "a@b" 0 3 MIN_LENGTH 3 4`},
 		{"mailbox syntax", func() error { return err2(h.box.ParseBytes([]byte("xa.@bc secret"), 1, 6)) }, `read Syntax "xa.@bc" 1 6 EMPTY_ATOM 3`},
+	} {
+		h.c.got = nil
+		if err := tc.call(); err != errOwn || len(h.c.got) != 1 || h.c.got[0] != tc.want {
+			t.Errorf("%s: %v, handed %q, want %q", tc.name, err, h.c.got, tc.want)
+		}
+		if strings.Contains(strings.Join(h.c.got, ""), "secret") {
+			t.Errorf("%s: handed octets past the range", tc.name)
+		}
+	}
+	f := recordedReferences(t)
+	h.c = f.c
+	for _, tc := range []struct {
+		name string
+		call func() error
+		want string
+	}{
+		{"URI", func() error { return err2(f.uri.ParseBytes([]byte("xa:%zz secret"), 1, 6)) }, `read Syntax "xa:%zz" 1 6 PERCENT_ENCODING 3`},
+		{"IRI", func() error { return err2(f.iri.ParseStringBytes([]byte("/abcd secret"), 0, 5)) },
+			`read Constraint "/abcd" 0 5 ALLOW_RELATIVE -1`},
+		{"IRI value", func() error {
+			return err2(internet.ParseIRIValueBytes(f.iri, []byte("a: secret"), 0, 2, iriParts))
+		}, `read Length "a:" 0 2 MIN_LENGTH 2 4`},
 	} {
 		h.c.got = nil
 		if err := tc.call(); err != errOwn || len(h.c.got) != 1 || h.c.got[0] != tc.want {

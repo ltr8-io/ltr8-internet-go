@@ -13,34 +13,47 @@ func init() {
 		syntax:     reflect.TypeOf((*internet.URITemplateSyntaxError)(nil)),
 		constraint: reflect.TypeOf((*internet.URITemplateConstraintError)(nil)),
 		readers: func(c suiteCase) ([]reader, bool, error) {
-			if len(c.options) == 0 {
-				p, _ := internet.NewURITemplateParser(internet.URITemplateOptions{})
-				return []reader{
-					{name: "plain", read: func(s string) (any, error) { return internet.ParseURITemplate(s) }, valid: internet.ValidURITemplate},
-					{name: "parser", read: func(s string) (any, error) { return p.Parse(s) }, valid: p.Valid},
-				}, false, nil
-			}
 			var o internet.URITemplateOptions
 			var err error
-			if o.MinLength, err = optInt(c, "min_length"); err != nil {
+			if o.MinLength, err = optInt64(c, "min_length"); err != nil {
 				return nil, false, err
 			}
-			if o.MaxLength, err = optInt(c, "max_length"); err != nil {
+			if o.MaxLength, err = optInt64(c, "max_length"); err != nil {
 				return nil, false, err
 			}
 			if o.MaxLevel, err = optInt(c, "max_level"); err != nil {
 				return nil, false, err
 			}
-			p, err := internet.NewURITemplateParser(o)
-			if err != nil {
-				return nil, true, nil
+			parsed := len(c.options) > 0
+			f := internet.StandardURITemplate
+			if parsed {
+				if f, err = internet.NewURITemplateFormat(o); err != nil {
+					return nil, true, nil
+				}
 			}
-			return []reader{{name: "parser", parser: true, read: func(s string) (any, error) { return p.Parse(s) }, valid: p.Valid,
-				violation: func(s string) (string, bool, bool) {
-					t, err := internet.ParseURITemplate(s)
-					k, bad := p.Violation(t)
-					return string(k), bad, err == nil
-				}}}, false, nil
+			rs := formatReaders(f, parsed, func(s string) (any, error) {
+				return internet.ParseURITemplateValue(f, s, func(template string, level int) any {
+					t, err := f.Parse(template)
+					if err != nil || t.Level() != level {
+						return errParts
+					}
+					return t
+				})
+			})
+			rs[0].violation = func(s string) (string, bool, bool) {
+				t, err := internet.StandardURITemplate.Parse(s)
+				_, werr := f.Append(nil, t)
+				k, bad := constraintOfWrite(werr)
+				return k, bad, err == nil
+			}
+			return valueFunctionReadsParts(rs), false, nil
+		},
+		writes: []func(v any) (string, error){
+			func(v any) (string, error) { return v.(internet.URITemplate).String(), nil },
+			func(v any) (string, error) {
+				b, err := internet.StandardURITemplate.Append(nil, v.(internet.URITemplate))
+				return string(b), err
+			},
 		},
 		shape: func(v any) any {
 			t := v.(internet.URITemplate)
@@ -65,7 +78,7 @@ func init() {
 			if err := json.Unmarshal(c.value, &v); err != nil {
 				return nil, err
 			}
-			t, err := internet.ParseURITemplate(v.Template)
+			t, err := internet.StandardURITemplate.Parse(v.Template)
 			if err != nil {
 				return nil, errors.New("the template is refused: " + err.Error())
 			}

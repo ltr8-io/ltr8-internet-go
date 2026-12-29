@@ -54,7 +54,7 @@ func TestEveryKindOfMessageIsHeldWhole(t *testing.T) {
 			t.Errorf("%q: %v, want %q", text, err, want)
 		}
 	}
-	tp, _ := internet.ParseURITemplate("a{/lw:30}")
+	tp, _ := internet.StandardURITemplate.Parse("a{/lw:30}")
 	_, err := tp.ExpandMap(map[string]internet.Value{"lw": internet.ListValue("a")})
 	if err == nil || err.Error() != "internet: expansion: PREFIX_OF_COMPOSITE at byte 3" {
 		t.Errorf("%v", err)
@@ -63,7 +63,7 @@ func TestEveryKindOfMessageIsHeldWhole(t *testing.T) {
 
 // A refusal for a prefix on a list or a map is at the variable's name.
 func TestAPrefixOfACompositeIsRefusedAtTheName(t *testing.T) {
-	tp, _ := internet.ParseURITemplate("a{/x,lw:30}")
+	tp, _ := internet.StandardURITemplate.Parse("a{/x,lw:30}")
 	vars := map[string]internet.Value{"x": internet.StringValue("1"), "lw": internet.ListValue("a")}
 	_, err := tp.ExpandMap(vars)
 	var e *internet.ExpansionError
@@ -71,7 +71,7 @@ func TestAPrefixOfACompositeIsRefusedAtTheName(t *testing.T) {
 		t.Errorf("%#v", err)
 	}
 	// An index of a template with a character beyond ASCII counts bytes.
-	tp, _ = internet.ParseURITemplate("é{lw:3}")
+	tp, _ = internet.StandardURITemplate.Parse("é{lw:3}")
 	_, err = tp.ExpandMap(vars)
 	if !errors.As(err, &e) || e.Index != 3 {
 		t.Errorf("%#v", err)
@@ -124,13 +124,13 @@ func TestEncodePunycodeTooLongHasNoIndex(t *testing.T) {
 
 // The options of a parser are a copy: a list that Options answers is the caller's.
 func TestOptionsAreCopies(t *testing.T) {
-	p, err := internet.NewIRIParser(internet.IRIOptions{Schemes: []string{"https", "http"}})
+	p, err := internet.NewIRIFormat(internet.IRIOptions{Schemes: []string{"https", "http"}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	o := p.Options()
-	o.Schemes[0] = "ftp"
-	if got := p.Options().Schemes; !reflect.DeepEqual(got, []string{"http", "https"}) {
+	o, _ := p.Schemes()
+	o[0] = "ftp"
+	if got, _ := p.Schemes(); !reflect.DeepEqual(got, []string{"http", "https"}) {
 		t.Errorf("%q", got)
 	}
 	a, err := internet.NewIPv4AddressFormat(internet.IPv4AddressOptions{Within: []netip.Prefix{netip.MustParsePrefix("10.0.0.0/8")}})
@@ -167,12 +167,12 @@ func TestAnIPvFutureNeedsADigit(t *testing.T) {
 			t.Errorf("host and port %q is read", text)
 		}
 	}
-	_, err := internet.ParseURI("//[v.ab]")
+	_, err := internet.StandardURI.Parse("//[v.ab]")
 	var e *internet.IRISyntaxError
 	if !errors.As(err, &e) || e.Reason != internet.ReasonIPFuture || e.Index != 3 {
 		t.Errorf("%#v", err)
 	}
-	if _, err := internet.ParseURI("//[v1.ab]"); err != nil {
+	if _, err := internet.StandardURI.Parse("//[v1.ab]"); err != nil {
 		t.Errorf("%v", err)
 	}
 }

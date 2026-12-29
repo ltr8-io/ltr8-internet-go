@@ -32,24 +32,27 @@ name.Unicode()                                        // "bücher.example"
 name.ASCII()                                          // "xn--bcher-kva.example"
 hp, err := internet.StandardHostPort.Parse("[::1]:8080")
 m, err := internet.StandardMailbox.Parse("user@example.com")
-r, err := internet.ParseIRI("https://example.org/a?b#c")
-t, err := internet.ParseURITemplate("/users{/id}{?q,page}")
+r, err := internet.StandardIRI.Parse("https://example.org/a?b#c")
+t, err := internet.StandardURITemplate.Parse("/users{/id}{?q,page}")
 out, err := t.ExpandMap(map[string]internet.Value{"id": internet.StringValue("a b")})
 ```
 
 Each read has a `Valid` form that allocates nothing for an address, a network, an EUI, an ASCII
-host name and a template.
+host name, a mailbox, a reference and a template.
 
 ### Formats
 
-An address, a network, an EUI, a host name, a host, a host and port and a mailbox are read and
-written by a format, made of options and immutable, which any number of goroutines share:
-`IPv4AddressFormat`, `IPv6AddressFormat`, `IPv4NetworkFormat`, `IPv6NetworkFormat`, `EUIFormat`,
-`HostNameFormat`, `HostFormat`, `HostPortFormat` and `MailboxFormat`.
+An address, a network, an EUI, a host name, a host, a host and port, a mailbox, a reference and a
+template are read and written by a format, made of options and immutable, which any number of
+goroutines share: `IPv4AddressFormat`, `IPv6AddressFormat`, `IPv4NetworkFormat`,
+`IPv6NetworkFormat`, `EUIFormat`, `HostNameFormat`, `HostFormat`, `HostPortFormat`,
+`MailboxFormat`, `IRIFormat` and `URITemplateFormat`.
 `NewIPv4AddressFormat(IPv4AddressOptions{Within: ...})` makes one, and the format of no option is a
 package variable: `StandardIPv4Address`, `StandardIPv6Address`, `StandardIPv4Network`,
 `StandardIPv6Network`, `StandardEUI`, `StandardEUI64`, `StandardHostName`, `StandardHost`,
-`StandardHostPort` and `StandardMailbox`. Options are a struct, with a pointer where zero is a value
+`StandardHostPort`, `StandardMailbox`, `StandardIRI`, `StandardURI` and `StandardURITemplate`. An
+`IRIFormat` reads under its `Grammar`, `GrammarIRI` (RFC 3987) unless `GrammarURI` (RFC 3986) is
+given. Options are a struct, with a pointer where zero is a value
 of its own and a nil list for none; options that no format holds are refused with an `*OptionError`,
 and no format beside it. The zero format reads nothing, and panics where it is used.
 
@@ -62,8 +65,10 @@ octets past their length does so whatever the array's capacity holds. An EUI's f
 `uint64` as well, by `ParseUint64` and its forms. `ParseIPv4AddressValue` and its kin read to a
 caller's own type, by a function handed the parts: an IPv4 address's 32 bits, an IPv6 address's two
 halves, a network's bits and prefix length, an EUI's number, a host name's text and whether it is
-an IDN, a host's by three functions, one of each kind, a host and port's the same with the port, and
-a mailbox's text and its `@`. A read by a value function does not make a host name's two forms.
+an IDN, a host's by three functions, one of each kind, a host and port's the same with the port, a
+mailbox's text and its `@`, a reference's text and where each part stands in it, and a template's
+text and its level. A template is read from a string alone, and from no octets. A read by a value
+function does not make a host name's two forms.
 
 A format writes by `Append(dst, v)`, by `Append` of the parts (`AppendBits`, `AppendUint64`,
 `AppendIPv4Bits` and `AppendIPv6Bits` of a host and of a host and port), and by
@@ -81,23 +86,45 @@ refused write leaves the destination as it was.
 A caller who wants errors of its own gives a format a `ReadRefusal` and a `WriteRefusal`, an
 interface of one method a kind of refusal, handed the text, its range and why: a network's has
 `Syntax`, `Constraint`, `HostBits` and `Bound`, a host and port's a `Bound` of its port, and a
-mailbox's a `Length`, handed the text's count of code points and the bound. A read of a string
-hands the very string, and a read of octets a string of its own of the octets up to the range's end,
-so that every index is an index into what it is handed. A write's refusal is handed the text it
-would write and never the value. Each is asked only of its own: a write never asks the
-`ReadRefusal`, and a read never asks the `WriteRefusal`, so a format of one of them answers the
-library's own errors where the other is nil. A refusal is nil only where the field is: a nil
-pointer of the caller's type in it is the caller's refusal, and is called, as Go calls a method of
-a nil pointer.
+mailbox's, a reference's and a template's a `Length`, handed the text's count of code points and
+the bound; a reference's `Constraint` is handed where its scheme ends, and a template's `Bound` its
+level and `MaxLevel`. A read of a string hands the very string, and a read of octets a string of its
+own of the octets up to the range's end, so that every index is an index into what it is handed. A
+write's refusal is handed the text it would write and never the value. Each is asked only of its
+own: a write never asks the `ReadRefusal`, and a read never asks the `WriteRefusal`, so a format of
+one of them answers the library's own errors where the other is nil. A refusal is nil only where
+the field is: a nil pointer of the caller's type in it is the caller's refusal, and is called, as
+Go calls a method of a nil pointer.
 
-A reference and a template are read by a parser, which holds the read to options: `NewURIParser`,
-`NewIRIParser`, `NewURITemplateParser`. Each has `Parse`, `Valid`, `Violation`, `Options` and
-`Equal`.
+A reference and a template are written as the text they hold, which is how they were read: a
+write refuses one that its read would refuse, read under another grammar or other options. A
+template's expansion, `Expand`, is no write of its text, and stays on the template.
 
 An address is a `net/netip.Addr` and a network a `net/netip.Prefix`, the host's own types. An EUI is
 a `[]byte` of six or eight octets, or a `uint64`. A host name, a host, a host and port, a mailbox, a
 reference and a template are types of the package, since the standard library has none that holds
 them exactly.
+
+### What allocates
+
+A check, `Valid` or `Writable`, and a quiet read, `TryParse`, of a text refused allocate nothing. A
+refused read or write allocates its error alone, and a write that succeeds nothing beyond growing
+`dst`. A read answers an address, a network and an EUI's `uint64` with no allocation, and an EUI's
+`[]byte` with one. These part from that, and `TestTheReadmesAllocationFigures` holds each, on a
+platform of 64 bits; a normalized name allocates once less on one of 32 bits:
+
+- A host name's read makes its two forms: `Parse` of `www.example.com` allocates 5 times, and of
+  `bücher.example` 18.
+- A host name with a U-label or an A-label is normalized, through ltr8-unicode-identifier, for any
+  read or check, of a text read or refused: `Valid` of `bücher.example` allocates 13 times, and of
+  `xn--bcher-kva.example` 12. So is a label that holds an octet beyond ASCII and is no UTF-8, which
+  is judged as a U-label is, and refused: `Valid` of `a`, the octet FF and `b` allocates 2 times, of
+  the octet FF alone once, and `ValidBytes` of the three octets 3 times. The reads and checks of a
+  host and of a host and port with such a name allocate alike, and so do `WritableString` and
+  `AppendString`. A reference with such a host is not
+  normalized, and its `Valid` allocates nothing.
+- A mailbox, a reference and a template copy the text they hold, once, so that they keep none of
+  the caller's string.
 
 ### Errors
 
@@ -114,8 +141,8 @@ one keeps a default arm.
 A refusal is one of three kinds: syntax, a constraint, or a limit. The `*...ConstraintError` of a
 reference, a mailbox and a URI Template has a `Bound`, the `MinLength` or `MaxLength` that the text
 was held to, in code points; it is -1 for every other constraint, a port, a prefix and a template's
-level among them. A mailbox's has a `Count` beside it, the text's length in code points, and -1
-where the constraint is no length. A limit is a refusal that no option moves: Punycode of more than
+level among them. Each has a `Count` beside it, the text's length in code points, and -1 where the
+constraint is no length. A limit is a refusal that no option moves: Punycode of more than
 256 code points, read or written, is a `*PunycodeLimitError` with `Limit` (`LimitTooLong`, text
 `TOO_LONG`), `Bound` (256, an `int64`) and `Index` (-1 of a text written). Each family has an
 interface that its errors alone implement, `AddressParserError`, `NetworkParserError`,
@@ -128,8 +155,8 @@ them.
 
 The zero `HostName`, `Host`, `HostPort` and `Mailbox` are no value: they are empty, `IsZero` says
 so, and `MarshalText` answers `ErrZero`. The zero `IRI` and the zero `URITemplate` are the empty
-reference and the empty template, which are values. A zero parser is the parser of no option. A
-zero `Value` is the empty string, which is defined.
+reference and the empty template, which are values, and are written where a format reads the
+empty text. A zero `Value` is the empty string, which is defined.
 
 ### Text and JSON
 
@@ -139,11 +166,10 @@ length, which is judged before the text is copied. A host name, a host, a host a
 mailbox have no total length by default, so the text is copied once, to a `string`, and read as long
 as it is, and a refusal keeps nothing: a mailbox of 10,485,763 octets was refused with
 `DOMAIN_TOO_LONG` after its labels were read, and allocated 10,493,976 B. An address, a network and
-an EUI are bounded by their forms; a format has no text form. A parser and a `Value` answer
-`ErrNoText`, so that
-`encoding/json` does not write them as `{}`. Under `encoding/json/v2` (Go 1.27), `null` sets a value
-to its zero, a lone surrogate or an octet that is no UTF-8 is refused before the library is asked,
-and a refusal is wrapped in a `*json.SemanticError`; `TestJSONV2` holds each.
+an EUI are bounded by their forms. A `Value` answers `ErrNoText`, so that `encoding/json` does not
+write it as `{}`; a format is no value, and has no text form. Under `encoding/json/v2` (Go 1.27),
+`null` sets a value to its zero, a lone surrogate or an octet that is no UTF-8 is refused before the
+library is asked, and a refusal is wrapped in a `*json.SemanticError`; `TestJSONV2` holds each.
 
 ### What the host's parsers read
 
@@ -196,8 +222,8 @@ stays in octets, as RFC 1035 and RFC 5321 state it: a label's 63, a name's 253 a
 64. To raise the default:
 
 ```go
-n := 65536
-p, err := internet.NewURIParser(internet.IRIOptions{MaxLength: &n})
+f, err := internet.NewIRIFormat(internet.IRIOptions{Grammar: internet.GrammarURI,
+	MaxLength: new(int64(65536))})
 ```
 
 Nothing else has an option: a host name is refused past RFC 1035's 253 octets and 63 a label, but
@@ -265,6 +291,20 @@ The other reads, measured at their greatest length (`TestCostReport`):
 | a template of 65,536 code points of a four-octet literal (262,144 octets) | 2.6 ms | as above |
 | a dot-atom mailbox of 8,192 code points (`AllowDotAtomDomain`) | 1.3 to 2.9 ms | as above |
 | Punycode of 256 code points | 3 microseconds a read | 6 times |
+
+**The count of a refused length.** A refusal of a length holds the text's count of code points, so
+a format's read counts the whole text once it has refused it. Its quiet read and its check count
+nothing past the bound. A reference of a megabyte past `MaxLength`, by `LTR8_COST=1 go test -run
+TestCountReport -v`:
+
+| A text of 1 MB refused | Code points | `Parse`, which counts | `Valid` |
+|---|---|---|---|
+| ASCII | 1,048,576 | 1.0 ms | 123 ns |
+| characters of two to four octets, U+00E9, U+4E2D and U+1F600 | 349,530 | 3.4 ms | 123 ns |
+| ill-formed octets, each `FF` | 1,048,576 | 18.8 ms | 113 ns |
+
+Each `Parse` allocates once, for the error, and each `Valid` nothing. The times were taken once,
+under a load average of about 54.
 
 The writer of an expansion is not limited: one 2 MB value of a two-octet character expands to 6 MB
 in 9 ms and allocates about 19 times the value.

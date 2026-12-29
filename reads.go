@@ -2,7 +2,8 @@ package internet
 
 // The reads of every format, which are the same fifteen of each: a whole text, a range of one and
 // a range of octets, by Parse, TryParse, ParseString, TryParseString and Valid, and a read to a
-// second host type in the same forms where a format answers one. The read by a value function is a
+// second host type in the same forms where a format answers one. A template's format reads no
+// octets, and has ten. The read by a value function is a
 // function of the package, since a method takes no type parameter in the Go that go.mod admits.
 // This file is written by a program, from one pattern for every format.
 
@@ -1900,4 +1901,373 @@ func TryParseMailboxValueRange[V any](f *MailboxFormat, text string, from, to in
 func TryParseMailboxValueBytes[V any](f *MailboxFormat, text []byte, from, to int,
 	value func(mailbox string, at int) V) (V, bool) {
 	return tryParseMailboxValue(f, text, from, to, value)
+}
+
+// ---- the reads of a reference ----
+
+func parseIRI[T text](f *IRIFormat, text T, from, to int) (IRI, error) {
+	part := rangeOf(text, from, to)
+	r, j := judgeIRI(f, part, true)
+	if !j.ok() {
+		return IRI{}, refuseIRIRead(f, text, from, to, j)
+	}
+	return makeIRI(ownString(part), r), nil
+}
+
+func tryParseIRI[T text](f *IRIFormat, text T, from, to int) (IRI, bool) {
+	part := rangeOf(text, from, to)
+	r, j := judgeIRI(f, part, true)
+	if !j.ok() {
+		return IRI{}, false
+	}
+	return makeIRI(ownString(part), r), true
+}
+
+func parseIRIString[T text](f *IRIFormat, text T, from, to int) (string, error) {
+	part := rangeOf(text, from, to)
+	if _, j := judgeIRI(f, part, false); !j.ok() {
+		return "", refuseIRIRead(f, text, from, to, j)
+	}
+	return stringOf(part), nil
+}
+
+func tryParseIRIString[T text](f *IRIFormat, text T, from, to int) (string, bool) {
+	part := rangeOf(text, from, to)
+	if _, j := judgeIRI(f, part, false); !j.ok() {
+		return "", false
+	}
+	return stringOf(part), true
+}
+
+func validIRI[T text](f *IRIFormat, part T) bool {
+	_, j := judgeIRI(f, part, false)
+	return j.ok()
+}
+
+// Parse reads text as a reference under the format's grammar, RFC 3987's IRI-reference or RFC
+// 3986's URI-reference. The length is judged first, in code points, before a character is read;
+// then the grammar, a text that is no reference refused for its first fault; then the options in
+// the order AllowRelative, Schemes, AllowFragment. Nothing is resolved, normalised, case-folded or
+// percent-decoded. The refusal is the format's IRIReadRefusal's, by default an [*IRISyntaxError]
+// or an [*IRIConstraintError], and the IRI beside it is the zero one.
+func (f *IRIFormat) Parse(text string) (IRI, error) { return parseIRI(f, text, 0, len(text)) }
+
+// ParseRange reads text[from:to] as [IRIFormat.Parse] reads a text. An index of a refusal counts
+// from the start of text, and not from from. A range out of the text panics.
+func (f *IRIFormat) ParseRange(text string, from, to int) (IRI, error) {
+	return parseIRI(f, text, from, to)
+}
+
+// ParseBytes reads text[from:to] as [IRIFormat.Parse] reads a text. It judges the octets where they
+// are, with no copy, and copies them once into the IRI. An index counts octets from the start of
+// text. A range out of the array panics.
+func (f *IRIFormat) ParseBytes(text []byte, from, to int) (IRI, error) {
+	return parseIRI(f, text, from, to)
+}
+
+// TryParse reads text as [IRIFormat.Parse] does, and answers false where Parse refuses, with
+// the zero IRI. It calls no refusal and makes no error.
+func (f *IRIFormat) TryParse(text string) (IRI, bool) { return tryParseIRI(f, text, 0, len(text)) }
+
+// TryParseRange reads text[from:to] as [IRIFormat.ParseRange] does, and answers false where it
+// refuses.
+func (f *IRIFormat) TryParseRange(text string, from, to int) (IRI, bool) {
+	return tryParseIRI(f, text, from, to)
+}
+
+// TryParseBytes reads text[from:to] as [IRIFormat.ParseBytes] does, and answers false where it
+// refuses.
+func (f *IRIFormat) TryParseBytes(text []byte, from, to int) (IRI, bool) {
+	return tryParseIRI(f, text, from, to)
+}
+
+// ParseString reads text as [IRIFormat.Parse] does, judged by every option alike, and answers the
+// text as it was given, the same string.
+func (f *IRIFormat) ParseString(text string) (string, error) {
+	return parseIRIString(f, text, 0, len(text))
+}
+
+// ParseStringRange reads text[from:to] as [IRIFormat.ParseString] does, and answers that slice of
+// the text.
+func (f *IRIFormat) ParseStringRange(text string, from, to int) (string, error) {
+	return parseIRIString(f, text, from, to)
+}
+
+// ParseStringBytes reads text[from:to] as [IRIFormat.ParseString] does, and answers its octets as a
+// new string.
+func (f *IRIFormat) ParseStringBytes(text []byte, from, to int) (string, error) {
+	return parseIRIString(f, text, from, to)
+}
+
+// TryParseString reads text as [IRIFormat.ParseString] does, and answers false where it refuses.
+func (f *IRIFormat) TryParseString(text string) (string, bool) {
+	return tryParseIRIString(f, text, 0, len(text))
+}
+
+// TryParseStringRange reads text[from:to] as [IRIFormat.ParseStringRange] does, and answers false
+// where it refuses.
+func (f *IRIFormat) TryParseStringRange(text string, from, to int) (string, bool) {
+	return tryParseIRIString(f, text, from, to)
+}
+
+// TryParseStringBytes reads text[from:to] as [IRIFormat.ParseStringBytes] does, and answers false
+// where it refuses.
+func (f *IRIFormat) TryParseStringBytes(text []byte, from, to int) (string, bool) {
+	return tryParseIRIString(f, text, from, to)
+}
+
+// Valid reports whether [IRIFormat.Parse] reads text. It calls no refusal and makes no error, and
+// allocates nothing.
+func (f *IRIFormat) Valid(text string) bool { return validIRI(f, text) }
+
+// ValidRange reports whether [IRIFormat.ParseRange] reads text[from:to].
+func (f *IRIFormat) ValidRange(text string, from, to int) bool {
+	return validIRI(f, rangeOf(text, from, to))
+}
+
+// ValidBytes reports whether [IRIFormat.ParseBytes] reads text[from:to].
+func (f *IRIFormat) ValidBytes(text []byte, from, to int) bool {
+	return validIRI(f, rangeOf(text, from, to))
+}
+
+func parseIRIValue[T text, V any](f *IRIFormat, text T, from, to int,
+	value func(reference string, schemeEnd, userinfoEnd, hostFrom, hostTo int, hostKind string,
+		portAt, pathFrom, queryAt, fragmentAt int) V) (V, error) {
+	if value == nil {
+		panic("internet: a value function is nil")
+	}
+	part := rangeOf(text, from, to)
+	r, j := judgeIRI(f, part, false)
+	if !j.ok() {
+		var zero V
+		return zero, refuseIRIRead(f, text, from, to, j)
+	}
+	return valueOfIRI(part, r, value), nil
+}
+
+func tryParseIRIValue[T text, V any](f *IRIFormat, text T, from, to int,
+	value func(reference string, schemeEnd, userinfoEnd, hostFrom, hostTo int, hostKind string,
+		portAt, pathFrom, queryAt, fragmentAt int) V) (V, bool) {
+	if value == nil {
+		panic("internet: a value function is nil")
+	}
+	part := rangeOf(text, from, to)
+	r, j := judgeIRI(f, part, false)
+	if !j.ok() {
+		var zero V
+		return zero, false
+	}
+	return valueOfIRI(part, r, value), true
+}
+
+// ParseIRIValue reads text as [IRIFormat.Parse] does, and answers what the value function makes of
+// what the read found, the reference's text and where its parts stand in it, each a byte index into
+// that text, or -1 where the part is absent: the scheme's ":", the userinfo's "@", the host without
+// the brackets of an IP literal and its kind, "reg-name", "ipv4", "ipv6" or "ip-future", or ""
+// where there is no authority, the port's ":", the path's start, the query's "?" and the fragment's
+// "#", as an [IRI] holds them. A refusal is the format's, and the function is not called; a
+// function answered is returned as it is. A nil function panics.
+func ParseIRIValue[V any](f *IRIFormat, text string,
+	value func(reference string, schemeEnd, userinfoEnd, hostFrom, hostTo int, hostKind string,
+		portAt, pathFrom, queryAt, fragmentAt int) V) (V, error) {
+	return parseIRIValue(f, text, 0, len(text), value)
+}
+
+// ParseIRIValueRange reads text[from:to] as [ParseIRIValue] reads a text, an index counted from
+// the start of text.
+func ParseIRIValueRange[V any](f *IRIFormat, text string, from, to int,
+	value func(reference string, schemeEnd, userinfoEnd, hostFrom, hostTo int, hostKind string,
+		portAt, pathFrom, queryAt, fragmentAt int) V) (V, error) {
+	return parseIRIValue(f, text, from, to, value)
+}
+
+// ParseIRIValueBytes reads text[from:to] as [IRIFormat.ParseBytes] does, and answers as
+// [ParseIRIValue] does.
+func ParseIRIValueBytes[V any](f *IRIFormat, text []byte, from, to int,
+	value func(reference string, schemeEnd, userinfoEnd, hostFrom, hostTo int, hostKind string,
+		portAt, pathFrom, queryAt, fragmentAt int) V) (V, error) {
+	return parseIRIValue(f, text, from, to, value)
+}
+
+// TryParseIRIValue reads text as [ParseIRIValue] does, and answers false where it refuses,
+// without calling a refusal or the value function.
+func TryParseIRIValue[V any](f *IRIFormat, text string,
+	value func(reference string, schemeEnd, userinfoEnd, hostFrom, hostTo int, hostKind string,
+		portAt, pathFrom, queryAt, fragmentAt int) V) (V, bool) {
+	return tryParseIRIValue(f, text, 0, len(text), value)
+}
+
+// TryParseIRIValueRange reads text[from:to] as [ParseIRIValueRange] does, and answers false where
+// it refuses.
+func TryParseIRIValueRange[V any](f *IRIFormat, text string, from, to int,
+	value func(reference string, schemeEnd, userinfoEnd, hostFrom, hostTo int, hostKind string,
+		portAt, pathFrom, queryAt, fragmentAt int) V) (V, bool) {
+	return tryParseIRIValue(f, text, from, to, value)
+}
+
+// TryParseIRIValueBytes reads text[from:to] as [ParseIRIValueBytes] does, and answers false where
+// it refuses.
+func TryParseIRIValueBytes[V any](f *IRIFormat, text []byte, from, to int,
+	value func(reference string, schemeEnd, userinfoEnd, hostFrom, hostTo int, hostKind string,
+		portAt, pathFrom, queryAt, fragmentAt int) V) (V, bool) {
+	return tryParseIRIValue(f, text, from, to, value)
+}
+
+// ---- the reads of a URI Template ----
+
+func parseURITemplate[T text](f *URITemplateFormat, text T, from, to int) (URITemplate, error) {
+	part := rangeOf(text, from, to)
+	r, j := judgeURITemplate(f, part, true)
+	if !j.ok() {
+		return URITemplate{}, refuseURITemplateRead(f, text, from, to, j)
+	}
+	return URITemplate{ownString(part), uint8(r)}, nil
+}
+
+func tryParseURITemplate[T text](f *URITemplateFormat, text T, from, to int) (URITemplate, bool) {
+	part := rangeOf(text, from, to)
+	r, j := judgeURITemplate(f, part, true)
+	if !j.ok() {
+		return URITemplate{}, false
+	}
+	return URITemplate{ownString(part), uint8(r)}, true
+}
+
+func parseURITemplateString[T text](f *URITemplateFormat, text T, from, to int) (string, error) {
+	part := rangeOf(text, from, to)
+	if _, j := judgeURITemplate(f, part, false); !j.ok() {
+		return "", refuseURITemplateRead(f, text, from, to, j)
+	}
+	return stringOf(part), nil
+}
+
+func tryParseURITemplateString[T text](f *URITemplateFormat, text T, from, to int) (string, bool) {
+	part := rangeOf(text, from, to)
+	if _, j := judgeURITemplate(f, part, false); !j.ok() {
+		return "", false
+	}
+	return stringOf(part), true
+}
+
+func validURITemplate[T text](f *URITemplateFormat, part T) bool {
+	_, j := judgeURITemplate(f, part, false)
+	return j.ok()
+}
+
+// Parse reads text as a URI Template by RFC 6570 section 2's grammar, Level 4's. The length is
+// judged first, in code points, before a character is read; then the grammar, a text that is no
+// template refused for its first fault; then MaxLevel. The refusal is the format's
+// URITemplateReadRefusal's, by default a [*URITemplateSyntaxError] or a
+// [*URITemplateConstraintError], and the URITemplate beside it is the zero one.
+func (f *URITemplateFormat) Parse(text string) (URITemplate, error) {
+	return parseURITemplate(f, text, 0, len(text))
+}
+
+// ParseRange reads text[from:to] as [URITemplateFormat.Parse] reads a text. An index of a refusal
+// counts from the start of text, and not from from. A range out of the text panics.
+func (f *URITemplateFormat) ParseRange(text string, from, to int) (URITemplate, error) {
+	return parseURITemplate(f, text, from, to)
+}
+
+// TryParse reads text as [URITemplateFormat.Parse] does, and answers false where Parse refuses,
+// with the zero URITemplate. It calls no refusal and makes no error.
+func (f *URITemplateFormat) TryParse(text string) (URITemplate, bool) {
+	return tryParseURITemplate(f, text, 0, len(text))
+}
+
+// TryParseRange reads text[from:to] as [URITemplateFormat.ParseRange] does, and answers false where
+// it refuses.
+func (f *URITemplateFormat) TryParseRange(text string, from, to int) (URITemplate, bool) {
+	return tryParseURITemplate(f, text, from, to)
+}
+
+// ParseString reads text as [URITemplateFormat.Parse] does, judged by every option alike, and
+// answers the text as it was given, the same string.
+func (f *URITemplateFormat) ParseString(text string) (string, error) {
+	return parseURITemplateString(f, text, 0, len(text))
+}
+
+// ParseStringRange reads text[from:to] as [URITemplateFormat.ParseString] does, and answers that
+// slice of the text.
+func (f *URITemplateFormat) ParseStringRange(text string, from, to int) (string, error) {
+	return parseURITemplateString(f, text, from, to)
+}
+
+// TryParseString reads text as [URITemplateFormat.ParseString] does, and answers false where it
+// refuses.
+func (f *URITemplateFormat) TryParseString(text string) (string, bool) {
+	return tryParseURITemplateString(f, text, 0, len(text))
+}
+
+// TryParseStringRange reads text[from:to] as [URITemplateFormat.ParseStringRange] does, and answers
+// false where it refuses.
+func (f *URITemplateFormat) TryParseStringRange(text string, from, to int) (string, bool) {
+	return tryParseURITemplateString(f, text, from, to)
+}
+
+// Valid reports whether [URITemplateFormat.Parse] reads text. It calls no refusal and makes no
+// error, and allocates nothing.
+func (f *URITemplateFormat) Valid(text string) bool { return validURITemplate(f, text) }
+
+// ValidRange reports whether [URITemplateFormat.ParseRange] reads text[from:to].
+func (f *URITemplateFormat) ValidRange(text string, from, to int) bool {
+	return validURITemplate(f, rangeOf(text, from, to))
+}
+
+func parseURITemplateValue[T text, V any](f *URITemplateFormat, text T, from, to int,
+	value func(template string, level int) V) (V, error) {
+	if value == nil {
+		panic("internet: a value function is nil")
+	}
+	part := rangeOf(text, from, to)
+	r, j := judgeURITemplate(f, part, false)
+	if !j.ok() {
+		var zero V
+		return zero, refuseURITemplateRead(f, text, from, to, j)
+	}
+	return value(stringOf(part), r), nil
+}
+
+func tryParseURITemplateValue[T text, V any](f *URITemplateFormat, text T, from, to int,
+	value func(template string, level int) V) (V, bool) {
+	if value == nil {
+		panic("internet: a value function is nil")
+	}
+	part := rangeOf(text, from, to)
+	r, j := judgeURITemplate(f, part, false)
+	if !j.ok() {
+		var zero V
+		return zero, false
+	}
+	return value(stringOf(part), r), true
+}
+
+// ParseURITemplateValue reads text as [URITemplateFormat.Parse] does, and answers what the value
+// function makes of what the read found, the template's text and its level, as [URITemplate.Level]
+// answers it. A refusal is the format's, and the function is not called; a function answered is
+// returned as it is. A nil function panics.
+func ParseURITemplateValue[V any](f *URITemplateFormat, text string,
+	value func(template string, level int) V) (V, error) {
+	return parseURITemplateValue(f, text, 0, len(text), value)
+}
+
+// ParseURITemplateValueRange reads text[from:to] as [ParseURITemplateValue] reads a text, an index
+// counted from the start of text.
+func ParseURITemplateValueRange[V any](f *URITemplateFormat, text string, from, to int,
+	value func(template string, level int) V) (V, error) {
+	return parseURITemplateValue(f, text, from, to, value)
+}
+
+// TryParseURITemplateValue reads text as [ParseURITemplateValue] does, and answers false where it
+// refuses, without calling a refusal or the value function.
+func TryParseURITemplateValue[V any](f *URITemplateFormat, text string,
+	value func(template string, level int) V) (V, bool) {
+	return tryParseURITemplateValue(f, text, 0, len(text), value)
+}
+
+// TryParseURITemplateValueRange reads text[from:to] as [ParseURITemplateValueRange] does, and
+// answers false where it refuses.
+func TryParseURITemplateValueRange[V any](f *URITemplateFormat, text string, from, to int,
+	value func(template string, level int) V) (V, bool) {
+	return tryParseURITemplateValue(f, text, from, to, value)
 }

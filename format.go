@@ -9,7 +9,8 @@ import (
 // A format of the package reads one type and writes it under the options it was made of. Each is
 // a pointer to an immutable struct, made by its constructor and never changed, so that any number
 // of goroutines may share one, as they may share its refusals: the library's own are safe. The
-// reads of every format are in reads.go: each has the same fifteen, of one pattern.
+// reads of every format are in reads.go: each has the same fifteen, of one pattern, and a
+// template's format the ten of them that read no octets.
 
 // A kind is which method of a refusal a text or a value is refused by.
 type kind uint8

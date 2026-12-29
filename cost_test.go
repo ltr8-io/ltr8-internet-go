@@ -1,6 +1,7 @@
 package internet_test
 
 import (
+	"errors"
 	"os"
 	"runtime"
 	"strconv"
@@ -172,9 +173,9 @@ func TestCostReport(t *testing.T) {
 		t.Skip("set LTR8_COST=1 to search for the dearest texts")
 	}
 	up := internet.UpperReferenceMaxLength
-	uri, _ := internet.NewURIParser(internet.IRIOptions{MaxLength: &up})
-	iri, _ := internet.NewIRIParser(internet.IRIOptions{MaxLength: &up})
-	tp, _ := internet.NewURITemplateParser(internet.URITemplateOptions{MaxLength: &up})
+	uri, _ := internet.NewIRIFormat(internet.IRIOptions{Grammar: internet.GrammarURI, MaxLength: new(int64(up))})
+	iri, _ := internet.NewIRIFormat(internet.IRIOptions{MaxLength: new(int64(up))})
+	tp, _ := internet.NewURITemplateFormat(internet.URITemplateOptions{MaxLength: new(int64(up))})
 	mx := internet.UpperMailboxMaxLength
 	mp, _ := internet.NewMailboxFormat(internet.MailboxOptions{AllowDotAtomDomain: true, AllowInternationalized: true,
 		MaxLength: new(int64(mx))})
@@ -249,7 +250,7 @@ func TestCostReport(t *testing.T) {
 	}
 	// The writer is not limited: an expansion is as long as its values make it.
 	big := strings.Repeat("\u00e9", 1<<20)
-	tpl, _ := internet.ParseURITemplate("{x}")
+	tpl, _ := internet.StandardURITemplate.Parse("{x}")
 	vars := map[string]internet.Value{"x": internet.StringValue(big)}
 	var before, after runtime.MemStats
 	runtime.GC()
@@ -260,4 +261,44 @@ func TestCostReport(t *testing.T) {
 	runtime.ReadMemStats(&after)
 	t.Logf("expansion of a 2 MB value: %d octets out, %v, %v, %.0f MB allocated (%.1fx the value)", len(out), err, elapsed,
 		float64(after.TotalAlloc-before.TotalAlloc)/1e6, float64(after.TotalAlloc-before.TotalAlloc)/float64(len(big)))
+}
+
+// TestCountReport measures what the count costs a refusal of a length: a reference of a megabyte
+// past MaxLength is refused by Valid with no read, and by Parse with its code points counted
+// whole, for the error's Count. The README quotes the three rows.
+func TestCountReport(t *testing.T) {
+	if os.Getenv("LTR8_COST") == "" {
+		t.Skip("set LTR8_COST=1 to measure the count of a refused text")
+	}
+	const n = 1 << 20
+	mixed := strings.Repeat("\u00e9\u4e2d\U0001F600", n/9)
+	for _, it := range []struct{ name, text string }{
+		{"ASCII", "s://h/" + strings.Repeat("a", n-6)},
+		{"characters of two to four octets", "s://h/" + mixed[:len(mixed)-len("s://h/")+6]},
+		{"ill-formed octets", "s://h/" + strings.Repeat("\xff", n-6)},
+	} {
+		_, err := internet.StandardIRI.Parse(it.text)
+		var e *internet.IRIConstraintError
+		if !errors.As(err, &e) || e.Constraint != internet.ConstraintMaxLength {
+			t.Fatalf("%s: %v", it.name, err)
+		}
+		for _, read := range []struct {
+			name string
+			f    func()
+		}{
+			{"Parse", func() { _, _ = internet.StandardIRI.Parse(it.text) }},
+			{"Valid", func() { _ = internet.StandardIRI.Valid(it.text) }},
+		} {
+			runs := 0
+			start := time.Now()
+			for time.Since(start) < 300*time.Millisecond {
+				read.f()
+				runs++
+			}
+			per := time.Since(start) / time.Duration(runs)
+			mb := float64(len(it.text)) / 1e6
+			t.Logf("%-34s %-5s %8d octets %8d code points %10v a read %8.3f ms/MB %4.0f allocs", it.name, read.name,
+				len(it.text), e.Count, per, float64(per.Nanoseconds())/1e6/mb, testing.AllocsPerRun(5, read.f))
+		}
+	}
 }

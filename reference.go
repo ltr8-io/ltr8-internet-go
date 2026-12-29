@@ -3,8 +3,6 @@ package internet
 import (
 	"slices"
 	"strings"
-
-	units "ltr8.io/unicode-units"
 )
 
 // The lengths of a URI, an IRI and a URI Template, in code points. The default is the
@@ -51,7 +49,7 @@ func queryChar(c byte) bool { return pathChar(c) || c == '?' }
 // span judges s[from:to] by a set of ASCII characters, with percent-encoded triplets and, under the
 // IRI grammar, ucschar, and iprivate where the component is the query. onColon, where not nil, is
 // asked of a ':' before it is judged.
-func span(s string, from, to int, set charSet, iri, query bool) refusal {
+func span[T text](s T, from, to int, set charSet, iri, query bool) refusal {
 	for i := from; i < to; {
 		c := s[i]
 		switch {
@@ -99,7 +97,7 @@ const (
 	hostFuture
 )
 
-func isIPFuture(s string) bool {
+func isIPFuture[T text](s T) bool {
 	if len(s) < 4 || s[0] != 'v' && s[0] != 'V' {
 		return false
 	}
@@ -122,7 +120,7 @@ func isIPFuture(s string) bool {
 	return true
 }
 
-func scanReference(s string, iri bool) (refParts, refusal) {
+func scanReference[T text](s T, iri bool) (refParts, refusal) {
 	p := refParts{authStart: -1, schemeEnd: -1, userinfoEnd: -1, hostStart: -1, hostEnd: -1, portStart: -1, queryStart: -1, fragStart: -1}
 	if !iri {
 		for i := 0; i < len(s); i++ {
@@ -132,10 +130,10 @@ func scanReference(s string, iri bool) (refParts, refusal) {
 		}
 	}
 	end := len(s)
-	if h := strings.IndexByte(s, '#'); h >= 0 {
+	if h := indexByte(s, '#'); h >= 0 {
 		p.fragStart, end = h, h
 	}
-	if q := strings.IndexByte(s[:end], '?'); q >= 0 {
+	if q := indexByte(s[:end], '?'); q >= 0 {
 		p.queryStart = q
 		end = q
 	}
@@ -149,7 +147,7 @@ func scanReference(s string, iri bool) (refParts, refusal) {
 			p.schemeEnd, pos = k, k+1
 		}
 	}
-	if strings.HasPrefix(s[pos:end], "//") {
+	if hasPrefix(s[pos:end], "//") {
 		p.hasAuthority = true
 		aStart := pos + 2
 		p.authStart = aStart
@@ -166,12 +164,12 @@ func scanReference(s string, iri bool) (refParts, refusal) {
 	noScheme := p.schemeEnd < 0 && !p.hasAuthority
 	if noScheme {
 		first := p.pathEnd
-		if k := strings.IndexByte(s[pos:end], '/'); k >= 0 {
+		if k := indexByte(s[pos:end], '/'); k >= 0 {
 			first = pos + k
 		}
 		// The colon of the first segment is refused where it stands, before a character that comes
 		// earlier in the segment.
-		if k := strings.IndexByte(s[pos:first], ':'); k >= 0 {
+		if k := indexByte(s[pos:first], ':'); k >= 0 {
 			return p, refusal{ReasonColonInFirstSegment, pos + k}
 		}
 	}
@@ -195,9 +193,9 @@ func scanReference(s string, iri bool) (refParts, refusal) {
 	return p, refusal{}
 }
 
-func scanAuthority(s string, from, to int, iri bool, p *refParts) refusal {
+func scanAuthority[T text](s T, from, to int, iri bool, p *refParts) refusal {
 	hostFrom := from
-	if at := strings.IndexByte(s[from:to], '@'); at >= 0 {
+	if at := indexByte(s[from:to], '@'); at >= 0 {
 		p.userinfoEnd = from + at
 		if r := span(s, from, p.userinfoEnd, userinfoChar, iri, false); r.reason != "" {
 			return r
@@ -208,7 +206,7 @@ func scanAuthority(s string, from, to int, iri bool, p *refParts) refusal {
 	portAt := -1
 	if hostFrom < to && s[hostFrom] == '[' {
 		p.bracket = true
-		close := strings.IndexByte(s[hostFrom:to], ']')
+		close := indexByte(s[hostFrom:to], ']')
 		if close < 0 {
 			return refusal{ReasonUnclosedIPLiteral, hostFrom}
 		}
@@ -234,7 +232,7 @@ func scanAuthority(s string, from, to int, iri bool, p *refParts) refusal {
 		}
 		p.hostStart, p.hostEnd = hostFrom+1, close
 	} else {
-		colon := strings.IndexByte(s[hostFrom:to], ':')
+		colon := indexByte(s[hostFrom:to], ':')
 		hostTo := to
 		if colon >= 0 {
 			hostTo = hostFrom + colon
@@ -275,10 +273,8 @@ type IRI struct {
 	hasAuthority                                                                                                bool
 }
 
-func makeIRI(text string, p refParts) IRI { return makeIRIOf(strings.Clone(text), p) }
-
-// makeIRIOf holds the text itself, and no copy of it.
-func makeIRIOf(text string, p refParts) IRI {
+// makeIRI holds the text itself, and no copy of it.
+func makeIRI(text string, p refParts) IRI {
 	o := func(n int) int32 { return int32(n + 1) }
 	return IRI{text: text, authStart: o(p.authStart), schemeEnd: o(p.schemeEnd), userinfoEnd: o(p.userinfoEnd),
 		hostStart: o(p.hostStart), hostEnd: o(p.hostEnd), portStart: o(p.portStart), pathStart: o(p.pathStart),
@@ -354,29 +350,34 @@ func (r IRI) Fragment() (string, bool) {
 // IsRelative reports whether the reference has no scheme.
 func (r IRI) IsRelative() bool { return r.schemeEnd == 0 }
 
-// ParseURI reads a URI reference by RFC 3986 Appendix A's URI-reference. A character beyond ASCII
-// is refused first. It refuses with an *IRISyntaxError.
-func ParseURI(text string) (IRI, error) { return IRIParser{}.parse(text, false) }
+// A Grammar is the RFC a reference is read under. The zero Grammar is RFC 3987's, the standard's
+// reading of the library.
+type Grammar uint8
 
-// ParseIRI reads an IRI reference by RFC 3987 section 2.2's IRI-reference, which adds ucschar where
-// unreserved stands and iprivate in the query. RFC 3987 section 4's bidirectional rules are not
-// checked. It refuses with an *IRISyntaxError.
-func ParseIRI(text string) (IRI, error) { return IRIParser{iri: true}.parse(text, true) }
+const (
+	// GrammarIRI is RFC 3987 section 2.2's IRI-reference, which adds ucschar where unreserved
+	// stands and iprivate in the query. Section 4's bidirectional rules are not checked.
+	GrammarIRI Grammar = iota
+	// GrammarURI is RFC 3986 Appendix A's URI-reference, US-ASCII throughout: a character beyond
+	// ASCII is refused first, wherever it is.
+	GrammarURI
+)
 
-// ValidURI reports whether text is a URI reference of at most 8,192 octets.
-func ValidURI(text string) bool { return IRIParser{}.Valid(text) }
-
-// ValidIRI reports whether text is an IRI reference of at most 8,192 octets.
-func ValidIRI(text string) bool { return IRIParser{iri: true}.Valid(text) }
-
-// IRIOptions are the options of a URI or an IRI parser. A nil pointer is unset. A nil list is unset
-// and admits everything; one that is empty and not nil admits nothing, and is refused.
+// IRIOptions are what an [IRIFormat] is made of. The zero IRIOptions are the standard's reading of
+// an IRI reference with the library's errors, which is [StandardIRI]. A nil pointer is unset. A nil
+// list is unset and admits everything; one that is empty and not nil admits nothing, and is
+// refused. A length is an option where it is not nil, since 0 is a number that a caller sets; a
+// caller writes one as new(int64(64)). A refusal is nil only where the field is: a nil pointer of
+// the caller's type in it is the caller's refusal, and is called, as Go calls a method of a nil
+// pointer. A write never asks the ReadRefusal, nor a read the WriteRefusal.
 type IRIOptions struct {
+	// Grammar is the RFC a reference is read under: GrammarIRI where it is not set.
+	Grammar Grammar
 	// MinLength admits a text of at least this many code points.
-	MinLength *int
+	MinLength *int64
 	// MaxLength admits a text of at most this many code points, 0 to 65,536. It is 8,192 where
 	// unset.
-	MaxLength *int
+	MaxLength *int64
 	// Schemes admits a reference whose scheme is one of these, compared with ASCII letters folded.
 	// A relative reference has none.
 	Schemes []string
@@ -384,189 +385,292 @@ type IRIOptions struct {
 	AllowRelative *bool
 	// AllowFragment, where false, refuses a reference with a fragment. True where unset.
 	AllowFragment *bool
+	// ReadRefusal makes the error of a refused read, and is the library's own where nil.
+	ReadRefusal IRIReadRefusal
+	// WriteRefusal makes the error of a refused write, and is the library's own where nil.
+	WriteRefusal IRIWriteRefusal
 }
 
-// An IRIParser reads URI references or IRI references held to options. The zero value is the URI
-// parser of no option.
-type IRIParser struct {
+// An IRIFormat reads and writes URI or IRI references under its options. It is made by
+// [NewIRIFormat] and never changes. Its zero value reads nothing, and panics where it is used.
+//
+// A reference is its text as written, and two are equal exactly when their texts are: RFC 3986
+// section 6.2.1's simple string comparison. Nothing is normalised, so a write appends the text a
+// reference holds, where the format's read admits it. An authority's host is RFC 3986's host, and
+// a registered name is judged as its reg-name and not as a host name: "http://a_b.example/" is
+// read, though [StandardHostName] refuses "a_b.example".
+type IRIFormat struct {
 	_                      [0]func()
-	iri                    bool
-	min, max               int // the bound plus 1, and 0 where unset
+	made                   bool
+	uri                    bool
+	min, max               int64
 	schemes                []string
 	noRelative, noFragment bool
+	read                   IRIReadRefusal
+	write                  IRIWriteRefusal
 }
+
+// StandardIRI is the format of no option: an IRI reference of up to 8,192 code points, and the
+// library's errors.
+var StandardIRI = must(NewIRIFormat(IRIOptions{}))
+
+// StandardURI is the format of a URI reference of no other option.
+var StandardURI = must(NewIRIFormat(IRIOptions{Grammar: GrammarURI}))
 
 func foldScheme(s string) string { return lowerASCII(s) }
 
-// NewURIParser makes a parser of URI references, or refuses the options with an *OptionError that
-// names the first field at fault: MinLength below 0, MaxLength outside 0 to 65,536, MinLength
-// above the greatest length, set or by default, or Schemes that is empty.
-func NewURIParser(o IRIOptions) (IRIParser, error) { return newReferenceParser(o, false) }
-
-// NewIRIParser is NewURIParser for IRI references.
-func NewIRIParser(o IRIOptions) (IRIParser, error) { return newReferenceParser(o, true) }
-
-func newReferenceParser(o IRIOptions, iri bool) (IRIParser, error) {
-	p := IRIParser{iri: iri, noRelative: o.AllowRelative != nil && !*o.AllowRelative,
-		noFragment: o.AllowFragment != nil && !*o.AllowFragment}
-	hi := DefaultReferenceMaxLength
+// NewIRIFormat makes the format of the options, or refuses them with an *OptionError that names
+// the first field at fault, and a nil format: a Grammar that is neither, MinLength below 0,
+// MaxLength outside 0 to 65,536, MinLength above the greatest length, set or by default, or
+// Schemes that is empty.
+func NewIRIFormat(o IRIOptions) (*IRIFormat, error) {
+	if o.Grammar > GrammarURI {
+		return nil, &OptionError{"Grammar"}
+	}
+	f := &IRIFormat{made: true, uri: o.Grammar == GrammarURI, max: DefaultReferenceMaxLength,
+		noRelative: o.AllowRelative != nil && !*o.AllowRelative,
+		noFragment: o.AllowFragment != nil && !*o.AllowFragment, read: o.ReadRefusal, write: o.WriteRefusal}
 	if o.MinLength != nil {
 		if *o.MinLength < 0 {
-			return IRIParser{}, &OptionError{"MinLength"}
+			return nil, &OptionError{"MinLength"}
 		}
-		if *o.MinLength > 0 {
-			p.min = *o.MinLength + 1
-		}
+		f.min = *o.MinLength
 	}
 	if o.MaxLength != nil {
 		if *o.MaxLength < 0 || *o.MaxLength > UpperReferenceMaxLength {
-			return IRIParser{}, &OptionError{"MaxLength"}
+			return nil, &OptionError{"MaxLength"}
 		}
-		hi = *o.MaxLength
-		if hi != DefaultReferenceMaxLength {
-			p.max = hi + 1
-		}
+		f.max = *o.MaxLength
 	}
-	if p.min-1 > hi {
-		return IRIParser{}, &OptionError{"MinLength"}
+	if f.min > f.max {
+		return nil, &OptionError{"MinLength"}
 	}
 	if o.Schemes != nil {
 		if len(o.Schemes) == 0 {
-			return IRIParser{}, &OptionError{"Schemes"}
+			return nil, &OptionError{"Schemes"}
 		}
 		for _, s := range o.Schemes {
-			p.schemes = append(p.schemes, foldScheme(s))
+			f.schemes = append(f.schemes, foldScheme(s))
 		}
-		slices.Sort(p.schemes)
-		p.schemes = slices.Compact(p.schemes)
+		slices.Sort(f.schemes)
+		f.schemes = slices.Compact(f.schemes)
 	}
-	return p, nil
+	return f, nil
 }
 
-// MaxLength is the greatest length that the parser admits, in code points.
-func (p IRIParser) MaxLength() int {
-	if p.max > 0 {
-		return p.max - 1
+func (f *IRIFormat) check() { madeCheck(f.made, "NewIRIFormat") }
+
+// Grammar answers the RFC the format reads under: GrammarIRI until given.
+func (f *IRIFormat) Grammar() Grammar {
+	f.check()
+	if f.uri {
+		return GrammarURI
 	}
-	return DefaultReferenceMaxLength
+	return GrammarIRI
 }
 
-// Options answers the options the parser was made from, a default as unset, with Schemes folded to
-// lower case, in order, and copied.
-func (p IRIParser) Options() IRIOptions {
-	var o IRIOptions
-	if p.min > 0 {
-		v := p.min - 1
-		o.MinLength = &v
-	}
-	if p.max > 0 {
-		v := p.max - 1
-		o.MaxLength = &v
-	}
-	o.Schemes = slices.Clone(p.schemes)
-	if p.noRelative {
-		f := false
-		o.AllowRelative = &f
-	}
-	if p.noFragment {
-		f := false
-		o.AllowFragment = &f
-	}
-	return o
+// MinLength answers the least length of a text the format reads, in code points: 0 until given.
+func (f *IRIFormat) MinLength() int64 { f.check(); return f.min }
+
+// MaxLength answers the greatest length of a text the format reads, in code points: 8,192 until
+// given.
+func (f *IRIFormat) MaxLength() int64 { f.check(); return f.max }
+
+// Schemes answers the schemes the format admits, folded to lower case, in order, each once, in a
+// new slice, and true; or nil and false where every scheme is admitted.
+func (f *IRIFormat) Schemes() ([]string, bool) {
+	f.check()
+	return slices.Clone(f.schemes), f.schemes != nil
 }
 
-// Equal reports whether two parsers are made of the same options, once resolved, and read the same
-// grammar.
-func (p IRIParser) Equal(o IRIParser) bool {
-	return p.iri == o.iri && p.min == o.min && p.max == o.max && p.noRelative == o.noRelative &&
-		p.noFragment == o.noFragment && slices.Equal(p.schemes, o.schemes) && (p.schemes == nil) == (o.schemes == nil)
+// AllowRelative reports whether the format reads a reference with no scheme: true until given.
+func (f *IRIFormat) AllowRelative() bool { f.check(); return !f.noRelative }
+
+// AllowFragment reports whether the format reads a reference with a fragment: true until given.
+func (f *IRIFormat) AllowFragment() bool { f.check(); return !f.noFragment }
+
+// An IRIReadRefusal makes the error that a refused read of an [IRIFormat] returns, and the read
+// returns it as it is. A method is called only where a read refuses: never by a TryParse or a
+// Valid. Each is handed the very string the read was given, and the range read; a read of a []byte
+// hands a new string of the array's octets up to the range's end, made for the call alone. Then the
+// format that refused, and why. An error answered must not be nil: a nil one panics.
+type IRIReadRefusal interface {
+	// Syntax is the error for text[from:to], which is no reference under the format's grammar: why,
+	// and where, as a byte index into text, counted from its start and not from from.
+	Syntax(text string, from, to int, f *IRIFormat, reason Reason, index int) error
+	// Length is the error for text[from:to], whose length in code points, count, is outside bound,
+	// the MinLength or the MaxLength that constraint names. It is judged before the grammar, and
+	// the range is counted whole only once it is refused.
+	Length(text string, from, to int, f *IRIFormat, constraint Constraint, count, bound int64) error
+	// Constraint is the error for text[from:to], a reference whose scheme ends at schemeEnd, a byte
+	// index into text of its ":", or -1 where it has none, which breaks constraint, the first of
+	// AllowRelative, Schemes and AllowFragment that it breaks.
+	Constraint(text string, from, to int, f *IRIFormat, constraint Constraint, schemeEnd int) error
 }
 
-// Violation names the constraint that a reference breaks, in the order MinLength, MaxLength,
-// AllowRelative, Schemes, AllowFragment, and whether it breaks one. The length is the reference's
-// text in code points.
-func (p IRIParser) Violation(r IRI) (Constraint, bool) {
-	if p.min > 0 && units.ShorterThanCodePoints(r.text, int64(p.min-1)) {
-		return ConstraintMinLength, true
-	}
-	if units.LongerThanCodePoints(r.text, int64(p.MaxLength())) {
-		return ConstraintMaxLength, true
-	}
-	return p.optionViolation(r)
+// An IRIWriteRefusal makes the error that a refused write of an [IRIFormat] returns, and the write
+// returns it as it is, with the destination unchanged. A method is called only where a write
+// refuses: never by a Writable. An error answered must not be nil: a nil one panics.
+type IRIWriteRefusal interface {
+	// Syntax is the error for text, which the format's read refuses for the reason at the byte
+	// index into text: the caller's own string, or the text an IRI holds.
+	Syntax(text string, f *IRIFormat, reason Reason, index int) error
+	// Length is the error for a text whose length in code points, count, is outside bound, the
+	// MinLength or the MaxLength that constraint names. It is handed no text, since a reference
+	// may be long.
+	Length(f *IRIFormat, constraint Constraint, count, bound int64) error
+	// Constraint is the error for text, whose scheme ends at schemeEnd, -1 where it has none, which
+	// breaks constraint, as [IRIReadRefusal] is handed it.
+	Constraint(text string, f *IRIFormat, constraint Constraint, schemeEnd int) error
 }
 
-// optionViolation is Violation without the length, which Parse and Valid have judged already, so
-// that a text is counted once.
-func (p IRIParser) optionViolation(r IRI) (Constraint, bool) {
-	if p.noRelative && r.IsRelative() {
-		return ConstraintAllowRelative, true
+// judgeIRI judges the length first, then the grammar, then the options in the order AllowRelative,
+// Schemes, AllowFragment.
+func judgeIRI[T text](f *IRIFormat, part T, _ bool) (refParts, judged) {
+	f.check()
+	if shorterThan(part, f.min) {
+		return refParts{}, judged{kind: kindLength, constraint: ConstraintMinLength}
 	}
-	if p.schemes != nil {
-		s, ok := r.Scheme()
-		if !ok {
-			return ConstraintSchemes, true
+	if longerThan(part, f.max) {
+		return refParts{}, judged{kind: kindLength, constraint: ConstraintMaxLength}
+	}
+	p, r := scanReference(part, !f.uri)
+	if r.reason != "" {
+		return refParts{}, syntaxOf(r)
+	}
+	if c := iriViolation(f, part, p); c != "" {
+		return refParts{}, judged{kind: kindConstraint, constraint: c, schemeEnd: p.schemeEnd}
+	}
+	return p, judged{}
+}
+
+func iriViolation[T text](f *IRIFormat, part T, p refParts) Constraint {
+	if f.noRelative && p.schemeEnd < 0 {
+		return ConstraintAllowRelative
+	}
+	if f.schemes != nil && (p.schemeEnd < 0 || !admitsScheme(f, part[:p.schemeEnd])) {
+		return ConstraintSchemes
+	}
+	if f.noFragment && p.fragStart >= 0 {
+		return ConstraintAllowFragment
+	}
+	return ""
+}
+
+// admitsScheme compares the scheme with each admitted, ASCII letters folded, and allocates nothing.
+func admitsScheme[T text](f *IRIFormat, scheme T) bool {
+	for _, s := range f.schemes {
+		if len(s) == len(scheme) && foldsTo(scheme, s) {
+			return true
 		}
-		if _, found := slices.BinarySearch(p.schemes, foldScheme(s)); !found {
-			return ConstraintSchemes, true
+	}
+	return false
+}
+
+// foldsTo reports whether t, its ASCII letters folded to lower case, is s, of the same length.
+func foldsTo[T text](t T, s string) bool {
+	for i := 0; i < len(s); i++ {
+		c := t[i]
+		if 'A' <= c && c <= 'Z' {
+			c += 'a' - 'A'
+		}
+		if c != s[i] {
+			return false
 		}
 	}
-	if p.noFragment {
-		if _, ok := r.Fragment(); ok {
-			return ConstraintAllowFragment, true
+	return true
+}
+
+func (f *IRIFormat) bound(c Constraint) int64 {
+	if c == ConstraintMinLength {
+		return f.min
+	}
+	return f.max
+}
+
+func refuseIRIRead[T text](f *IRIFormat, text T, from, to int, j judged) error {
+	switch j.kind {
+	case kindLength:
+		count := codePoints(text[from:to])
+		if f.read == nil {
+			return &IRIConstraintError{j.constraint, count, f.bound(j.constraint)}
 		}
+		return answered(f.read.Length(handed(text, to), from, to, f, j.constraint, count, f.bound(j.constraint)),
+			"IRIReadRefusal", "Length")
+	case kindConstraint:
+		if f.read == nil {
+			return &IRIConstraintError{j.constraint, -1, -1}
+		}
+		end := j.schemeEnd
+		if end >= 0 {
+			end += from
+		}
+		return answered(f.read.Constraint(handed(text, to), from, to, f, j.constraint, end), "IRIReadRefusal",
+			"Constraint")
 	}
-	return "", false
+	if f.read == nil {
+		return &IRISyntaxError{j.reason, j.at(from)}
+	}
+	return answered(f.read.Syntax(handed(text, to), from, to, f, j.reason, j.at(from)), "IRIReadRefusal", "Syntax")
 }
 
-// limit is the limit that a length constraint broke, for the message of the refusal.
-func (p IRIParser) limit(c Constraint) int {
-	switch c {
-	case ConstraintMinLength:
-		return p.min - 1
-	case ConstraintMaxLength:
-		return p.MaxLength()
+// valueOfIRI hands a value function the reference's text and where its parts stand in it.
+func valueOfIRI[T text, V any](part T, p refParts, value func(reference string, schemeEnd, userinfoEnd,
+	hostFrom, hostTo int, hostKind string, portAt, pathFrom, queryAt, fragmentAt int) V) V {
+	kind, portAt := "", -1
+	if p.hasAuthority {
+		kind = [...]string{"reg-name", "ipv4", "ipv6", "ip-future"}[p.kind]
 	}
-	return -1
+	if p.portStart >= 0 {
+		portAt = p.portStart - 1
+	}
+	return value(stringOf(part), p.schemeEnd, p.userinfoEnd, p.hostStart, p.hostEnd, kind, portAt,
+		p.pathStart, p.queryStart, p.fragStart)
 }
 
-func (p IRIParser) parse(text string, iri bool) (IRI, error) {
-	if p.min > 0 && units.ShorterThanCodePoints(text, int64(p.min-1)) {
-		return IRI{}, &IRIConstraintError{ConstraintMinLength, p.min - 1}
+// Append appends the reference as written, and answers the destination. It refuses a reference
+// that the format's read would refuse in its text, for the same reason, index or constraint: one
+// read under another grammar or other options. The zero IRI is the empty relative reference, and
+// is written where the format reads the empty text. The refusal is the format's IRIWriteRefusal's,
+// by default an [*IRISyntaxError] or an [*IRIConstraintError], and beside it the destination is as
+// it was given.
+func (f *IRIFormat) Append(dst []byte, r IRI) ([]byte, error) { return f.AppendString(dst, r.text) }
+
+// iriError is the library's own refusal of a write of text, made where a format has no
+// WriteRefusal. A format's ReadRefusal is never asked of a write.
+func (f *IRIFormat) iriError(text string, j judged) error {
+	switch j.kind {
+	case kindLength:
+		return &IRIConstraintError{Constraint: j.constraint, Count: codePoints(text),
+			Bound: f.bound(j.constraint)}
+	case kindConstraint:
+		return &IRIConstraintError{Constraint: j.constraint, Count: -1, Bound: -1}
 	}
-	if units.LongerThanCodePoints(text, int64(p.MaxLength())) {
-		return IRI{}, &IRIConstraintError{ConstraintMaxLength, p.MaxLength()}
-	}
-	return p.read(text, iri)
+	return &IRISyntaxError{j.reason, j.index}
 }
 
-// read is parse after the length, which the caller has judged.
-func (p IRIParser) read(text string, iri bool) (IRI, error) {
-	parts, f := scanReference(text, iri)
-	if f.reason != "" {
-		return IRI{}, &IRISyntaxError{f.reason, f.index}
+// AppendString appends text as it is given, where [IRIFormat.ParseString] reads it, and refuses it
+// otherwise, as that read does, handing the refusal the caller's own string.
+func (f *IRIFormat) AppendString(dst []byte, text string) ([]byte, error) {
+	if _, j := judgeIRI(f, text, false); !j.ok() {
+		if f.write == nil {
+			return dst, f.iriError(text, j)
+		}
+		switch j.kind {
+		case kindLength:
+			return dst, answered(f.write.Length(f, j.constraint, codePoints(text), f.bound(j.constraint)),
+				"IRIWriteRefusal", "Length")
+		case kindConstraint:
+			return dst, answered(f.write.Constraint(text, f, j.constraint, j.schemeEnd), "IRIWriteRefusal",
+				"Constraint")
+		}
+		return dst, answered(f.write.Syntax(text, f, j.reason, j.index), "IRIWriteRefusal", "Syntax")
 	}
-	r := makeIRI(text, parts)
-	if c, bad := p.optionViolation(r); bad {
-		return IRI{}, &IRIConstraintError{c, p.limit(c)}
-	}
-	return r, nil
+	return append(dst, text...), nil
 }
 
-// Parse reads a reference of the parser's grammar. The length is judged first, before a character
-// is read, and refused with an *IRIConstraintError, as every other option is once the text is a
-// reference. A text that is no reference is refused with an *IRISyntaxError.
-func (p IRIParser) Parse(text string) (IRI, error) { return p.parse(text, p.iri) }
+// Writable reports whether [IRIFormat.Append] writes the reference. It calls no refusal.
+func (f *IRIFormat) Writable(r IRI) bool { return f.Valid(r.text) }
 
-// Valid reports whether the parser reads text.
-func (p IRIParser) Valid(text string) bool {
-	if p.min > 0 && units.ShorterThanCodePoints(text, int64(p.min-1)) ||
-		units.LongerThanCodePoints(text, int64(p.MaxLength())) {
-		return false
-	}
-	parts, f := scanReference(text, p.iri)
-	if f.reason != "" {
-		return false
-	}
-	_, bad := p.optionViolation(makeIRIOf(text, parts))
-	return !bad
-}
+// WritableString reports whether [IRIFormat.AppendString] writes text.
+func (f *IRIFormat) WritableString(text string) bool { return f.Valid(text) }

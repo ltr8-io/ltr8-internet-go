@@ -2,8 +2,6 @@ package internet
 
 import (
 	"strings"
-
-	units "ltr8.io/unicode-units"
 )
 
 func isLiteralASCII(c byte) bool {
@@ -207,171 +205,222 @@ func (t URITemplate) Variables() []string {
 	return out
 }
 
-// ParseURITemplate reads a template of at most 8,192 octets. It refuses with a
-// *URITemplateSyntaxError, or, for its length, a *URITemplateConstraintError.
-func ParseURITemplate(text string) (URITemplate, error) { return URITemplateParser{}.Parse(text) }
-
-// ValidURITemplate reports whether text is a template of at most 8,192 octets.
-func ValidURITemplate(text string) bool { return URITemplateParser{}.Valid(text) }
-
 // The lengths of a URI Template, as a reference's.
 const (
 	DefaultTemplateMaxLength = DefaultReferenceMaxLength
 	UpperTemplateMaxLength   = UpperReferenceMaxLength
 )
 
-// URITemplateOptions are the options of a template parser. A nil pointer is unset.
+// URITemplateOptions are what a [URITemplateFormat] is made of. The zero URITemplateOptions are the
+// standard's reading of a template with the library's errors, which is [StandardURITemplate]. A nil
+// pointer is unset. A length is an option where it is not nil, since 0 is a number that a caller
+// sets; a caller writes one as new(int64(64)). A refusal is nil only where the field is: a nil
+// pointer of the caller's type in it is the caller's refusal, and is called, as Go calls a method
+// of a nil pointer. A write never asks the ReadRefusal, nor a read the WriteRefusal.
 type URITemplateOptions struct {
 	// MinLength admits a text of at least this many code points.
-	MinLength *int
+	MinLength *int64
 	// MaxLength admits a text of at most this many code points, 0 to 65,536. It is 8,192 where
 	// unset.
-	MaxLength *int
+	MaxLength *int64
 	// MaxLevel admits a template of this level or below, 1 to 4. It is 4 where unset.
 	MaxLevel *int
+	// ReadRefusal makes the error of a refused read, and is the library's own where nil.
+	ReadRefusal URITemplateReadRefusal
+	// WriteRefusal makes the error of a refused write, and is the library's own where nil.
+	WriteRefusal URITemplateWriteRefusal
 }
 
-// A URITemplateParser reads templates held to options. Its zero value is the parser of no option.
-type URITemplateParser struct {
+// A URITemplateFormat reads and writes URI Templates under its options. It is made by
+// [NewURITemplateFormat] and never changes. Its zero value reads nothing, and panics where it is
+// used. A template is a pattern, and its expansion is no write of its text:
+// [URITemplate.Expand] stays on the template. A format reads a string or a range of one, and no
+// octets.
+type URITemplateFormat struct {
 	_        [0]func()
-	min, max int // the bound plus 1, and 0 where unset
-	level    int // 0 where unset
+	made     bool
+	min, max int64
+	level    int
+	read     URITemplateReadRefusal
+	write    URITemplateWriteRefusal
 }
 
-// NewURITemplateParser makes a parser of the options, or refuses them with an *OptionError that
-// names the first field at fault: MinLength below 0, MaxLength outside 0 to 65,536, MaxLevel
-// outside 1 to 4, or MinLength above the greatest length, set or by default.
-func NewURITemplateParser(o URITemplateOptions) (URITemplateParser, error) {
-	var p URITemplateParser
-	hi := DefaultTemplateMaxLength
+// StandardURITemplate is the format of no option: a template of any level, of up to 8,192 code
+// points, and the library's errors.
+var StandardURITemplate = must(NewURITemplateFormat(URITemplateOptions{}))
+
+// NewURITemplateFormat makes the format of the options, or refuses them with an *OptionError that
+// names the first field at fault, and a nil format: MinLength below 0, MaxLength outside 0 to
+// 65,536, MaxLevel outside 1 to 4, or MinLength above the greatest length, set or by default.
+func NewURITemplateFormat(o URITemplateOptions) (*URITemplateFormat, error) {
+	f := &URITemplateFormat{made: true, max: DefaultTemplateMaxLength, level: 4, read: o.ReadRefusal,
+		write: o.WriteRefusal}
 	if o.MinLength != nil {
 		if *o.MinLength < 0 {
-			return URITemplateParser{}, &OptionError{"MinLength"}
+			return nil, &OptionError{"MinLength"}
 		}
-		if *o.MinLength > 0 {
-			p.min = *o.MinLength + 1
-		}
+		f.min = *o.MinLength
 	}
 	if o.MaxLength != nil {
 		if *o.MaxLength < 0 || *o.MaxLength > UpperTemplateMaxLength {
-			return URITemplateParser{}, &OptionError{"MaxLength"}
+			return nil, &OptionError{"MaxLength"}
 		}
-		hi = *o.MaxLength
-		if hi != DefaultTemplateMaxLength {
-			p.max = hi + 1
-		}
+		f.max = *o.MaxLength
 	}
 	if o.MaxLevel != nil {
 		if *o.MaxLevel < 1 || *o.MaxLevel > 4 {
-			return URITemplateParser{}, &OptionError{"MaxLevel"}
+			return nil, &OptionError{"MaxLevel"}
 		}
-		if *o.MaxLevel != 4 {
-			p.level = *o.MaxLevel
-		}
+		f.level = *o.MaxLevel
 	}
-	if p.min-1 > hi {
-		return URITemplateParser{}, &OptionError{"MinLength"}
+	if f.min > f.max {
+		return nil, &OptionError{"MinLength"}
 	}
-	return p, nil
+	return f, nil
 }
 
-// MaxLength is the greatest length that the parser admits, in code points.
-func (p URITemplateParser) MaxLength() int {
-	if p.max > 0 {
-		return p.max - 1
-	}
-	return DefaultTemplateMaxLength
+func (f *URITemplateFormat) check() { madeCheck(f.made, "NewURITemplateFormat") }
+
+// MinLength answers the least length of a text the format reads, in code points: 0 until given.
+func (f *URITemplateFormat) MinLength() int64 { f.check(); return f.min }
+
+// MaxLength answers the greatest length of a text the format reads, in code points: 8,192 until
+// given.
+func (f *URITemplateFormat) MaxLength() int64 { f.check(); return f.max }
+
+// MaxLevel answers the highest level of a template the format reads: 4 until given.
+func (f *URITemplateFormat) MaxLevel() int { f.check(); return f.level }
+
+// A URITemplateReadRefusal makes the error that a refused read of a [URITemplateFormat] returns,
+// and the read returns it as it is. A method is called only where a read refuses: never by a
+// TryParse or a Valid. Each is handed the very string the read was given, and the range read; then
+// the format that refused, and why. An error answered must not be nil: a nil one panics.
+type URITemplateReadRefusal interface {
+	// Syntax is the error for text[from:to], which is no template: why, and where, as a byte index
+	// into text, counted from its start and not from from.
+	Syntax(text string, from, to int, f *URITemplateFormat, reason Reason, index int) error
+	// Length is the error for text[from:to], whose length in code points, count, is outside bound,
+	// the MinLength or the MaxLength that constraint names. It is judged before the grammar, and
+	// the range is counted whole only once it is refused.
+	Length(text string, from, to int, f *URITemplateFormat, constraint Constraint, count, bound int64) error
+	// Bound is the error for text[from:to], a template of level, above bound, the format's
+	// MaxLevel, which constraint names.
+	Bound(text string, from, to int, f *URITemplateFormat, constraint Constraint, level, bound int) error
 }
 
-// Options answers the options the parser was made from, a default as unset.
-func (p URITemplateParser) Options() URITemplateOptions {
-	var o URITemplateOptions
-	if p.min > 0 {
-		v := p.min - 1
-		o.MinLength = &v
-	}
-	if p.max > 0 {
-		v := p.max - 1
-		o.MaxLength = &v
-	}
-	if p.level > 0 {
-		v := p.level
-		o.MaxLevel = &v
-	}
-	return o
+// A URITemplateWriteRefusal makes the error that a refused write of a [URITemplateFormat] returns,
+// and the write returns it as it is, with the destination unchanged. A method is called only where
+// a write refuses: never by a Writable. An error answered must not be nil: a nil one panics.
+type URITemplateWriteRefusal interface {
+	// Syntax is the error for text, which the format's read refuses for the reason at the byte
+	// index into text: the caller's own string, or the text a URITemplate holds.
+	Syntax(text string, f *URITemplateFormat, reason Reason, index int) error
+	// Length is the error for a text whose length in code points, count, is outside bound, the
+	// MinLength or the MaxLength that constraint names. It is handed no text, since a template may
+	// be long.
+	Length(f *URITemplateFormat, constraint Constraint, count, bound int64) error
+	// Bound is the error for text, a template of level, above bound, as [URITemplateReadRefusal]
+	// is handed it.
+	Bound(text string, f *URITemplateFormat, constraint Constraint, level, bound int) error
 }
 
-// Equal reports whether two parsers are made of the same options, once resolved.
-func (p URITemplateParser) Equal(o URITemplateParser) bool {
-	return p.min == o.min && p.max == o.max && p.level == o.level
-}
-
-// limit is the limit that a length constraint broke, for the message of the refusal.
-func (p URITemplateParser) limit(c Constraint) int {
-	switch c {
-	case ConstraintMinLength:
-		return p.min - 1
-	case ConstraintMaxLength:
-		return p.MaxLength()
+// judgeURITemplate judges the length first, then the grammar, then MaxLevel.
+func judgeURITemplate[T text](f *URITemplateFormat, part T, _ bool) (int, judged) {
+	f.check()
+	if shorterThan(part, f.min) {
+		return 0, judged{kind: kindLength, constraint: ConstraintMinLength}
 	}
-	return -1
-}
-
-// Violation names the constraint that a template breaks, in the order MinLength, MaxLength,
-// MaxLevel, and whether it breaks one. The zero URITemplate, the empty one, is a value.
-func (p URITemplateParser) Violation(t URITemplate) (Constraint, bool) {
-	if p.min > 0 && units.ShorterThanCodePoints(t.text, int64(p.min-1)) {
-		return ConstraintMinLength, true
+	if longerThan(part, f.max) {
+		return 0, judged{kind: kindLength, constraint: ConstraintMaxLength}
 	}
-	if units.LongerThanCodePoints(t.text, int64(p.MaxLength())) {
-		return ConstraintMaxLength, true
-	}
-	return p.optionViolation(t)
-}
-
-// optionViolation is Violation without the length, which Parse and Valid have judged already, so
-// that a text is counted once.
-func (p URITemplateParser) optionViolation(t URITemplate) (Constraint, bool) {
-	if p.level > 0 && t.Level() > p.level {
-		return ConstraintMaxLevel, true
-	}
-	return "", false
-}
-
-// Parse reads a template. The length is judged first, before a character is read, and MaxLevel
-// once the text is a template.
-func (p URITemplateParser) Parse(text string) (URITemplate, error) {
-	if p.min > 0 && units.ShorterThanCodePoints(text, int64(p.min-1)) {
-		return URITemplate{}, &URITemplateConstraintError{ConstraintMinLength, p.min - 1}
-	}
-	if units.LongerThanCodePoints(text, int64(p.MaxLength())) {
-		return URITemplate{}, &URITemplateConstraintError{ConstraintMaxLength, p.MaxLength()}
-	}
-	return p.read(text)
-}
-
-// read is Parse after the length, which the caller has judged.
-func (p URITemplateParser) read(text string) (URITemplate, error) {
-	level, r := scanTemplate(text)
+	level, r := scanTemplate(stringOf(part))
 	if r.reason != "" {
-		return URITemplate{}, &URITemplateSyntaxError{r.reason, r.index}
+		return 0, syntaxOf(r)
 	}
-	t := URITemplate{strings.Clone(text), uint8(level)}
-	if c, bad := p.optionViolation(t); bad {
-		return URITemplate{}, &URITemplateConstraintError{c, p.limit(c)}
+	if level > f.level {
+		return 0, judged{kind: kindBound, constraint: ConstraintMaxLevel, figure: int64(level)}
 	}
-	return t, nil
+	return level, judged{}
 }
 
-// Valid reports whether the parser reads text.
-func (p URITemplateParser) Valid(text string) bool {
-	if p.min > 0 && units.ShorterThanCodePoints(text, int64(p.min-1)) ||
-		units.LongerThanCodePoints(text, int64(p.MaxLength())) {
-		return false
+func (f *URITemplateFormat) bound(c Constraint) int64 {
+	if c == ConstraintMinLength {
+		return f.min
 	}
-	level, r := scanTemplate(text)
-	return r.reason == "" && (p.level == 0 || level <= p.level)
+	return f.max
 }
+
+func refuseURITemplateRead[T text](f *URITemplateFormat, text T, from, to int, j judged) error {
+	switch j.kind {
+	case kindLength:
+		count := codePoints(text[from:to])
+		if f.read == nil {
+			return &URITemplateConstraintError{j.constraint, count, f.bound(j.constraint)}
+		}
+		return answered(f.read.Length(handed(text, to), from, to, f, j.constraint, count, f.bound(j.constraint)),
+			"URITemplateReadRefusal", "Length")
+	case kindBound:
+		if f.read == nil {
+			return &URITemplateConstraintError{j.constraint, -1, -1}
+		}
+		return answered(f.read.Bound(handed(text, to), from, to, f, j.constraint, int(j.figure), f.level),
+			"URITemplateReadRefusal", "Bound")
+	}
+	if f.read == nil {
+		return &URITemplateSyntaxError{j.reason, j.at(from)}
+	}
+	return answered(f.read.Syntax(handed(text, to), from, to, f, j.reason, j.at(from)), "URITemplateReadRefusal",
+		"Syntax")
+}
+
+// Append appends the template as written, and answers the destination. It refuses a template that
+// the format's read would refuse in its text, for the same reason, index or constraint: one of a
+// level above MaxLevel, or of a length outside the format's. The zero URITemplate is the empty
+// template, and is written where the format reads the empty text. The refusal is the format's
+// URITemplateWriteRefusal's, by default a [*URITemplateSyntaxError] or a
+// [*URITemplateConstraintError], and beside it the destination is as it was given.
+func (f *URITemplateFormat) Append(dst []byte, t URITemplate) ([]byte, error) {
+	return f.AppendString(dst, t.text)
+}
+
+// templateError is the library's own refusal of a write of text, made where a format has no
+// WriteRefusal. A format's ReadRefusal is never asked of a write.
+func (f *URITemplateFormat) templateError(text string, j judged) error {
+	switch j.kind {
+	case kindLength:
+		return &URITemplateConstraintError{Constraint: j.constraint, Count: codePoints(text),
+			Bound: f.bound(j.constraint)}
+	case kindBound:
+		return &URITemplateConstraintError{Constraint: j.constraint, Count: -1, Bound: -1}
+	}
+	return &URITemplateSyntaxError{j.reason, j.index}
+}
+
+// AppendString appends text as it is given, where [URITemplateFormat.ParseString] reads it, and
+// refuses it otherwise, as that read does, handing the refusal the caller's own string.
+func (f *URITemplateFormat) AppendString(dst []byte, text string) ([]byte, error) {
+	if _, j := judgeURITemplate(f, text, false); !j.ok() {
+		if f.write == nil {
+			return dst, f.templateError(text, j)
+		}
+		switch j.kind {
+		case kindLength:
+			return dst, answered(f.write.Length(f, j.constraint, codePoints(text), f.bound(j.constraint)),
+				"URITemplateWriteRefusal", "Length")
+		case kindBound:
+			return dst, answered(f.write.Bound(text, f, j.constraint, int(j.figure), f.level),
+				"URITemplateWriteRefusal", "Bound")
+		}
+		return dst, answered(f.write.Syntax(text, f, j.reason, j.index), "URITemplateWriteRefusal", "Syntax")
+	}
+	return append(dst, text...), nil
+}
+
+// Writable reports whether [URITemplateFormat.Append] writes the template. It calls no refusal.
+func (f *URITemplateFormat) Writable(t URITemplate) bool { return f.Valid(t.text) }
+
+// WritableString reports whether [URITemplateFormat.AppendString] writes text.
+func (f *URITemplateFormat) WritableString(text string) bool { return f.Valid(text) }
 
 // A Value is what a variable stands for in an expansion: a string, a list of strings, or a map of
 // strings in the order the caller gives, which RFC 6570 section 2.4.2 leaves to the caller. A Value
