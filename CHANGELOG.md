@@ -8,7 +8,8 @@ every port; its patch is this port's own.
 - **Formats replace the parsers of addresses, networks and EUIs.** `IPv4AddressFormat`,
   `IPv6AddressFormat`, `IPv4NetworkFormat`, `IPv6NetworkFormat` and `EUIFormat` each read and
   write one type under the options they are made of, and are made by `NewIPv4AddressFormat` and
-  its kin, a pointer beside an `*OptionError`. The formats of no option are
+  its kin, a pointer beside an `*OptionError`. The format beside that error is nil, where the
+  parser beside 1.0.0's was the zero parser, a value. The formats of no option are
   `StandardIPv4Address`, `StandardIPv6Address`, `StandardIPv4Network`, `StandardIPv6Network`,
   `StandardEUI` and `StandardEUI64`. Each has fifteen reads: of a string, a range of one and a
   range of octets, by `Parse`, `TryParse`, `ParseString`, `TryParseString` and `Valid`; and an EUI's
@@ -48,10 +49,12 @@ every port; its patch is this port's own.
   `AllowInternationalized` are `bool`, false where unset as they were, and its `MinLength` and
   `MaxLength` `*int64`. `HostOptions` is new. `UnmarshalText` of each value reads as its standard
   format does, which is as the function it named did.
-- **A mailbox's refusal of a length holds the count.** `MailboxConstraintError.Bound` is an
-  `int64`, and `Count`, new, is the text's length in code points, -1 where the constraint is no
-  length. The message is as it was. A format's refusal counts the text whole, once it is refused;
-  its quiet read and its check read no further than before.
+- **A mailbox format's write refuses what its read refuses.** `MailboxParser.Violation` judged a
+  mailbox's length alone, and that only under `AllowDotAtomDomain`, so it admitted a mailbox read
+  under wider options than the parser's. A format's `Append` and `Writable` judge the mailbox's text
+  as its read would: a mailbox read under `AllowInternationalized` or `AllowDotAtomDomain` is
+  refused by a format without them, with the syntax refusal its read gives (`CHARACTER`, `DOMAIN`,
+  `DOMAIN_TOO_LONG`, `LOCAL_PART_TOO_LONG`).
 - **Formats replace the parsers of references and templates.** `IRIFormat`, made by
   `NewIRIFormat`, reads under its `Grammar`, `GrammarIRI` until `GrammarURI` is given, and
   `StandardIRI` and `StandardURI` are the two of no other option. `URITemplateFormat`, made by
@@ -66,11 +69,16 @@ every port; its patch is this port's own.
   `IRIOptions` and `URITemplateOptions` are the formats' options now: their `MinLength` and
   `MaxLength` are `*int64`, `IRIOptions` has `Grammar`, and each has the refusals.
   `AllowRelative`, `AllowFragment` and `MaxLevel` are as they were.
-- **A reference's and a template's refusal of a length holds the count.**
-  `IRIConstraintError.Bound` and `URITemplateConstraintError.Bound` are `int64`, and `Count`, new
-  in each, is the text's length in code points, -1 where the constraint is no length. A format's
+- **A reference's and a template's refusal of a length holds the count.** `IRIConstraintError.Bound`
+  and `URITemplateConstraintError.Bound` are `int64`, and `Count`, new in each and declared before
+  `Bound`, is the text's length in code points, -1 where the constraint is no length. A format's
   refusal of a length counts the text whole once it is refused; `UnmarshalText` reads as the
   standard format does.
+- **A mailbox's refusal of a length holds the count.** `MailboxConstraintError.Bound` is an `int64`,
+  and `Count`, new, is the text's length in code points, -1 where the constraint is no length. Its
+  fields are `Constraint`, `Count` and `Bound`, in that order, so a composite literal of 1.0.0's two
+  fields does not compile. The message is as it was. A format's refusal counts the text whole, once
+  it is refused; its quiet read and its check read no further than before.
 - **`MarshalText` is the standard format's write.** It refuses what `UnmarshalText` would refuse in
   its text, where 1.0.0 wrote it: a reference or a template of more than 8,192 code points, read
   under a raised `MaxLength`, and a mailbox that RFC 5321's mailbox does not hold, read under

@@ -7,11 +7,11 @@ import (
 )
 
 // The pad that a ranged read places a case's text in, so that an index counted from the range and
-// not from the text is caught: beyond ASCII and beyond the Basic Multilingual Plane before, and
-// beyond ASCII after.
+// not from the text is caught: beyond ASCII, beyond the Basic Multilingual Plane and an octet of no
+// character before, and beyond ASCII and a character cut short after.
 const (
-	padBefore = "\u00e9\U0001F600:"
-	padAfter  = ":\u00e9"
+	padBefore = "\u00e9\U0001F600\xff:"
+	padAfter  = ":\u00e9\xe2\x82"
 )
 
 // errQuiet stands for a quiet read's false, which has no error of its own.

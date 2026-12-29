@@ -10,6 +10,9 @@ It is the Go port of the ltr8-internet project, one library in several languages
 https://ltr8.io/internet/go, and the documentation of the ltr8 libraries is published at
 https://ltr8.io.
 
+The formats this README describes are on `main` and in no release. The release below has the
+parsers that the changelog's `Unreleased` says the formats replace:
+
 ```
 go get ltr8.io/internet@v1.0.0
 ```
@@ -35,7 +38,7 @@ out, err := t.ExpandMap(map[string]internet.Value{"id": internet.StringValue("a 
 ```
 
 Each read has a `Valid` form that allocates nothing for an address, a network, an EUI, an ASCII
-host name and a template.
+host name, a mailbox, a reference and a template.
 
 ### Formats
 
@@ -55,16 +58,17 @@ and no format beside it. The zero format reads nothing, and panics where it is u
 
 A format reads a text in fifteen ways: `Parse` the whole of a string, `ParseRange` a range of one,
 and `ParseBytes` a range of octets, each with a quiet `TryParse...` that answers false where the
-read refuses, and `Valid`, `ValidRange` and `ValidBytes`; `ParseString` and `TryParseString`, in
-the same three forms, read the text as given and answer it. An index counts from the start of the
-text and not from the range. An EUI's format reads to a `uint64` as well, by `ParseUint64` and its
-forms. `ParseIPv4AddressValue` and its kin read to a caller's own type, by a function handed the
-parts: an IPv4 address's 32 bits, an IPv6 address's two halves, a network's bits and prefix length,
-an EUI's number, a host name's text and whether it is an IDN, a host's by three functions, one of
-each kind, a host and port's the same with the port, a mailbox's text and its `@`, a reference's
-text and where each part stands in it, and a template's text and its level. A template is read from
-a string alone, as in the other ports. A read by a
-value function does not make a host name's two forms.
+read refuses, and `Valid`, `ValidRange` and `ValidBytes`; `ParseString` and `TryParseString`, in the
+same three forms, read the text as given and answer it. An index counts from the start of the text
+and not from the range. A range out of the text panics with the library's message, and a range of
+octets past their length does so whatever the array's capacity holds. An EUI's format reads to a
+`uint64` as well, by `ParseUint64` and its forms. `ParseIPv4AddressValue` and its kin read to a
+caller's own type, by a function handed the parts: an IPv4 address's 32 bits, an IPv6 address's two
+halves, a network's bits and prefix length, an EUI's number, a host name's text and whether it is
+an IDN, a host's by three functions, one of each kind, a host and port's the same with the port, a
+mailbox's text and its `@`, a reference's text and where each part stands in it, and a template's
+text and its level. A template is read from a string alone, and from no octets. A read by a value
+function does not make a host name's two forms.
 
 A format writes by `Append(dst, v)`, by `Append` of the parts (`AppendBits`, `AppendUint64`,
 `AppendIPv4Bits` and `AppendIPv6Bits` of a host and of a host and port), and by
@@ -74,17 +78,20 @@ an IPv6 address written by an IPv4 format, a network with host bits, an address 
 refuses. A value that no text spells is a `*TextError` of its `TextReason`: the zero `Addr` or
 `Prefix` (`ZERO_ADDRESS`), an address with a zone (`SCOPED_ADDRESS`), a prefix length outside the
 width (`PREFIX_LENGTH`), an EUI of the other width (`EUI_WIDTH`) and a port outside -1 to 65535
-written by parts (`PORT`). The zero `HostName`, `Host`, `HostPort` and `Mailbox` are refused as the
-read refuses the empty text. A refused write leaves the destination as it was.
+written by parts (`PORT`). A `*TextError` is a write's alone, and implements no family's
+interface: `errors.As` to an `AddressParserError` or a `NetworkParserError` does not find it. The
+zero `HostName`, `Host`, `HostPort` and `Mailbox` are refused as the read refuses the empty text. A
+refused write leaves the destination as it was.
 
 A caller who wants errors of its own gives a format a `ReadRefusal` and a `WriteRefusal`, an
 interface of one method a kind of refusal, handed the text, its range and why: a network's has
 `Syntax`, `Constraint`, `HostBits` and `Bound`, a host and port's a `Bound` of its port, and a
 mailbox's, a reference's and a template's a `Length`, handed the text's count of code points and
 the bound; a reference's `Constraint` is handed where its scheme ends, and a template's `Bound` its
-level and `MaxLevel`. A write's refusal is
-handed the text it would write and never the value. Where they are nil the library's own errors
-are returned.
+level and `MaxLevel`. A read of a string hands the very string, and a read of octets a string of its
+own of the octets up to the range's end, so that every index is an index into what it is handed. A
+write's refusal is handed the text it would write and never the value. Where they are nil the
+library's own errors are returned.
 
 A reference and a template are written as the text they hold, which is how they were read: a
 write refuses one that its read would refuse, read under another grammar or other options. A
@@ -94,6 +101,23 @@ An address is a `net/netip.Addr` and a network a `net/netip.Prefix`, the host's 
 a `[]byte` of six or eight octets, or a `uint64`. A host name, a host, a host and port, a mailbox, a
 reference and a template are types of the package, since the standard library has none that holds
 them exactly.
+
+### What allocates
+
+A check, `Valid` or `Writable`, and a quiet read, `TryParse`, of a text refused allocate nothing. A
+refused read or write allocates its error alone, and a write that succeeds nothing beyond growing
+`dst`. A read answers an address, a network and an EUI's `uint64` with no allocation, and an EUI's
+`[]byte` with one. These part from that, and `TestTheReadmesAllocationFigures` holds each:
+
+- A host name's read makes its two forms: `Parse` of `www.example.com` allocates 5 times, and of
+  `bücher.example` 18.
+- A host name with a U-label or an A-label is normalized, through ltr8-unicode-identifier, for any
+  read or check, of a text read or refused: `Valid` of `bücher.example` allocates 13 times, and of
+  `xn--bcher-kva.example` 12. The reads and checks of a host and of a host and port with such a name
+  allocate alike, and so do `WritableString` and `AppendString`. A reference with such a host is not
+  normalized, and its `Valid` allocates nothing.
+- A mailbox, a reference and a template copy the text they hold, once, so that they keep none of
+  the caller's string.
 
 ### Errors
 
@@ -265,6 +289,20 @@ The other reads, measured at their greatest length (`TestCostReport`):
 | a dot-atom mailbox of 8,192 code points (`AllowDotAtomDomain`) | 1.3 to 2.9 ms | as above |
 | Punycode of 256 code points | 3 microseconds a read | 6 times |
 
+**The count of a refused length.** A refusal of a length holds the text's count of code points, so
+a format's read counts the whole text once it has refused it. Its quiet read and its check count
+nothing past the bound. A reference of a megabyte past `MaxLength`, by `LTR8_COST=1 go test -run
+TestCountReport -v`:
+
+| A text of 1 MB refused | Code points | `Parse`, which counts | `Valid` |
+|---|---|---|---|
+| ASCII | 1,048,576 | 1.0 ms | 123 ns |
+| characters of two to four octets, U+00E9, U+4E2D and U+1F600 | 349,530 | 3.4 ms | 123 ns |
+| ill-formed octets, each `FF` | 1,048,576 | 18.8 ms | 113 ns |
+
+Each `Parse` allocates once, for the error, and each `Valid` nothing. The times were taken once,
+under a load average of about 54.
+
 The writer of an expansion is not limited: one 2 MB value of a two-octet character expands to 6 MB
 in 9 ms and allocates about 19 times the value.
 
@@ -276,6 +314,11 @@ RFC 3986 and 3987 (URI, IRI), RFC 4291, 4632, 5952 and 3986 section 3.2.2 (addre
 with the errata of RFC 3986 5428, RFC 4291 6596, RFC 3492 265, RFC 5892 3312, RFC 5890 4823 and
 4824, and RFC 6570 6937. The hub's conformance suite, at the commit `scripts/fetch-references.sh`
 pins, holds the answers they leave open.
+
+## Origin
+
+This port is written from the hub's documents, `docs/surface.md` and `docs/differences.md`, its
+conformance suite, and the text of the RFCs above.
 
 ## Requirements
 

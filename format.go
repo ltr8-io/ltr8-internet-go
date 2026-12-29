@@ -1,6 +1,8 @@
 package internet
 
 import (
+	"strconv"
+
 	units "ltr8.io/unicode-units"
 )
 
@@ -93,6 +95,25 @@ func codePoints[T text](t T) int64 {
 		return int64(units.CodePointsInString(s))
 	}
 	return int64(units.CodePoints(any(t).([]byte)))
+}
+
+// rangeOf is text[from:to], checked against the text's length first. A []byte is sliced against its
+// capacity, so the slice alone would read octets past its length that the caller never passed.
+func rangeOf[T text](t T, from, to int) T {
+	if from < 0 || to < from || to > len(t) {
+		panic("internet: the range [" + strconv.Itoa(from) + ", " + strconv.Itoa(to) +
+			") is out of a text of length " + strconv.Itoa(len(t)))
+	}
+	return t[from:to]
+}
+
+// handed is the text a caller's read refusal is handed: a string itself, and of octets those up to
+// the range's end, copied, so that every index into the range is an index into what is handed.
+func handed[T text](t T, to int) string {
+	if s, ok := any(t).(string); ok {
+		return s
+	}
+	return string(any(t).([]byte)[:to])
 }
 
 // madeCheck panics for a format that no constructor made, the zero value of its type, naming the
