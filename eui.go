@@ -114,7 +114,7 @@ func refuseEUIRead[T text](f *EUIFormat, text T, from, to int, j judged) error {
 	if f.read == nil {
 		return &EUISyntaxError{j.reason, j.at(from)}
 	}
-	return answered(f.read.Syntax(stringOf(text), from, to, f, j.reason, j.at(from)), "EUIReadRefusal",
+	return answered(f.read.Syntax(handed(text, to), from, to, f, j.reason, j.at(from)), "EUIReadRefusal",
 		"Syntax")
 }
 

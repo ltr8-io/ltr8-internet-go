@@ -250,7 +250,7 @@ func refuseIPv4AddressRead[T text](f *IPv4AddressFormat, text T, from, to int, j
 		}
 		return &AddressSyntaxError{j.reason, j.at(from)}
 	}
-	whole := stringOf(text)
+	whole := handed(text, to)
 	if j.kind == kindConstraint {
 		return answered(f.read.Constraint(whole, from, to, f, j.constraint), "IPv4AddressReadRefusal",
 			"Constraint")
@@ -266,7 +266,7 @@ func refuseIPv6AddressRead[T text](f *IPv6AddressFormat, text T, from, to int, j
 		}
 		return &AddressSyntaxError{j.reason, j.at(from)}
 	}
-	whole := stringOf(text)
+	whole := handed(text, to)
 	if j.kind == kindConstraint {
 		return answered(f.read.Constraint(whole, from, to, f, j.constraint), "IPv6AddressReadRefusal",
 			"Constraint")
