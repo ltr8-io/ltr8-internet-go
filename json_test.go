@@ -58,11 +58,11 @@ func TestJSON(t *testing.T) {
 		t.Errorf("%v %q", err, r2.String())
 	}
 	// A type with no text form is no {}.
-	if _, err := json.Marshal(internet.Value{}); err == nil {
-		t.Error("a Value was written as JSON")
+	if _, err := json.Marshal(internet.Value{}); !errors.Is(err, internet.ErrNoText) {
+		t.Errorf("a Value was written as JSON: %v", err)
 	}
-	if err := json.Unmarshal([]byte(`"x"`), &internet.Value{}); err == nil {
-		t.Error("a Value was read from JSON")
+	if err := json.Unmarshal([]byte(`"x"`), &internet.Value{}); !errors.Is(err, internet.ErrNoText) {
+		t.Errorf("a Value was read from JSON: %v", err)
 	}
 	// The zero value of a type with no value is refused.
 	if _, err := json.Marshal(internet.HostName{}); err == nil {
@@ -150,5 +150,50 @@ func TestMarshalTextIsTheValuesOwnText(t *testing.T) {
 	n, _ := internet.StandardHostName.Parse("xn--bcher-kva.example")
 	if out, err := n.MarshalText(); err != nil || string(out) != "b\u00fccher.example" {
 		t.Errorf("%q, %v", out, err)
+	}
+}
+
+// Each value's String, MarshalText and UnmarshalText agree on its own text, and the text read back
+// is the value; a value that is no zero value says so.
+func TestTheOwnTextOfEachValue(t *testing.T) {
+	type texts interface {
+		String() string
+		MarshalText() ([]byte, error)
+	}
+	n, _ := internet.StandardHostName.Parse("xn--bcher-kva.example")
+	h, _ := internet.StandardHost.Parse("2001:db8::1")
+	hp, _ := internet.StandardHostPort.Parse("[2001:db8::1]:80")
+	r, _ := internet.StandardIRI.Parse("https://b\u00fccher.example/?q#f")
+	m, _ := internet.StandardMailbox.Parse("a@example.com")
+	tp, _ := internet.StandardURITemplate.Parse("{a,b}")
+	var n2 internet.HostName
+	var h2 internet.Host
+	var hp2 internet.HostPort
+	var r2 internet.IRI
+	var m2 internet.Mailbox
+	var tp2 internet.URITemplate
+	for _, tc := range []struct {
+		value texts
+		text  string
+		back  interface{ UnmarshalText([]byte) error }
+		same  func() bool
+	}{
+		{n, "b\u00fccher.example", &n2, func() bool { return n2 == n }},
+		{h, "2001:db8::1", &h2, func() bool { return h2 == h }},
+		{hp, "[2001:db8::1]:80", &hp2, func() bool { return hp2 == hp }},
+		{r, "https://b\u00fccher.example/?q#f", &r2, func() bool { return r2.String() == r.String() }},
+		{m, "a@example.com", &m2, func() bool { return m2 == m }},
+		{tp, "{a,b}", &tp2, func() bool { return tp2.String() == tp.String() && tp2.Level() == tp.Level() }},
+	} {
+		out, err := tc.value.MarshalText()
+		if err != nil || string(out) != tc.text || tc.value.String() != tc.text {
+			t.Errorf("%T: MarshalText %q, %v; String %q; expected %q", tc.value, out, err, tc.value.String(), tc.text)
+		}
+		if err := tc.back.UnmarshalText([]byte(tc.text)); err != nil || !tc.same() {
+			t.Errorf("%T: UnmarshalText of %q: %v", tc.value, tc.text, err)
+		}
+	}
+	if n.IsZero() || h.IsZero() {
+		t.Error("a name or a host read is zero")
 	}
 }

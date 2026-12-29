@@ -304,7 +304,10 @@ Each is easy to break silently; the test that holds it is named.
   (`tie/`, `TestAFieldBindsByShape`, `TestACallersTypeBindsThroughTheValueFunction`).
 - **JSON and text forms** are as the README says (`TestJSON`, `TestJSONV2`): `MarshalText` is the
   value's own text, as 1.0.0 wrote it, under no format and held to no length, and `UnmarshalText`
-  reads as the standard format does (`TestMarshalTextIsTheValuesOwnText`).
+  reads as the standard format does (`TestMarshalTextIsTheValuesOwnText`); each value's `String`,
+  `MarshalText` and `UnmarshalText` agree on its own text (`TestTheOwnTextOfEachValue`), and the
+  makers of a host and of an expansion's variables make what they are given
+  (`TestTheMakersOfValues`).
 - **The README's lengths are the constants** (`TestReadmeLengths`).
 - **The dearest texts are searched for, not guessed**: no name tried allocates or takes more per
   octet than the ceilings, and a host name has no maximum length, so the README says what a name

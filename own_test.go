@@ -473,3 +473,37 @@ func TestADecodedPunycodeEncodesToItself(t *testing.T) {
 		t.Fatal("no text was read")
 	}
 }
+
+// The makers of a host, of a host and port, and of an expansion's variables make what they are
+// given, and an expansion by a function of the names is the expansion by a map.
+func TestTheMakersOfValues(t *testing.T) {
+	a := netip.MustParseAddr("192.0.2.1")
+	ha, err := internet.HostOfAddr(a)
+	if got, ok := ha.Addr(); err != nil || !ok || got != a || ha.String() != "192.0.2.1" {
+		t.Errorf("HostOfAddr: %v %v %v", got, ok, err)
+	}
+	n, _ := internet.StandardHostName.Parse("example.com")
+	hn, err := internet.HostOfName(n)
+	if got, ok := hn.Name(); err != nil || !ok || got != n {
+		t.Errorf("HostOfName: %v %v %v", got, ok, err)
+	}
+	if _, err := internet.HostOfAddr(netip.Addr{}); err == nil {
+		t.Error("HostOfAddr made a host of the zero Addr")
+	}
+	hp, err := internet.NewHostPort(hn, 8080)
+	if p, ok := hp.Port(); err != nil || !ok || p != 8080 || hp.Host() != hn || hp.String() != "example.com:8080" {
+		t.Errorf("NewHostPort: %q %v", hp.String(), err)
+	}
+	np, err := internet.NewHostNoPort(ha)
+	if _, ok := np.Port(); err != nil || ok || np.Host() != ha || np.String() != "192.0.2.1" {
+		t.Errorf("NewHostNoPort: %q %v", np.String(), err)
+	}
+	tpl, _ := internet.StandardURITemplate.Parse("{s}{/l*}{?p*}")
+	vars := map[string]internet.Value{"s": internet.StringValue("x y"), "l": internet.ListValue("a", "b"),
+		"p": internet.PairsValue(internet.Pair{Name: "k", Value: "v"}, internet.Pair{Name: "j", Value: "w"})}
+	byMap, err := tpl.ExpandMap(vars)
+	byFunc, err2 := tpl.Expand(func(name string) (internet.Value, bool) { v, ok := vars[name]; return v, ok })
+	if want := "x%20y/a/b?k=v&j=w"; err != nil || err2 != nil || byMap != want || byFunc != want {
+		t.Errorf("%q %q, %v %v", byMap, byFunc, err, err2)
+	}
+}

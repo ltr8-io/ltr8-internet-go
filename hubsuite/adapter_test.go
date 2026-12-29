@@ -1418,9 +1418,9 @@ func otherFamilyNetwork(c *Case) bool {
 // Why the methods of a value are set aside.
 const (
 	ownText = "fmt.Stringer, the value's own text, which the write MarshalText, asked by the suite, " +
-		"writes too; TestMarshalTextIsTheValuesOwnText"
+		"writes too; TestTheOwnTextOfEachValue"
 	readOwnText = "the read of the value's own text, under no format, as the standard format reads it, " +
-		"which no case states; TestMarshalTextIsTheValuesOwnText"
+		"which no case states; TestTheOwnTextOfEachValue"
 )
 
 // otherFamily declines a host of no address of the family, a name among them.
@@ -1463,15 +1463,15 @@ func portAdapter() *Adapter {
 			"Mailbox.String":            ownText,
 			"URITemplate.UnmarshalText": readOwnText,
 			"URITemplate.String":        ownText,
-			"Host.IsZero":               "a test of the zero value, which no case states; TestZeroValues",
-			"HostName.IsZero":           "a test of the zero value, which no case states; TestZeroValues",
-			"URITemplate.Expand":        "the expansion through a caller's function of the names, which ExpandMap, asked by each case of uri-template-expansion, calls; TestAPrefixOfACompositeIsRefusedAtTheName",
-			"HostOfAddr":                "a maker of a host, which the adapter's Value calls of a case's fields; TestTheWriteRuleOfAHost",
-			"HostOfName":                "a maker of a host, which the adapter's Value calls of a case's fields; TestTheWriteRuleOfAHost",
-			"NewHostPort":               "a maker of a host and port, which the adapter's Value calls of a case's fields; TestTheWriteRuleOfAHost",
-			"NewHostNoPort":             "a maker of a host and port, which the adapter's Value calls of a case's fields; TestTheWriteRuleOfAHost",
-			"StringValue":               "a maker of a variable of an expansion, which the adapter's Value calls of a case's variables; TestAPrefixOfACompositeIsRefusedAtTheName",
-			"ListValue":                 "a maker of a variable of an expansion, which the adapter's Value calls of a case's variables; TestAPrefixOfACompositeIsRefusedAtTheName",
+			"Host.IsZero":               "a test of the zero value, which no case states; TestZeroValues, TestTheOwnTextOfEachValue",
+			"HostName.IsZero":           "a test of the zero value, which no case states; TestZeroValues, TestTheOwnTextOfEachValue",
+			"URITemplate.Expand":        "the expansion through a caller's function of the names, which ExpandMap, asked by each case of uri-template-expansion, calls; TestTheMakersOfValues",
+			"HostOfAddr":                "a maker of a host, which the adapter's Value calls of a case's fields; TestTheMakersOfValues",
+			"HostOfName":                "a maker of a host, which the adapter's Value calls of a case's fields; TestTheMakersOfValues",
+			"NewHostPort":               "a maker of a host and port, which the adapter's Value calls of a case's fields; TestTheMakersOfValues",
+			"NewHostNoPort":             "a maker of a host and port, which the adapter's Value calls of a case's fields; TestTheMakersOfValues",
+			"StringValue":               "a maker of a variable of an expansion, which the adapter's Value calls of a case's variables; TestTheMakersOfValues",
+			"ListValue":                 "a maker of a variable of an expansion, which the adapter's Value calls of a case's variables; TestTheMakersOfValues",
 			"PairsValue":                "a maker of a variable of an expansion, which the adapter's Value calls of a case's variables; TestValuesAreCopies",
 			"IDNABidiViolation":         "a check of a label by IDNA2008 alone, which no format of the suite is; TestEachBidiRule",
 			"IDNACharacterViolation":    "a check of a label by IDNA2008 alone, which no format of the suite is; TestContextRulesApplyPerOccurrence",
