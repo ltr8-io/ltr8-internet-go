@@ -5,18 +5,19 @@ import (
 )
 
 // ErrNoText is what a MarshalText or an UnmarshalText answers for a type that has no text form: a
-// parser, and a Value. Without the methods encoding/json would write such a struct as {}, with no
+// Value. Without the methods encoding/json would write such a struct as {}, with no
 // error.
 var ErrNoText = errors.New("internet: the type has no text form")
 
 // ErrZero is what a MarshalText answers for the zero value of a type that is no value.
 var ErrZero = errors.New("internet: the zero value is no value of the type, and has no text")
 
-// The text of a value is the text that the library writes for it, and UnmarshalText reads it as the
-// Parse function does, to the default length: a value that was written longer is read again by a
-// parser of a greater maximum. encoding/json calls UnmarshalText for a JSON string and for nothing
-// else, and encoding/json/v2 does the same, refusing a text that is no UTF-8 before the method is
-// asked, and wrapping its error in a *json.SemanticError.
+// The text of a value is its own text, which MarshalText writes as 1.0.0 did, under no format and
+// held to no length. UnmarshalText reads it as the standard format does, to the default length: a
+// value read under wider options is written by MarshalText, and read again by a format of them.
+// encoding/json calls UnmarshalText for a JSON string and for nothing else, and encoding/json/v2
+// does the same, refusing a text that is no UTF-8 before the method is asked, and wrapping its
+// error in a *json.SemanticError.
 
 // MarshalText is the name's Unicode form. The zero HostName answers ErrZero.
 func (n HostName) MarshalText() ([]byte, error) {
@@ -74,7 +75,8 @@ func (h *HostPort) UnmarshalText(text []byte) error {
 	return nil
 }
 
-// MarshalText is the reference as written. The zero IRI is the empty reference, and writes empty.
+// MarshalText is the reference as written, of any length and of the grammar it was read under. The
+// zero IRI is the empty reference, and writes empty.
 func (r IRI) MarshalText() ([]byte, error) { return []byte(r.text), nil }
 
 // UnmarshalText reads an IRI reference, as [StandardIRI] does, which reads every URI reference
@@ -88,7 +90,8 @@ func (r *IRI) UnmarshalText(text []byte) error {
 	return nil
 }
 
-// MarshalText is the mailbox as written. The zero Mailbox answers ErrZero.
+// MarshalText is the mailbox as written, of the options it was read under. The zero Mailbox answers
+// ErrZero.
 func (m Mailbox) MarshalText() ([]byte, error) {
 	if m.text == "" {
 		return nil, ErrZero
@@ -106,8 +109,8 @@ func (m *Mailbox) UnmarshalText(text []byte) error {
 	return nil
 }
 
-// MarshalText is the template as written. The zero URITemplate is the empty template, and writes
-// empty.
+// MarshalText is the template as written, of any length. The zero URITemplate is the empty
+// template, and writes empty.
 func (t URITemplate) MarshalText() ([]byte, error) { return []byte(t.text), nil }
 
 // UnmarshalText reads a template, as [StandardURITemplate] does. It changes nothing where it
