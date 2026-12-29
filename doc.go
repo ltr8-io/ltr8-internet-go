@@ -4,10 +4,16 @@
 // and ports, mailboxes (RFC 5321, RFC 5322, RFC 6531), URI and IRI references (RFC 3986,
 // RFC 3987) and URI Templates (RFC 6570).
 //
-// An address is a [net/netip.Addr] and a network a [net/netip.Prefix], with the host bits kept.
-// An EUI is an array of octets. A host name, a host, a host and port, a mailbox, a reference and a
-// template are values of the library's own, each of which holds its own copy of its text and does
-// not change. Their zero values are described where each type is.
+// An address is a [net/netip.Addr] and a network a [net/netip.Prefix], read and written by a
+// format, such as [IPv4AddressFormat], made of options and shared by any number of goroutines.
+// [StandardIPv4Address] and its kin are the formats of no option. A format reads a string, a range
+// of one or a range of octets, to its type, to the text as given, or to a caller's type by a value
+// function such as [ParseIPv4AddressValue]; it writes what it reads, and refuses to write a value
+// its read would refuse in its text. [ParseIPv4Network] reads a network with the host bits kept. An
+// EUI is a []byte of six or eight octets, or a uint64, read and written by an [EUIFormat]. A host
+// name, a host, a host and port, a mailbox, a reference and a template are values of the library's
+// own, each of which holds its own copy of its text and does not change. Their zero values are
+// described where each type is.
 //
 // A read refuses with a typed error that carries a [Reason], the stable code that every port gives,
 // and an index, as the hub's suite states them: [*AddressSyntaxError], [*NetworkSyntaxError],

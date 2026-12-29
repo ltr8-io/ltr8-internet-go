@@ -12,7 +12,7 @@ import (
 // their figure as Bound, and every other constraint -1.
 func TestRefusalsAreParserErrorsAndHaveBounds(t *testing.T) {
 	var a internet.AddressParserError
-	_, err := internet.ParseIPv4("1.2.3")
+	_, err := internet.StandardIPv4Address.Parse("1.2.3")
 	if !errors.As(err, &a) {
 		t.Errorf("an address refusal is no AddressParserError: %v", err)
 	}

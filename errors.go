@@ -487,3 +487,41 @@ type HostPortParserError interface {
 
 func (*HostPortSyntaxError) hostPortParserError()     {}
 func (*HostPortConstraintError) hostPortParserError() {}
+
+// A TextReason is why a value has no text that a format writes: what the value holds that no form
+// of the format spells. It is a reason of its own, and no [Reason] of a text, and one fault has one
+// TextReason in every format that can meet it. A later version may add one, so a switch over a
+// TextReason has a default.
+type TextReason string
+
+// The reasons of a value that has no text.
+const (
+	// TextReasonScopedAddress: an IPv6 address with a zone, which RFC 4291's text has no place
+	// for, written by a format of an IPv6 address or of an IPv4 address.
+	TextReasonScopedAddress TextReason = "SCOPED_ADDRESS"
+	// TextReasonEUIWidth: an EUI of another width than the format's: octets of another length, or
+	// a number with a bit set above the 48th for an EUI-48.
+	TextReasonEUIWidth TextReason = "EUI_WIDTH"
+	// TextReasonPrefixLength: a network whose prefix length is outside 0 to the width of its
+	// family's address, 32 for IPv4 and 128 for IPv6, as a [net/netip.Prefix] that PrefixFrom made
+	// of another length holds.
+	TextReasonPrefixLength TextReason = "PREFIX_LENGTH"
+	// TextReasonPort: a port outside 0 to 65535 that is not -1, which a write by parts is handed
+	// for no port.
+	TextReasonPort TextReason = "PORT"
+	// TextReasonZeroAddress: the zero [net/netip.Addr], which is no address, or the
+	// zero [net/netip.Prefix], whose address it is.
+	TextReasonZeroAddress TextReason = "ZERO_ADDRESS"
+)
+
+// A TextError is the refusal of a write of a value that no text of the format spells. It names no
+// index, since there is no text, and holds nothing of the value.
+type TextError struct {
+	// Reason is what the value holds that the format has no text for.
+	Reason TextReason
+}
+
+// Error says what the value holds, and shows none of it.
+func (e *TextError) Error() string {
+	return "internet: the value has no text of the format: " + string(e.Reason)
+}

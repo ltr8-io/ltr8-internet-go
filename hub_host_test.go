@@ -39,8 +39,8 @@ func init() {
 					return string(k), bad, err == nil
 				}}}, false, nil
 		},
-		write: func(v any) (string, error) { return v.(internet.HostName).Unicode(), nil },
-		shape: func(v any) any { return nameShape(v.(internet.HostName)) },
+		writes: []func(v any) (string, error){func(v any) (string, error) { return v.(internet.HostName).Unicode(), nil }},
+		shape:  func(v any) any { return nameShape(v.(internet.HostName)) },
 	})
 	register("host", impl{
 		syntax:     reflect.TypeOf((*internet.HostSyntaxError)(nil)),
@@ -48,8 +48,8 @@ func init() {
 		readers: func(c suiteCase) ([]reader, bool, error) {
 			return []reader{{name: "plain", read: func(s string) (any, error) { return internet.ParseHost(s) }, valid: internet.ValidHost}}, false, nil
 		},
-		write: func(v any) (string, error) { return v.(internet.Host).String(), nil },
-		shape: func(v any) any { return hostShape(v.(internet.Host)) },
+		writes: []func(v any) (string, error){func(v any) (string, error) { return v.(internet.Host).String(), nil }},
+		shape:  func(v any) any { return hostShape(v.(internet.Host)) },
 	})
 	_ = json.Marshal
 	_ = netip.Addr{}
@@ -104,7 +104,7 @@ func init() {
 					return string(k), bad, err == nil
 				}}}, false, nil
 		},
-		write: func(v any) (string, error) { return v.(internet.HostPort).String(), nil },
+		writes: []func(v any) (string, error){func(v any) (string, error) { return v.(internet.HostPort).String(), nil }},
 		shape: func(v any) any {
 			h := v.(internet.HostPort)
 			m := map[string]any{"host": hostShape(h.Host())}

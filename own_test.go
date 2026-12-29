@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/netip"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 
@@ -52,9 +53,6 @@ func TestZeroValues(t *testing.T) {
 		t.Errorf("the zero template expands to %q, %v", got, err)
 	}
 	// The zero parsers are the parsers of no option.
-	if v4, _ := internet.NewIPv4Parser(internet.AddressOptions{}); !v4.Equal(internet.IPv4Parser{}) {
-		t.Error("the zero IPv4Parser is not the parser of no option")
-	}
 	if p, _ := internet.NewURIParser(internet.IRIOptions{}); !p.Equal(internet.IRIParser{}) {
 		t.Error("the zero IRIParser is not the parser of no option")
 	}
@@ -71,9 +69,6 @@ func TestZeroValues(t *testing.T) {
 		t.Error("the zero HostNameParser is not the parser of no option")
 	}
 	// The zero parsers read as the functions do.
-	if _, err := (internet.IPv4Parser{}).Parse("1.2.3.4"); err != nil {
-		t.Error(err)
-	}
 	if _, err := (internet.IRIParser{}).Parse("a:b"); err != nil {
 		t.Error(err)
 	}
@@ -84,43 +79,48 @@ func TestZeroValues(t *testing.T) {
 	if _, err := internet.NetworkText(netip.Prefix{}); err == nil {
 		t.Error("the zero Prefix has a text")
 	}
-	if _, bad := (internet.IPv4Parser{}).Violation(netip.Addr{}); !bad {
-		t.Error("the zero Addr is a value to the IPv4 parser")
+	if internet.StandardIPv4Address.Writable(netip.Addr{}) {
+		t.Error("the zero Addr is a value to the IPv4 format")
 	}
-	if _, bad := (internet.IPv4Parser{}).Violation(netip.MustParseAddr("fe80::1%eth0")); !bad {
+	if internet.StandardIPv4Address.Writable(netip.MustParseAddr("fe80::1%eth0")) {
 		t.Error("a zoned address is a value")
 	}
-	if a := netip.MustParseAddr("::ffff:1.2.3.4"); true {
-		if _, bad := (internet.IPv4Parser{}).Violation(a); !bad {
-			t.Error("an IPv4-mapped address is an IPv4 address")
-		}
+	if internet.StandardIPv4Address.Writable(netip.MustParseAddr("::ffff:1.2.3.4")) {
+		t.Error("an IPv4-mapped address is an IPv4 address")
 	}
 }
 
 // Parsers made of the same options once resolved are equal, and an option at its default is held
 // as unset.
 func TestEqualParsers(t *testing.T) {
-	a, _ := internet.NewIPv4Parser(internet.AddressOptions{Within: []netip.Prefix{prefix("10.0.0.0/8"), prefix("10.0.0.0/8"), prefix("1.0.0.0/8")}})
-	b, _ := internet.NewIPv4Parser(internet.AddressOptions{Within: []netip.Prefix{prefix("1.0.0.0/8"), prefix("10.0.0.0/8")}})
-	if !a.Equal(b) {
-		t.Error("the same set in another order and with a repeat is another parser")
+	a, _ := internet.NewIPv4AddressFormat(internet.IPv4AddressOptions{Within: []netip.Prefix{prefix("10.0.0.0/8"), prefix("10.0.0.0/8"), prefix("1.0.0.0/8")}})
+	if got, ok := a.Within(); !ok || !slices.Equal(got, []netip.Prefix{prefix("1.0.0.0/8"), prefix("10.0.0.0/8")}) {
+		t.Errorf("Within is not held as a set in order: %v", got)
 	}
-	c, _ := internet.NewIPv4Parser(internet.AddressOptions{})
-	if a.Equal(c) || c.Equal(a) {
-		t.Error("a parser that holds a set equals one that holds none")
+	if got, ok := internet.StandardIPv4Address.Within(); ok || got != nil {
+		t.Errorf("Within of no option: %v, %v", got, ok)
 	}
-	if got := a.Options().Within; len(got) != 2 {
-		t.Errorf("the options: %v", got)
+	if got, ok := a.Excluding(); ok || got != nil {
+		t.Errorf("Excluding of no option: %v, %v", got, ok)
+	}
+	e, _ := internet.NewIPv6AddressFormat(internet.IPv6AddressOptions{Excluding: []netip.Prefix{}})
+	if got, ok := e.Excluding(); ok || got != nil {
+		t.Errorf("an empty Excluding is not unset: %v, %v", got, ok)
 	}
 	eight := 8192
 	p1, _ := internet.NewURIParser(internet.IRIOptions{MaxLength: &eight})
 	if !p1.Equal(internet.IRIParser{}) || p1.Options().MaxLength != nil {
 		t.Error("the default maximum is not held as unset")
 	}
-	zero, wide := 0, 32
-	n1, _ := internet.NewIPv4NetworkParser(internet.NetworkOptions{MinPrefix: &zero, MaxPrefix: &wide})
-	if !n1.Equal(internet.IPv4NetworkParser{}) || n1.Options().MinPrefix != nil || n1.Options().MaxPrefix != nil {
-		t.Error("the default prefix bounds are not held as unset")
+	n1, _ := internet.NewIPv4NetworkFormat(internet.IPv4NetworkOptions{MinPrefix: new(int64(0)), MaxPrefix: new(int64(32))})
+	if lo, ok := n1.MinPrefix(); !ok || lo != 0 {
+		t.Errorf("MinPrefix given 0: %d, %v", lo, ok)
+	}
+	if hi, ok := internet.StandardIPv4Network.MaxPrefix(); ok || hi != 32 {
+		t.Errorf("MaxPrefix of no option: %d, %v", hi, ok)
+	}
+	if hi, ok := internet.StandardIPv6Network.MaxPrefix(); ok || hi != 128 {
+		t.Errorf("MaxPrefix of no option: %d, %v", hi, ok)
 	}
 	yes := true
 	h1, _ := internet.NewHostNameParser(internet.HostNameOptions{AllowIDN: &yes})
@@ -133,20 +133,20 @@ func TestEqualParsers(t *testing.T) {
 	}
 	// A list that is changed after the parser is made changes nothing.
 	list := []netip.Prefix{prefix("10.0.0.0/8")}
-	d, _ := internet.NewIPv4Parser(internet.AddressOptions{Within: list})
+	d, _ := internet.NewIPv4AddressFormat(internet.IPv4AddressOptions{Within: list})
 	list[0] = prefix("11.0.0.0/8")
 	if _, err := d.Parse("10.1.1.1"); err != nil {
 		t.Error("a list changed after the parser was made changed it:", err)
 	}
-	// Options() answers a list that the caller owns.
-	got := d.Options().Within
+	// Within() answers a list that the caller owns.
+	got, _ := d.Within()
 	got[0] = prefix("12.0.0.0/8")
 	if _, err := d.Parse("10.1.1.1"); err != nil {
-		t.Error("Options() shares its list with the parser:", err)
+		t.Error("Within() shares its list with the format:", err)
 	}
 	// An empty list that is not nil is refused.
 	var oe *internet.OptionError
-	if _, err := internet.NewIPv4Parser(internet.AddressOptions{Within: []netip.Prefix{}}); !errors.As(err, &oe) || oe.Option != "Within" {
+	if f, err := internet.NewIPv4AddressFormat(internet.IPv4AddressOptions{Within: []netip.Prefix{}}); f != nil || !errors.As(err, &oe) || oe.Option != "Within" {
 		t.Errorf("an empty list: %v", err)
 	}
 	if _, err := internet.NewURIParser(internet.IRIOptions{Schemes: []string{}}); !errors.As(err, &oe) || oe.Option != "Schemes" {
@@ -170,13 +170,13 @@ func TestNoRefusalShowsTheText(t *testing.T) {
 		}
 		errs = append(errs, err)
 	}
-	_, e := internet.ParseIPv4("1.2.3." + secret)
+	_, e := internet.StandardIPv4Address.Parse("1.2.3." + secret)
 	add(e)
-	_, e = internet.ParseIPv6("::" + secret)
+	_, e = internet.StandardIPv6Address.Parse("::" + secret)
 	add(e)
 	_, e = internet.ParseIPv4Network("1.2.3.4/" + secret)
 	add(e)
-	_, e = internet.ParseEUI48(secret)
+	_, e = internet.StandardEUI.Parse(secret)
 	add(e)
 	_, e = internet.ParseHostName(secret + "-.")
 	add(e)
@@ -216,7 +216,7 @@ func TestNoRefusalShowsTheText(t *testing.T) {
 
 // The messages are held whole.
 func TestMessages(t *testing.T) {
-	_, e := internet.ParseIPv4("1.2.3")
+	_, e := internet.StandardIPv4Address.Parse("1.2.3")
 	if got, want := e.Error(), "internet: address: UNEXPECTED_END at byte 5"; got != want {
 		t.Errorf("%q, want %q", got, want)
 	}
@@ -331,7 +331,7 @@ func TestKeptValuesHoldNoLargerText(t *testing.T) {
 // An index counts from the start of the slice that is read.
 func TestIndexOfASlice(t *testing.T) {
 	whole := "1.2.3.4 and 1.2.3.999"
-	_, err := internet.ParseIPv4(whole[12:])
+	_, err := internet.StandardIPv4Address.Parse(whole[12:])
 	var ae *internet.AddressSyntaxError
 	if !errors.As(err, &ae) || ae.Index != 8 {
 		t.Errorf("%v", err)
@@ -340,7 +340,7 @@ func TestIndexOfASlice(t *testing.T) {
 
 // Parsers and values are shared between goroutines, and a template is expanded by several.
 func TestShared(t *testing.T) {
-	p, _ := internet.NewIPv4Parser(internet.AddressOptions{Within: []netip.Prefix{prefix("10.0.0.0/8")}})
+	p, _ := internet.NewIPv4AddressFormat(internet.IPv4AddressOptions{Within: []netip.Prefix{prefix("10.0.0.0/8")}})
 	tpl, _ := internet.ParseURITemplate("{/a*}{?b}")
 	done := make(chan string, 8)
 	for range 8 {
@@ -403,7 +403,7 @@ func TestTheFirstFaultOfATextOfTwo(t *testing.T) {
 		{"1:2:3:44:5:6:7::\u03c2", internet.ReasonGroupCount, 16},
 		{"1:2:3:4:5:6:7:8:9", internet.ReasonGroupCount, 15},
 	} {
-		_, err := internet.ParseIPv6(tc.text)
+		_, err := internet.StandardIPv6Address.Parse(tc.text)
 		var ae *internet.AddressSyntaxError
 		if !errors.As(err, &ae) || ae.Reason != tc.reason || ae.Index != tc.index {
 			t.Errorf("%+q: %v, want %s at %d", tc.text, err, tc.reason, tc.index)

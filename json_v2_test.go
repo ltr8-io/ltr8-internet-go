@@ -52,9 +52,6 @@ func TestJSONV2(t *testing.T) {
 	}
 
 	// A type with no text form is no {}.
-	if _, err := json.Marshal(internet.IPv4Parser{}); err == nil {
-		t.Error("a parser was written")
-	}
 	if got, err := json.Marshal(struct{ R internet.IRI }{}); err != nil || string(got) != `{"R":""}` {
 		t.Errorf("%s %v", got, err)
 	}

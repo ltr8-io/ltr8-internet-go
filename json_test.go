@@ -58,9 +58,6 @@ func TestJSON(t *testing.T) {
 		t.Errorf("%v %q", err, r2.String())
 	}
 	// A type with no text form is no {}.
-	if _, err := json.Marshal(internet.IPv4Parser{}); err == nil {
-		t.Error("a parser was written as JSON")
-	}
 	if _, err := json.Marshal(internet.Value{}); err == nil {
 		t.Error("a Value was written as JSON")
 	}

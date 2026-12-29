@@ -6,10 +6,10 @@ import (
 	internet "ltr8.io/internet"
 )
 
-func ExampleParseIPv6() {
-	a, err := internet.ParseIPv6("2001:DB8:0:0:0:0:0:1")
+func ExampleIPv6AddressFormat_Parse() {
+	a, err := internet.StandardIPv6Address.Parse("2001:DB8:0:0:0:0:0:1")
 	fmt.Println(a, err)
-	_, err = internet.ParseIPv6("1::2::3")
+	_, err = internet.StandardIPv6Address.Parse("1::2::3")
 	fmt.Println(err)
 	// Output:
 	// 2001:db8::1 <nil>

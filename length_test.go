@@ -313,11 +313,11 @@ func TestEveryRefusalHoldsNothingOfTheText(t *testing.T) {
 	add(e)
 	_, e = internet.EncodePunycode(marker)
 	add(e)
-	_, e = internet.ParseIPv6("::" + marker)
+	_, e = internet.StandardIPv6Address.Parse("::" + marker)
 	add(e)
 	_, e = internet.ParseIPv4Network("1.2.3.4/" + marker)
 	add(e)
-	_, e = internet.ParseEUI64(marker)
+	_, e = internet.StandardEUI64.Parse(marker)
 	add(e)
 	var r internet.IRI
 	add(r.UnmarshalText([]byte(long)))

@@ -10,6 +10,9 @@ It is the Go port of the ltr8-internet project, one library in several languages
 https://ltr8.io/internet/go, and the documentation of the ltr8 libraries is published at
 https://ltr8.io.
 
+The formats this README describes are on `main` and in no release. The release below has the
+parsers that the changelog's `Unreleased` says the formats replace:
+
 ```
 go get ltr8.io/internet@v1.0.0
 ```
@@ -19,8 +22,11 @@ go get ltr8.io/internet@v1.0.0
 ```go
 import internet "ltr8.io/internet"
 
-a, err := internet.ParseIPv6("2001:DB8::1")           // a netip.Addr
-n, err := internet.ParseIPv4Network("10.1.2.3/8")     // a netip.Prefix; the host bits are kept
+a, err := internet.StandardIPv6Address.Parse("2001:DB8::1") // a netip.Addr
+out, err := internet.StandardIPv6Address.Append(nil, a)     // "2001:db8::1"
+n, err := internet.StandardIPv4Network.Parse("10.0.0.0/8")  // a netip.Prefix, with no host bits
+n, err = internet.ParseIPv4Network("10.1.2.3/8")            // the host bits are kept
+eui, err := internet.StandardEUI.ParseUint64("00-1B-63-84-45-E6")
 name, err := internet.ParseHostName("Bücher.Example")
 name.Unicode()                                        // "bücher.example"
 name.ASCII()                                          // "xn--bcher-kva.example"
@@ -32,15 +38,58 @@ out, err := t.ExpandMap(map[string]internet.Value{"id": internet.StringValue("a 
 ```
 
 Each read has a `Valid` form that allocates nothing for an address, a network, an EUI, an ASCII
-host name and a template. A parser holds the read to options: `NewIPv4Parser(AddressOptions{Within:
-...})`, `NewIPv4NetworkParser`, `NewHostNameParser`, `NewHostPortParser`, `NewMailboxParser`,
+host name and a template.
+
+### Formats
+
+An address, a network and an EUI are read and written by a format, made of options and immutable,
+which any number of goroutines share: `IPv4AddressFormat`, `IPv6AddressFormat`,
+`IPv4NetworkFormat`, `IPv6NetworkFormat` and `EUIFormat`. `NewIPv4AddressFormat(IPv4AddressOptions{
+Within: ...})` makes one, and the format of no option is a package variable:
+`StandardIPv4Address`, `StandardIPv6Address`, `StandardIPv4Network`, `StandardIPv6Network`,
+`StandardEUI` and `StandardEUI64`. Options are a struct, with a pointer where zero is a value of
+its own and a nil list for none; options that no format holds are refused with an `*OptionError`,
+and no format beside it. The zero format reads nothing, and panics where it is used.
+
+A format reads a text in fifteen ways: `Parse` the whole of a string, `ParseRange` a range of one,
+and `ParseBytes` a range of octets, each with a quiet `TryParse...` that answers false where the
+read refuses, and `Valid`, `ValidRange` and `ValidBytes`; `ParseString` and `TryParseString`, in the
+same three forms, read the text as given and answer it. An index counts from the start of the text
+and not from the range. A range out of the text panics with the library's message, and a range of
+octets past their length does so whatever the array's capacity holds. An EUI's format reads to a
+`uint64` as well, by `ParseUint64` and its forms. `ParseIPv4AddressValue` and its kin read to a
+caller's own type, by a function handed the parts: an IPv4 address's 32 bits, an IPv6 address's two
+halves, a network's bits and prefix length, an EUI's number.
+
+A format writes by `Append(dst, v)`, by `Append` of the parts (`AppendBits`, `AppendUint64`), and by
+`AppendString` of a text as given, with `Writable` of each. What it writes it reads back. A value
+that its read would refuse in its text is refused alike, for the same reason, index or constraint:
+an IPv6 address written by an IPv4 format, a network with host bits, an address that `Within`
+refuses. A value that no text spells is a `*TextError` of its `TextReason`: the zero `Addr` or
+`Prefix` (`ZERO_ADDRESS`), an address with a zone (`SCOPED_ADDRESS`), a prefix length outside the
+width (`PREFIX_LENGTH`) and an EUI of the other width (`EUI_WIDTH`). A `*TextError` is a write's
+alone, and implements no family's interface: `errors.As` to an `AddressParserError` or a
+`NetworkParserError` does not find it. A refused write leaves the destination as it was.
+
+A caller who wants errors of its own gives a format a `ReadRefusal` and a `WriteRefusal`, an
+interface of one method a kind of refusal, handed the text, its range and why: a network's has
+`Syntax`, `Constraint`, `HostBits` and `Bound`. A read of a string hands the very string, and a read
+of octets a string of its own of the octets up to the range's end, so that every index is an index
+into what it is handed. A write's refusal is handed the text it would write and never the value.
+Each is asked only of its own: a write never asks the `ReadRefusal`, and a read never asks the
+`WriteRefusal`, so a format of one of them answers the library's own errors where the other is
+nil. A refusal is nil only where the field is: a nil pointer of the caller's type in it is the
+caller's refusal, and is called, as Go calls a method of a nil pointer.
+
+A host name, a host and port, a mailbox, a reference and a template are read by a parser, which
+holds the read to options: `NewHostNameParser`, `NewHostPortParser`, `NewMailboxParser`,
 `NewURIParser`, `NewIRIParser`, `NewURITemplateParser`. Each has `Parse`, `Valid`, `Violation`,
-`Options` and `Equal`. Options are a struct, with a pointer where zero is a value of its own and a
-nil list for none; an option that admits nothing is refused with an `*OptionError`.
+`Options` and `Equal`.
 
 An address is a `net/netip.Addr` and a network a `net/netip.Prefix`, the host's own types. An EUI is
-a `[6]byte` or a `[8]byte`. A host name, a host, a host and port, a mailbox, a reference and a
-template are types of the package, since the standard library has none that holds them exactly.
+a `[]byte` of six or eight octets, or a `uint64`. A host name, a host, a host and port, a mailbox, a
+reference and a template are types of the package, since the standard library has none that holds
+them exactly.
 
 ### Errors
 
@@ -80,7 +129,8 @@ length, which is judged before the text is copied. A host name, a host, a host a
 mailbox have no total length by default, so the text is copied once, to a `string`, and read as long
 as it is, and a refusal keeps nothing: a mailbox of 10,485,763 octets was refused with
 `DOMAIN_TOO_LONG` after its labels were read, and allocated 10,493,976 B. An address, a network and
-an EUI are bounded by their forms. A parser and a `Value` answer `ErrNoText`, so that
+an EUI are bounded by their forms; a format has no text form. A parser and a `Value` answer
+`ErrNoText`, so that
 `encoding/json` does not write them as `{}`. Under `encoding/json/v2` (Go 1.27), `null` sets a value
 to its zero, a lone surrogate or an octet that is no UTF-8 is refused before the library is asked,
 and a refusal is wrapped in a `*json.SemanticError`; `TestJSONV2` holds each.
@@ -218,6 +268,11 @@ RFC 3986 and 3987 (URI, IRI), RFC 4291, 4632, 5952 and 3986 section 3.2.2 (addre
 with the errata of RFC 3986 5428, RFC 4291 6596, RFC 3492 265, RFC 5892 3312, RFC 5890 4823 and
 4824, and RFC 6570 6937. The hub's conformance suite, at the commit `scripts/fetch-references.sh`
 pins, holds the answers they leave open.
+
+## Origin
+
+This port is written from the hub's documents, `docs/surface.md` and `docs/differences.md`, its
+conformance suite, and the text of the RFCs above.
 
 ## Requirements
 

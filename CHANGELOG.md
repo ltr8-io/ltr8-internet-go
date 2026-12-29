@@ -3,6 +3,36 @@
 What each version of `ltr8.io/internet` changed. Its `MAJOR.MINOR` is the project's, the same in
 every port; its patch is this port's own.
 
+## Unreleased
+
+- **Formats replace the parsers of addresses, networks and EUIs.** `IPv4AddressFormat`,
+  `IPv6AddressFormat`, `IPv4NetworkFormat`, `IPv6NetworkFormat` and `EUIFormat` each read and
+  write one type under the options they are made of, and are made by `NewIPv4AddressFormat` and
+  its kin, a pointer beside an `*OptionError`. The format beside that error is nil, where the
+  parser beside 1.0.0's was the zero parser, a value. The formats of no option are
+  `StandardIPv4Address`, `StandardIPv6Address`, `StandardIPv4Network`, `StandardIPv6Network`,
+  `StandardEUI` and `StandardEUI64`. Each has fifteen reads: of a string, a range of one and a
+  range of octets, by `Parse`, `TryParse`, `ParseString`, `TryParseString` and `Valid`; and an EUI's
+  `ParseUint64` in the same forms. `ParseIPv4AddressValue` and its kin read to a caller's type.
+- **Writes.** A format writes by `Append`, by its parts (`AppendBits`, `AppendUint64`) and by
+  `AppendString`, each with `Writable`. A value its read would refuse in its text is refused alike;
+  a value that no text spells is a `*TextError`, whose `TextReason` is `ZERO_ADDRESS`,
+  `SCOPED_ADDRESS`, `PREFIX_LENGTH` or `EUI_WIDTH`.
+- **A caller's own errors.** A format's options take a `ReadRefusal` and a `WriteRefusal`, which
+  make the error of each kind of refusal. A network's has `HostBits` and `Bound`, which are handed
+  the prefix length and the bound broken.
+- **Removed**, with the parsers they were: `ParseIPv4`, `ParseIPv6`, `ValidIPv4`, `ValidIPv6`,
+  `IPv4Parser`, `IPv6Parser`, `NewIPv4Parser`, `NewIPv6Parser`, `AddressOptions`,
+  `IPv4NetworkParser`, `IPv6NetworkParser`, `NewIPv4NetworkParser`, `NewIPv6NetworkParser`,
+  `NetworkOptions`, `ParseEUI48`, `ParseEUI64`, `ValidEUI48`, `ValidEUI64`, `EUI48Text` and
+  `EUI64Text`. Their options are `IPv4AddressOptions`, `IPv6AddressOptions`, `IPv4NetworkOptions`
+  and `IPv6NetworkOptions`, whose `MinPrefix` and `MaxPrefix` are `*int64`. A parser's `Violation`
+  is a format's `Writable` and `Append`, and its `Options` the format's accessors, which answer a
+  copy and whether the option is set. `ParseIPv4Network`, `ParseIPv6Network`, `ValidIPv4Network`
+  and `ValidIPv6Network`, which keep the host bits, stay, as do `AddrText`, `NetworkText`,
+  `NetworkContains` and `NetworkHalves`.
+- **An EUI** is a `[]byte` of its width, or a `uint64`, where it was a `[6]byte` or an `[8]byte`.
+
 ## 1.0.0 - 2026-12-17
 
 The first release. It reads IPv4 and IPv6 addresses and networks, EUI-48 and EUI-64 addresses, host

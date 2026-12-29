@@ -1,6 +1,49 @@
 package internet
 
-import "unicode/utf8"
+import (
+	"bytes"
+	"strings"
+	"unicode/utf8"
+)
+
+// A text is what a scan reads: a string, or the octets of a read of a []byte, which are judged
+// where they are and never copied to a string to be judged.
+type text interface{ string | []byte }
+
+// stringOf is the text as a string: a string itself, and the octets copied.
+func stringOf[T text](t T) string {
+	if s, ok := any(t).(string); ok {
+		return s
+	}
+	return string(any(t).([]byte))
+}
+
+func indexByte[T text](t T, c byte) int {
+	if s, ok := any(t).(string); ok {
+		return strings.IndexByte(s, c)
+	}
+	return bytes.IndexByte(any(t).([]byte), c)
+}
+
+func lastIndexByte[T text](t T, c byte) int {
+	if s, ok := any(t).(string); ok {
+		return strings.LastIndexByte(s, c)
+	}
+	return bytes.LastIndexByte(any(t).([]byte), c)
+}
+
+// hasPrefix reports whether t begins with the ASCII prefix p.
+func hasPrefix[T text](t T, p string) bool {
+	if len(t) < len(p) {
+		return false
+	}
+	for i := 0; i < len(p); i++ {
+		if t[i] != p[i] {
+			return false
+		}
+	}
+	return true
+}
 
 // noChar stands for an octet that is part of no UTF-8 character. No format admits it, as none
 // admits a lone surrogate.
@@ -9,8 +52,14 @@ const noChar rune = -1
 // decode is the character at i and its size in bytes. An octet of no character is noChar, of the
 // size of its maximal subpart (Unicode section 3.9): a lead octet and the continuation octets that
 // Table 3-7 admits after it, or one octet where none does. A real U+FFFD is of size 3.
-func decode(s string, i int) (rune, int) {
-	r, n := utf8.DecodeRuneInString(s[i:])
+func decode[T text](s T, i int) (rune, int) {
+	var r rune
+	var n int
+	if str, ok := any(s).(string); ok {
+		r, n = utf8.DecodeRuneInString(str[i:])
+	} else {
+		r, n = utf8.DecodeRune(any(s).([]byte)[i:])
+	}
 	if r == utf8.RuneError && n <= 1 {
 		return noChar, subpart(s, i)
 	}
@@ -19,7 +68,7 @@ func decode(s string, i int) (rune, int) {
 
 // subpart is the size of the maximal subpart of an ill-formed sequence that starts at i, which is
 // 1 to 3.
-func subpart(s string, i int) int {
+func subpart[T text](s T, i int) int {
 	lo, hi := byte(0x80), byte(0xBF)
 	need := 0
 	switch b := s[i]; {
@@ -63,7 +112,7 @@ func hexValue(c byte) int {
 }
 
 // scanIPv4 reads a dotted quad that fills s.
-func scanIPv4(s string) ([4]byte, refusal) {
+func scanIPv4[T text](s T) ([4]byte, refusal) {
 	var out [4]byte
 	i := 0
 	for part := 0; part < 4; part++ {
@@ -107,7 +156,7 @@ func scanIPv4(s string) ([4]byte, refusal) {
 }
 
 // scanIPv6 reads RFC 4291 section 2.2's text forms that fill s.
-func scanIPv6(s string) ([16]byte, refusal) {
+func scanIPv6[T text](s T) ([16]byte, refusal) {
 	var groups [8]uint16
 	n := 0    // groups read
 	gap := -1 // the number of groups before a "::"
