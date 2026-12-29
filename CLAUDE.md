@@ -151,8 +151,9 @@ Each is easy to break silently; the test that holds it is named.
   `TestTheSuitePasses`, and `-short`, so that one test is run beside it, as
   `go test -run 'TestTheSuitePasses|TestName' ./hubsuite/`
   (`TestASelectionThatLeavesOutTheSuiteIsRefused`). An allowed difference is judged both ways
-  (`TestAnAllowedDifferenceIsJudgedBothWays`). `AddrText`, the plain write of an address, takes
-  no option: of a case of options it is held to the standard format's answer.
+  (`TestAnAllowedDifferenceIsJudgedBothWays`). `AddrText`, the plain write of an address, and
+  `MarshalText`, the value's own text, take no option: of a case of options each is held to the
+  standard format's write of the value and its read of the text back.
 - **The reader fails what is wrong.** Each plant of the hub's own tool, of an answer, of a layout
   and of a write, fails it by the hold its note names (`TestEachPlantOfTheHubFailsByItsHold`), and
   so does each table of the README it reads, planted (`TestEachTableOfTheReadmeIsHeldBothWays`).

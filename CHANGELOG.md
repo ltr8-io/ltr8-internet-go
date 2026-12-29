@@ -79,6 +79,9 @@ every port; its patch is this port's own.
   fields are `Constraint`, `Count` and `Bound`, in that order, so a composite literal of 1.0.0's two
   fields does not compile. The message is as it was. A format's refusal counts the text whole, once
   it is refused; its quiet read and its check read no further than before.
+- **The suite.** The pin moves to ltr8-io/ltr8-internet at `407e720`, written to version 3 of the
+  case format, and the suite is read by the family's shared Go reader in `hubsuite/`, a package of
+  tests alone, which adds no exported name and no dependency.
 
 ## 1.0.0 - 2026-12-17
 

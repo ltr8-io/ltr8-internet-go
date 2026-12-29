@@ -784,7 +784,29 @@ func readsOf(name string) []Read {
 
 // ── the writes ──────────────────────────────────────────────────────────────────────────────
 
+// ownText is the write of a value's own text, MarshalText, under no format and no option.
+func ownTextWrite[T any](marshal func(T) ([]byte, error)) Write {
+	return Write{Name: "MarshalText", Func: marshal, Args: func(_, v any) ([]any, bool) {
+		x, ok := v.(T)
+		return []any{x}, ok
+	}}
+}
+
+var ownTextWrites = map[string]Write{
+	"host-name": ownTextWrite(internet.HostName.MarshalText), "host": ownTextWrite(internet.Host.MarshalText),
+	"host-port": ownTextWrite(internet.HostPort.MarshalText), "mailbox": ownTextWrite(internet.Mailbox.MarshalText),
+	"uri-reference": ownTextWrite(internet.IRI.MarshalText), "iri-reference": ownTextWrite(internet.IRI.MarshalText),
+	"uri-template": ownTextWrite(internet.URITemplate.MarshalText),
+}
+
 func writesOf(name string) []Write {
+	if w, ok := ownTextWrites[name]; ok {
+		return append(methodWritesOf(name), w)
+	}
+	return methodWritesOf(name)
+}
+
+func methodWritesOf(name string) []Write {
 	held := func(_ any, v any) ([]any, bool) { return []any{v}, v != nil }
 	switch name {
 	case "ipv4":
@@ -1289,6 +1311,10 @@ func formatAdapter(name string) *FormatAdapter {
 		fa.UnderNoOption = map[string]string{"AddrText": "the plain write of an address, a function of " +
 			"the value alone, which takes no option (the hub's docs/surface.md, Write an address)"}
 	}
+	if _, ok := ownTextWrites[name]; ok {
+		fa.UnderNoOption = map[string]string{"MarshalText": "the value's own text, under no format, " +
+			"which takes no option (the README's JSON and text forms)"}
+	}
 	if name == "host" || name == "host-port" {
 		fa.Declines = map[string]Decline{"AppendIPv4Bits": otherFamily(false), "AppendIPv6Bits": otherFamily(true)}
 	}
@@ -1391,8 +1417,10 @@ func otherFamilyNetwork(c *Case) bool {
 
 // Why the methods of a value are set aside.
 const (
-	ownText = "the value's own text, under no format, which no case states; " +
-		"TestMarshalTextIsTheValuesOwnText"
+	ownText = "fmt.Stringer, the value's own text, which the write MarshalText, asked by the suite, " +
+		"writes too; TestMarshalTextIsTheValuesOwnText"
+	readOwnText = "the read of the value's own text, under no format, as the standard format reads it, " +
+		"which no case states; TestMarshalTextIsTheValuesOwnText"
 )
 
 // otherFamily declines a host of no address of the family, a name among them.
@@ -1423,23 +1451,17 @@ func portAdapter() *Adapter {
 		Formats: formats,
 		Counts:  internetCounts,
 		SetAside: map[string]string{
-			"Host.MarshalText":          ownText,
-			"Host.UnmarshalText":        ownText,
+			"Host.UnmarshalText":        readOwnText,
 			"Host.String":               ownText,
-			"HostName.MarshalText":      ownText,
-			"HostName.UnmarshalText":    ownText,
+			"HostName.UnmarshalText":    readOwnText,
 			"HostName.String":           ownText,
-			"HostPort.MarshalText":      ownText,
-			"HostPort.UnmarshalText":    ownText,
+			"HostPort.UnmarshalText":    readOwnText,
 			"HostPort.String":           ownText,
-			"IRI.MarshalText":           ownText,
-			"IRI.UnmarshalText":         ownText,
+			"IRI.UnmarshalText":         readOwnText,
 			"IRI.String":                ownText,
-			"Mailbox.MarshalText":       ownText,
-			"Mailbox.UnmarshalText":     ownText,
+			"Mailbox.UnmarshalText":     readOwnText,
 			"Mailbox.String":            ownText,
-			"URITemplate.MarshalText":   ownText,
-			"URITemplate.UnmarshalText": ownText,
+			"URITemplate.UnmarshalText": readOwnText,
 			"URITemplate.String":        ownText,
 			"Host.IsZero":               "a test of the zero value, which no case states; TestZeroValues",
 			"HostName.IsZero":           "a test of the zero value, which no case states; TestZeroValues",
@@ -1480,8 +1502,7 @@ func portAdapter() *Adapter {
 		}},
 		Sections: map[string]Section{
 			"What a refusal holds": {Why: "the rule of the contract's Judging a case, held of every refusal"},
-			"A write": {Why: "the writes of each format, asked through each case that writes, but " +
-				"AddrText, the plain write of an address, which no question asks"},
+			"A write":              {Why: "the writes of each format, asked through each case that writes, AddrText and MarshalText under no option"},
 			"The length of a text": {Why: "the options of a length, asked through each case that sets them, " +
 				"and punycode's limit through its reads and its write"},
 			"The choices":         {Why: "the choices, asked through their cases"},
@@ -1540,6 +1561,8 @@ var internetCounts = Counts{
 		"IRI.Userinfo":                            73321,
 		"Mailbox.Domain":                          22792,
 		"Mailbox.LocalPart":                       22792,
+		"MarshalText":                             1038,
+		"MarshalText again":                       160,
 		"NetworkText":                             98,
 		"NewHostPortFormat":                       6,
 		"NewHostPortFormat with the reader's read refusal alone":     6,
@@ -1844,15 +1867,15 @@ var internetCounts = Counts{
 		"by NewEUIFormat with the reader's read refusal alone":          1329,
 		"by NewEUIFormat with the reader's refusals":                    38589,
 		"by NewEUIFormat with the reader's write refusal alone":         37260,
-		"by NewHostFormat":                                              18288,
+		"by NewHostFormat":                                              18360,
 		"by NewHostFormat with the reader's read refusal alone":         837,
 		"by NewHostFormat with the reader's refusals":                   18288,
 		"by NewHostFormat with the reader's write refusal alone":        17451,
-		"by NewHostNameFormat":                                          79731,
+		"by NewHostNameFormat":                                          80033,
 		"by NewHostNameFormat with the reader's read refusal alone":     3564,
 		"by NewHostNameFormat with the reader's refusals":               79731,
 		"by NewHostNameFormat with the reader's write refusal alone":    76167,
-		"by NewHostPortFormat":                                          35124,
+		"by NewHostPortFormat":                                          35419,
 		"by NewHostPortFormat with the reader's read refusal alone":     2301,
 		"by NewHostPortFormat with the reader's refusals":               35124,
 		"by NewHostPortFormat with the reader's write refusal alone":    32823,
@@ -1872,7 +1895,7 @@ var internetCounts = Counts{
 		"by NewIPv6NetworkFormat with the reader's read refusal alone":  915,
 		"by NewIPv6NetworkFormat with the reader's refusals":            6081,
 		"by NewIPv6NetworkFormat with the reader's write refusal alone": 5166,
-		"by NewIRIFormat":                                               117993,
+		"by NewIRIFormat":                                               118066,
 		"by NewIRIFormat with the reader's read refusal alone":          4530,
 		"by NewIRIFormat with the reader's refusals":                    117993,
 		"by NewIRIFormat with the reader's write refusal alone":         113463,
@@ -1880,15 +1903,15 @@ var internetCounts = Counts{
 		"by NewMailboxFormat with the reader's read refusal alone":      1824,
 		"by NewMailboxFormat with the reader's refusals":                60792,
 		"by NewMailboxFormat with the reader's write refusal alone":     58968,
-		"by NewURITemplateFormat":                                       28895,
+		"by NewURITemplateFormat":                                       28927,
 		"by NewURITemplateFormat with the reader's read refusal alone":  2883,
 		"by NewURITemplateFormat with the reader's refusals":            28895,
 		"by NewURITemplateFormat with the reader's write refusal alone": 26012,
 		"by StandardEUI":                                                21075,
 		"by StandardEUI64":                                              17514,
-		"by StandardHost":                                               18288,
-		"by StandardHostName":                                           78276,
-		"by StandardHostPort":                                           22317,
+		"by StandardHost":                                               18360,
+		"by StandardHostName":                                           78554,
+		"by StandardHostPort":                                           22391,
 		"by StandardIPv4Address":                                        20680,
 		"by StandardIPv4Network":                                        2448,
 		"by StandardIPv6Address":                                        23496,
