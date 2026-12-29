@@ -140,7 +140,10 @@ func (f hostPortFault) at(from int) int {
 	return from + f.index
 }
 
-// HostPortOptions are the options of a [HostPortFormat]. A nil pointer is unset.
+// HostPortOptions are the options of a [HostPortFormat]. A nil pointer is unset. A refusal is nil
+// only where the field is: a nil pointer of the caller's type in it is the caller's refusal, and is
+// called, as Go calls a method of a nil pointer. A write never asks the ReadRefusal, nor a read the
+// WriteRefusal.
 type HostPortOptions struct {
 	// AllowIDN, where false, refuses a host that is a name with an A-label or a U-label. True where
 	// unset.
