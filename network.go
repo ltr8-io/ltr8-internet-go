@@ -337,7 +337,7 @@ func refuseIPv4NetworkRead[T text](f *IPv4NetworkFormat, text T, from, to int, j
 	if f.read == nil {
 		return networkError(j, from)
 	}
-	whole := stringOf(text)
+	whole := handed(text, to)
 	const name = "IPv4NetworkReadRefusal"
 	switch j.kind {
 	case kindConstraint:
@@ -355,7 +355,7 @@ func refuseIPv6NetworkRead[T text](f *IPv6NetworkFormat, text T, from, to int, j
 	if f.read == nil {
 		return networkError(j, from)
 	}
-	whole := stringOf(text)
+	whole := handed(text, to)
 	const name = "IPv6NetworkReadRefusal"
 	switch j.kind {
 	case kindConstraint:

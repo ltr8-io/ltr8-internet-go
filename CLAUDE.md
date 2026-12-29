@@ -176,23 +176,35 @@ Each is easy to break silently; the test that holds it is named.
   no field holds it.
 - **Every path that refuses holds nothing of the text**, in no message, field, form that `fmt`
   or `encoding/json` shows, or cause (`TestEveryRefusalHoldsNothingOfTheText`).
-- **A format, a parser and a template are shared between goroutines** (`TestShared`, run with
-  `-race`).
+- **A format, a parser and a template are shared between goroutines**, which read and write
+  through one format at once (`TestShared`, `TestSharedFormatsOfAddresses`, run with `-race`).
+- **A write trusts nothing it is handed**: the zero `Addr` and `Prefix`, an address with a zone, a
+  prefix length past the width, an EUI of no width, a text of no UTF-8, each refused as the README
+  says, its destination as it was, and none panics (`TestAWriteTrustsNothingItIsHanded`).
+  **Nothing of the caller's is kept or changed** by a read or a write
+  (`TestNothingOfTheCallersIsKeptOrChanged`). **The checks do no refusal's work**: they allocate
+  nothing, and answer true exactly where the read or the write succeeds, over generated texts of
+  every form (`TestTheChecksDoNoRefusalsWork`).
 - **A format reads, refuses and writes as the Go shape of the formats says**. A caller's refusal is
   handed the text, its range and an index from the text's start, and a write's the text it would
   write and never the value (`TestACallersRefusalIsHandedWhatItSays`); a read of a string hands the
-  very string, and one of octets a string of its own (`TestARefusalIsHandedTheVeryText`). No quiet
-  read, check or success calls a refusal (`TestTheQuietReadsCallNoRefusal`), a refusal that answers
-  nil panics (`TestARefusalThatAnswersNilPanics`), and so does the zero format
-  (`TestTheZeroFormatPanics`). Options that no format holds are an `*OptionError` and no format
-  (`TestOptionsThatNoFormatHolds`), and the accessors make the format again
-  (`TestTheAccessorsMakeTheFormatAgain`). What a format writes it reads back, what it would refuse
-  of that text the write refuses alike, a refused write leaves the destination as it was, and a
-  value of no text is a `*TextError` (`TestTheWriteRule`); the parts write as the value does, and
-  the value function hands them (`TestThePartsWriteAsTheValue`). Every read of every format runs
-  every case of its family, a range of a padded text and octets among them (`TestHub`). A caller
-  binds a type to one read and one write by their signatures alone (`tie/`,
-  `TestAFieldBindsByShape`, `TestACallersTypeBindsThroughTheValueFunction`).
+  very string, and one of octets a string of its own, of the octets up to the range's end
+  (`TestARefusalIsHandedTheVeryText`, `TestARefusalOfOctetsIsHandedTheTextToTheRangesEnd`). A range
+  out of the text panics with the library's message, and a range of octets past their length
+  whatever their capacity (`TestARangePastTheLengthPanics`,
+  `TestARangePastTheLengthPanicsInAValueRead`). An address with a zone is unwritable to the format
+  of either family (`TestAZonedAddressIsUnwritableToEitherFamily`). No quiet read, check or success
+  calls a refusal (`TestTheQuietReadsCallNoRefusal`), a refusal that answers nil panics
+  (`TestARefusalThatAnswersNilPanics`), and so does the zero format (`TestTheZeroFormatPanics`).
+  Options that no format holds are an `*OptionError` and no format (`TestOptionsThatNoFormatHolds`),
+  and the accessors make the format again (`TestTheAccessorsMakeTheFormatAgain`). What a format
+  writes it reads back, what it would refuse of that text the write refuses alike, a refused write
+  leaves the destination as it was, and a value of no text is a `*TextError` (`TestTheWriteRule`);
+  the parts write as the value does, and the value function hands them
+  (`TestThePartsWriteAsTheValue`). Every read of every format runs every case of its family, a range
+  of a padded text and octets among them (`TestHub`). A caller binds a type to one read and one
+  write by their signatures alone (`tie/`, `TestAFieldBindsByShape`,
+  `TestACallersTypeBindsThroughTheValueFunction`).
 - **JSON and text forms** are as the README says (`TestJSON`, `TestJSONV2`).
 - **The README's lengths are the constants** (`TestReadmeLengths`).
 - **The dearest texts are searched for, not guessed**: no name tried allocates or takes more per

@@ -13,7 +13,7 @@ import (
 // ---- the reads of an IPv4 address ----
 
 func parseIPv4Address[T text](f *IPv4AddressFormat, text T, from, to int) (netip.Addr, error) {
-	part := text[from:to]
+	part := rangeOf(text, from, to)
 	r, j := judgeIPv4Address(f, part, true)
 	if !j.ok() {
 		return netip.Addr{}, refuseIPv4AddressRead(f, text, from, to, j)
@@ -22,7 +22,7 @@ func parseIPv4Address[T text](f *IPv4AddressFormat, text T, from, to int) (netip
 }
 
 func tryParseIPv4Address[T text](f *IPv4AddressFormat, text T, from, to int) (netip.Addr, bool) {
-	part := text[from:to]
+	part := rangeOf(text, from, to)
 	r, j := judgeIPv4Address(f, part, true)
 	if !j.ok() {
 		return netip.Addr{}, false
@@ -31,7 +31,7 @@ func tryParseIPv4Address[T text](f *IPv4AddressFormat, text T, from, to int) (ne
 }
 
 func parseIPv4AddressString[T text](f *IPv4AddressFormat, text T, from, to int) (string, error) {
-	part := text[from:to]
+	part := rangeOf(text, from, to)
 	if _, j := judgeIPv4Address(f, part, false); !j.ok() {
 		return "", refuseIPv4AddressRead(f, text, from, to, j)
 	}
@@ -39,7 +39,7 @@ func parseIPv4AddressString[T text](f *IPv4AddressFormat, text T, from, to int) 
 }
 
 func tryParseIPv4AddressString[T text](f *IPv4AddressFormat, text T, from, to int) (string, bool) {
-	part := text[from:to]
+	part := rangeOf(text, from, to)
 	if _, j := judgeIPv4Address(f, part, false); !j.ok() {
 		return "", false
 	}
@@ -62,15 +62,14 @@ func (f *IPv4AddressFormat) Parse(text string) (netip.Addr, error) {
 }
 
 // ParseRange reads text[from:to] as [IPv4AddressFormat.Parse] reads a text. An index of a refusal
-// counts from the start of text, and not from from. A range out of the text panics, as
-// text[from:to] does.
+// counts from the start of text, and not from from. A range out of the text panics.
 func (f *IPv4AddressFormat) ParseRange(text string, from, to int) (netip.Addr, error) {
 	return parseIPv4Address(f, text, from, to)
 }
 
 // ParseBytes reads text[from:to] as [IPv4AddressFormat.Parse] reads a text. It judges the octets
-// where they are, with no copy. An index counts octets from the start of text. A range out of the
-// array panics.
+// where they are, with no copy. An index counts octets from the start of text. A range past
+// the array's length panics, whatever its capacity.
 func (f *IPv4AddressFormat) ParseBytes(text []byte, from, to int) (netip.Addr, error) {
 	return parseIPv4Address(f, text, from, to)
 }
@@ -135,12 +134,12 @@ func (f *IPv4AddressFormat) Valid(text string) bool { return validIPv4Address(f,
 
 // ValidRange reports whether [IPv4AddressFormat.ParseRange] reads text[from:to].
 func (f *IPv4AddressFormat) ValidRange(text string, from, to int) bool {
-	return validIPv4Address(f, text[from:to])
+	return validIPv4Address(f, rangeOf(text, from, to))
 }
 
 // ValidBytes reports whether [IPv4AddressFormat.ParseBytes] reads text[from:to].
 func (f *IPv4AddressFormat) ValidBytes(text []byte, from, to int) bool {
-	return validIPv4Address(f, text[from:to])
+	return validIPv4Address(f, rangeOf(text, from, to))
 }
 
 func parseIPv4AddressValue[T text, V any](f *IPv4AddressFormat, text T, from, to int,
@@ -148,7 +147,7 @@ func parseIPv4AddressValue[T text, V any](f *IPv4AddressFormat, text T, from, to
 	if value == nil {
 		panic("internet: a value function is nil")
 	}
-	part := text[from:to]
+	part := rangeOf(text, from, to)
 	r, j := judgeIPv4Address(f, part, false)
 	if !j.ok() {
 		var zero V
@@ -162,7 +161,7 @@ func tryParseIPv4AddressValue[T text, V any](f *IPv4AddressFormat, text T, from,
 	if value == nil {
 		panic("internet: a value function is nil")
 	}
-	part := text[from:to]
+	part := rangeOf(text, from, to)
 	r, j := judgeIPv4Address(f, part, false)
 	if !j.ok() {
 		var zero V
@@ -218,7 +217,7 @@ func TryParseIPv4AddressValueBytes[V any](f *IPv4AddressFormat, text []byte, fro
 // ---- the reads of an IPv6 address ----
 
 func parseIPv6Address[T text](f *IPv6AddressFormat, text T, from, to int) (netip.Addr, error) {
-	part := text[from:to]
+	part := rangeOf(text, from, to)
 	r, j := judgeIPv6Address(f, part, true)
 	if !j.ok() {
 		return netip.Addr{}, refuseIPv6AddressRead(f, text, from, to, j)
@@ -227,7 +226,7 @@ func parseIPv6Address[T text](f *IPv6AddressFormat, text T, from, to int) (netip
 }
 
 func tryParseIPv6Address[T text](f *IPv6AddressFormat, text T, from, to int) (netip.Addr, bool) {
-	part := text[from:to]
+	part := rangeOf(text, from, to)
 	r, j := judgeIPv6Address(f, part, true)
 	if !j.ok() {
 		return netip.Addr{}, false
@@ -236,7 +235,7 @@ func tryParseIPv6Address[T text](f *IPv6AddressFormat, text T, from, to int) (ne
 }
 
 func parseIPv6AddressString[T text](f *IPv6AddressFormat, text T, from, to int) (string, error) {
-	part := text[from:to]
+	part := rangeOf(text, from, to)
 	if _, j := judgeIPv6Address(f, part, false); !j.ok() {
 		return "", refuseIPv6AddressRead(f, text, from, to, j)
 	}
@@ -244,7 +243,7 @@ func parseIPv6AddressString[T text](f *IPv6AddressFormat, text T, from, to int) 
 }
 
 func tryParseIPv6AddressString[T text](f *IPv6AddressFormat, text T, from, to int) (string, bool) {
-	part := text[from:to]
+	part := rangeOf(text, from, to)
 	if _, j := judgeIPv6Address(f, part, false); !j.ok() {
 		return "", false
 	}
@@ -268,15 +267,14 @@ func (f *IPv6AddressFormat) Parse(text string) (netip.Addr, error) {
 }
 
 // ParseRange reads text[from:to] as [IPv6AddressFormat.Parse] reads a text. An index of a refusal
-// counts from the start of text, and not from from. A range out of the text panics, as
-// text[from:to] does.
+// counts from the start of text, and not from from. A range out of the text panics.
 func (f *IPv6AddressFormat) ParseRange(text string, from, to int) (netip.Addr, error) {
 	return parseIPv6Address(f, text, from, to)
 }
 
 // ParseBytes reads text[from:to] as [IPv6AddressFormat.Parse] reads a text. It judges the octets
-// where they are, with no copy. An index counts octets from the start of text. A range out of the
-// array panics.
+// where they are, with no copy. An index counts octets from the start of text. A range past
+// the array's length panics, whatever its capacity.
 func (f *IPv6AddressFormat) ParseBytes(text []byte, from, to int) (netip.Addr, error) {
 	return parseIPv6Address(f, text, from, to)
 }
@@ -341,12 +339,12 @@ func (f *IPv6AddressFormat) Valid(text string) bool { return validIPv6Address(f,
 
 // ValidRange reports whether [IPv6AddressFormat.ParseRange] reads text[from:to].
 func (f *IPv6AddressFormat) ValidRange(text string, from, to int) bool {
-	return validIPv6Address(f, text[from:to])
+	return validIPv6Address(f, rangeOf(text, from, to))
 }
 
 // ValidBytes reports whether [IPv6AddressFormat.ParseBytes] reads text[from:to].
 func (f *IPv6AddressFormat) ValidBytes(text []byte, from, to int) bool {
-	return validIPv6Address(f, text[from:to])
+	return validIPv6Address(f, rangeOf(text, from, to))
 }
 
 func parseIPv6AddressValue[T text, V any](f *IPv6AddressFormat, text T, from, to int,
@@ -354,7 +352,7 @@ func parseIPv6AddressValue[T text, V any](f *IPv6AddressFormat, text T, from, to
 	if value == nil {
 		panic("internet: a value function is nil")
 	}
-	part := text[from:to]
+	part := rangeOf(text, from, to)
 	r, j := judgeIPv6Address(f, part, false)
 	if !j.ok() {
 		var zero V
@@ -368,7 +366,7 @@ func tryParseIPv6AddressValue[T text, V any](f *IPv6AddressFormat, text T, from,
 	if value == nil {
 		panic("internet: a value function is nil")
 	}
-	part := text[from:to]
+	part := rangeOf(text, from, to)
 	r, j := judgeIPv6Address(f, part, false)
 	if !j.ok() {
 		var zero V
@@ -424,7 +422,7 @@ func TryParseIPv6AddressValueBytes[V any](f *IPv6AddressFormat, text []byte, fro
 // ---- the reads of an IPv4 network ----
 
 func parseIPv4Network[T text](f *IPv4NetworkFormat, text T, from, to int) (netip.Prefix, error) {
-	part := text[from:to]
+	part := rangeOf(text, from, to)
 	r, j := judgeIPv4Network(f, part, true)
 	if !j.ok() {
 		return netip.Prefix{}, refuseIPv4NetworkRead(f, text, from, to, j)
@@ -433,7 +431,7 @@ func parseIPv4Network[T text](f *IPv4NetworkFormat, text T, from, to int) (netip
 }
 
 func tryParseIPv4Network[T text](f *IPv4NetworkFormat, text T, from, to int) (netip.Prefix, bool) {
-	part := text[from:to]
+	part := rangeOf(text, from, to)
 	r, j := judgeIPv4Network(f, part, true)
 	if !j.ok() {
 		return netip.Prefix{}, false
@@ -442,7 +440,7 @@ func tryParseIPv4Network[T text](f *IPv4NetworkFormat, text T, from, to int) (ne
 }
 
 func parseIPv4NetworkString[T text](f *IPv4NetworkFormat, text T, from, to int) (string, error) {
-	part := text[from:to]
+	part := rangeOf(text, from, to)
 	if _, j := judgeIPv4Network(f, part, false); !j.ok() {
 		return "", refuseIPv4NetworkRead(f, text, from, to, j)
 	}
@@ -450,7 +448,7 @@ func parseIPv4NetworkString[T text](f *IPv4NetworkFormat, text T, from, to int) 
 }
 
 func tryParseIPv4NetworkString[T text](f *IPv4NetworkFormat, text T, from, to int) (string, bool) {
-	part := text[from:to]
+	part := rangeOf(text, from, to)
 	if _, j := judgeIPv4Network(f, part, false); !j.ok() {
 		return "", false
 	}
@@ -473,15 +471,14 @@ func (f *IPv4NetworkFormat) Parse(text string) (netip.Prefix, error) {
 }
 
 // ParseRange reads text[from:to] as [IPv4NetworkFormat.Parse] reads a text. An index of a refusal
-// counts from the start of text, and not from from. A range out of the text panics, as
-// text[from:to] does.
+// counts from the start of text, and not from from. A range out of the text panics.
 func (f *IPv4NetworkFormat) ParseRange(text string, from, to int) (netip.Prefix, error) {
 	return parseIPv4Network(f, text, from, to)
 }
 
 // ParseBytes reads text[from:to] as [IPv4NetworkFormat.Parse] reads a text. It judges the octets
-// where they are, with no copy. An index counts octets from the start of text. A range out of the
-// array panics.
+// where they are, with no copy. An index counts octets from the start of text. A range past
+// the array's length panics, whatever its capacity.
 func (f *IPv4NetworkFormat) ParseBytes(text []byte, from, to int) (netip.Prefix, error) {
 	return parseIPv4Network(f, text, from, to)
 }
@@ -546,12 +543,12 @@ func (f *IPv4NetworkFormat) Valid(text string) bool { return validIPv4Network(f,
 
 // ValidRange reports whether [IPv4NetworkFormat.ParseRange] reads text[from:to].
 func (f *IPv4NetworkFormat) ValidRange(text string, from, to int) bool {
-	return validIPv4Network(f, text[from:to])
+	return validIPv4Network(f, rangeOf(text, from, to))
 }
 
 // ValidBytes reports whether [IPv4NetworkFormat.ParseBytes] reads text[from:to].
 func (f *IPv4NetworkFormat) ValidBytes(text []byte, from, to int) bool {
-	return validIPv4Network(f, text[from:to])
+	return validIPv4Network(f, rangeOf(text, from, to))
 }
 
 func parseIPv4NetworkValue[T text, V any](f *IPv4NetworkFormat, text T, from, to int,
@@ -559,7 +556,7 @@ func parseIPv4NetworkValue[T text, V any](f *IPv4NetworkFormat, text T, from, to
 	if value == nil {
 		panic("internet: a value function is nil")
 	}
-	part := text[from:to]
+	part := rangeOf(text, from, to)
 	r, j := judgeIPv4Network(f, part, false)
 	if !j.ok() {
 		var zero V
@@ -573,7 +570,7 @@ func tryParseIPv4NetworkValue[T text, V any](f *IPv4NetworkFormat, text T, from,
 	if value == nil {
 		panic("internet: a value function is nil")
 	}
-	part := text[from:to]
+	part := rangeOf(text, from, to)
 	r, j := judgeIPv4Network(f, part, false)
 	if !j.ok() {
 		var zero V
@@ -629,7 +626,7 @@ func TryParseIPv4NetworkValueBytes[V any](f *IPv4NetworkFormat, text []byte, fro
 // ---- the reads of an IPv6 network ----
 
 func parseIPv6Network[T text](f *IPv6NetworkFormat, text T, from, to int) (netip.Prefix, error) {
-	part := text[from:to]
+	part := rangeOf(text, from, to)
 	r, j := judgeIPv6Network(f, part, true)
 	if !j.ok() {
 		return netip.Prefix{}, refuseIPv6NetworkRead(f, text, from, to, j)
@@ -638,7 +635,7 @@ func parseIPv6Network[T text](f *IPv6NetworkFormat, text T, from, to int) (netip
 }
 
 func tryParseIPv6Network[T text](f *IPv6NetworkFormat, text T, from, to int) (netip.Prefix, bool) {
-	part := text[from:to]
+	part := rangeOf(text, from, to)
 	r, j := judgeIPv6Network(f, part, true)
 	if !j.ok() {
 		return netip.Prefix{}, false
@@ -647,7 +644,7 @@ func tryParseIPv6Network[T text](f *IPv6NetworkFormat, text T, from, to int) (ne
 }
 
 func parseIPv6NetworkString[T text](f *IPv6NetworkFormat, text T, from, to int) (string, error) {
-	part := text[from:to]
+	part := rangeOf(text, from, to)
 	if _, j := judgeIPv6Network(f, part, false); !j.ok() {
 		return "", refuseIPv6NetworkRead(f, text, from, to, j)
 	}
@@ -655,7 +652,7 @@ func parseIPv6NetworkString[T text](f *IPv6NetworkFormat, text T, from, to int) 
 }
 
 func tryParseIPv6NetworkString[T text](f *IPv6NetworkFormat, text T, from, to int) (string, bool) {
-	part := text[from:to]
+	part := rangeOf(text, from, to)
 	if _, j := judgeIPv6Network(f, part, false); !j.ok() {
 		return "", false
 	}
@@ -678,15 +675,14 @@ func (f *IPv6NetworkFormat) Parse(text string) (netip.Prefix, error) {
 }
 
 // ParseRange reads text[from:to] as [IPv6NetworkFormat.Parse] reads a text. An index of a refusal
-// counts from the start of text, and not from from. A range out of the text panics, as
-// text[from:to] does.
+// counts from the start of text, and not from from. A range out of the text panics.
 func (f *IPv6NetworkFormat) ParseRange(text string, from, to int) (netip.Prefix, error) {
 	return parseIPv6Network(f, text, from, to)
 }
 
 // ParseBytes reads text[from:to] as [IPv6NetworkFormat.Parse] reads a text. It judges the octets
-// where they are, with no copy. An index counts octets from the start of text. A range out of the
-// array panics.
+// where they are, with no copy. An index counts octets from the start of text. A range past
+// the array's length panics, whatever its capacity.
 func (f *IPv6NetworkFormat) ParseBytes(text []byte, from, to int) (netip.Prefix, error) {
 	return parseIPv6Network(f, text, from, to)
 }
@@ -751,12 +747,12 @@ func (f *IPv6NetworkFormat) Valid(text string) bool { return validIPv6Network(f,
 
 // ValidRange reports whether [IPv6NetworkFormat.ParseRange] reads text[from:to].
 func (f *IPv6NetworkFormat) ValidRange(text string, from, to int) bool {
-	return validIPv6Network(f, text[from:to])
+	return validIPv6Network(f, rangeOf(text, from, to))
 }
 
 // ValidBytes reports whether [IPv6NetworkFormat.ParseBytes] reads text[from:to].
 func (f *IPv6NetworkFormat) ValidBytes(text []byte, from, to int) bool {
-	return validIPv6Network(f, text[from:to])
+	return validIPv6Network(f, rangeOf(text, from, to))
 }
 
 func parseIPv6NetworkValue[T text, V any](f *IPv6NetworkFormat, text T, from, to int,
@@ -764,7 +760,7 @@ func parseIPv6NetworkValue[T text, V any](f *IPv6NetworkFormat, text T, from, to
 	if value == nil {
 		panic("internet: a value function is nil")
 	}
-	part := text[from:to]
+	part := rangeOf(text, from, to)
 	r, j := judgeIPv6Network(f, part, false)
 	if !j.ok() {
 		var zero V
@@ -778,7 +774,7 @@ func tryParseIPv6NetworkValue[T text, V any](f *IPv6NetworkFormat, text T, from,
 	if value == nil {
 		panic("internet: a value function is nil")
 	}
-	part := text[from:to]
+	part := rangeOf(text, from, to)
 	r, j := judgeIPv6Network(f, part, false)
 	if !j.ok() {
 		var zero V
@@ -834,7 +830,7 @@ func TryParseIPv6NetworkValueBytes[V any](f *IPv6NetworkFormat, text []byte, fro
 // ---- the reads of an EUI ----
 
 func parseEUI[T text](f *EUIFormat, text T, from, to int) ([]byte, error) {
-	part := text[from:to]
+	part := rangeOf(text, from, to)
 	r, j := judgeEUI(f, part, true)
 	if !j.ok() {
 		return nil, refuseEUIRead(f, text, from, to, j)
@@ -843,7 +839,7 @@ func parseEUI[T text](f *EUIFormat, text T, from, to int) ([]byte, error) {
 }
 
 func tryParseEUI[T text](f *EUIFormat, text T, from, to int) ([]byte, bool) {
-	part := text[from:to]
+	part := rangeOf(text, from, to)
 	r, j := judgeEUI(f, part, true)
 	if !j.ok() {
 		return nil, false
@@ -852,7 +848,7 @@ func tryParseEUI[T text](f *EUIFormat, text T, from, to int) ([]byte, bool) {
 }
 
 func parseEUIUint64[T text](f *EUIFormat, text T, from, to int) (uint64, error) {
-	r, j := judgeEUI(f, text[from:to], false)
+	r, j := judgeEUI(f, rangeOf(text, from, to), false)
 	if !j.ok() {
 		return 0, refuseEUIRead(f, text, from, to, j)
 	}
@@ -860,7 +856,7 @@ func parseEUIUint64[T text](f *EUIFormat, text T, from, to int) (uint64, error) 
 }
 
 func tryParseEUIUint64[T text](f *EUIFormat, text T, from, to int) (uint64, bool) {
-	r, j := judgeEUI(f, text[from:to], false)
+	r, j := judgeEUI(f, rangeOf(text, from, to), false)
 	if !j.ok() {
 		return 0, false
 	}
@@ -868,7 +864,7 @@ func tryParseEUIUint64[T text](f *EUIFormat, text T, from, to int) (uint64, bool
 }
 
 func parseEUIString[T text](f *EUIFormat, text T, from, to int) (string, error) {
-	part := text[from:to]
+	part := rangeOf(text, from, to)
 	if _, j := judgeEUI(f, part, false); !j.ok() {
 		return "", refuseEUIRead(f, text, from, to, j)
 	}
@@ -876,7 +872,7 @@ func parseEUIString[T text](f *EUIFormat, text T, from, to int) (string, error) 
 }
 
 func tryParseEUIString[T text](f *EUIFormat, text T, from, to int) (string, bool) {
-	part := text[from:to]
+	part := rangeOf(text, from, to)
 	if _, j := judgeEUI(f, part, false); !j.ok() {
 		return "", false
 	}
@@ -896,14 +892,14 @@ func validEUI[T text](f *EUIFormat, part T) bool {
 func (f *EUIFormat) Parse(text string) ([]byte, error) { return parseEUI(f, text, 0, len(text)) }
 
 // ParseRange reads text[from:to] as [EUIFormat.Parse] reads a text. An index of a refusal counts
-// from the start of text, and not from from. A range out of the text panics, as text[from:to] does.
+// from the start of text, and not from from. A range out of the text panics.
 func (f *EUIFormat) ParseRange(text string, from, to int) ([]byte, error) {
 	return parseEUI(f, text, from, to)
 }
 
 // ParseBytes reads text[from:to] as [EUIFormat.Parse] reads a text. It judges the octets where they
-// are, with no copy. An index counts octets from the start of text. A range out of the array
-// panics.
+// are, with no copy. An index counts octets from the start of text. A range past the
+// array's length panics, whatever its capacity.
 func (f *EUIFormat) ParseBytes(text []byte, from, to int) ([]byte, error) {
 	return parseEUI(f, text, from, to)
 }
@@ -999,17 +995,21 @@ func (f *EUIFormat) TryParseStringBytes(text []byte, from, to int) (string, bool
 func (f *EUIFormat) Valid(text string) bool { return validEUI(f, text) }
 
 // ValidRange reports whether [EUIFormat.ParseRange] reads text[from:to].
-func (f *EUIFormat) ValidRange(text string, from, to int) bool { return validEUI(f, text[from:to]) }
+func (f *EUIFormat) ValidRange(text string, from, to int) bool {
+	return validEUI(f, rangeOf(text, from, to))
+}
 
 // ValidBytes reports whether [EUIFormat.ParseBytes] reads text[from:to].
-func (f *EUIFormat) ValidBytes(text []byte, from, to int) bool { return validEUI(f, text[from:to]) }
+func (f *EUIFormat) ValidBytes(text []byte, from, to int) bool {
+	return validEUI(f, rangeOf(text, from, to))
+}
 
 func parseEUIValue[T text, V any](f *EUIFormat, text T, from, to int,
 	value func(eui uint64) V) (V, error) {
 	if value == nil {
 		panic("internet: a value function is nil")
 	}
-	part := text[from:to]
+	part := rangeOf(text, from, to)
 	r, j := judgeEUI(f, part, false)
 	if !j.ok() {
 		var zero V
@@ -1023,7 +1023,7 @@ func tryParseEUIValue[T text, V any](f *EUIFormat, text T, from, to int,
 	if value == nil {
 		panic("internet: a value function is nil")
 	}
-	part := text[from:to]
+	part := rangeOf(text, from, to)
 	r, j := judgeEUI(f, part, false)
 	if !j.ok() {
 		var zero V
