@@ -154,9 +154,10 @@ Each is easy to break silently; the test that holds it is named.
   `TestGereshAndGershayimFollowAHebrewLetter`, `TestAnOctetOfNoCharacterBeforeAMarkIsNotNFC`,
   and the index of a prefix on a list (`TestAPrefixOfACompositeIsRefusedAtTheName`,
   `TestEncodePunycodeTooLongHasNoIndex`).
-- **A network is contained by another, and halved, as the other ports answer**
-  (`TestNetworkContains`, `TestNetworkHalves`): every length, in either family, and an IPv4-mapped
-  network is of IPv6.
+- **A network is contained by another, and halved, as the hub's `docs/surface.md` states**
+  (`TestNetworkContains`, `TestNetworkHalves`): the halves of the network's block with no host
+  bit, the lower first, none at the full width, every length, in either family, and an
+  IPv4-mapped network is of IPv6.
 - **A value holds its own copy and no more than its text** (`TestValuesAreCopies`,
   `TestKeptValuesHoldNoLargerText`, `TestKeptValueSizes`, `TestAReadValueHoldsNoneOfTheText`), and
   an index counts from the start of the slice read (`TestIndexOfASlice`).
@@ -205,15 +206,19 @@ Each is easy to break silently; the test that holds it is named.
   of either family (`TestAZonedAddressIsUnwritableToEitherFamily`). No quiet read, check or success
   calls a refusal (`TestTheQuietReadsCallNoRefusal`, `TestTheQuietReadsOfAHostCallNoRefusal`), a
   refusal that answers nil panics (`TestARefusalThatAnswersNilPanics`), and so does the zero format
-  (`TestTheZeroFormatPanics`). Options that no format holds are an `*OptionError` and no format
-  (`TestOptionsThatNoFormatHolds`), and the accessors make the format again
-  (`TestTheAccessorsMakeTheFormatAgain`). What a format writes it reads back, what it would refuse
-  of that text the write refuses alike, a refused write leaves the destination as it was, and a
-  value of no text is a `*TextError` (`TestTheWriteRule`, `TestTheWriteRuleOfAHost`); the parts
-  write as the value does, and the value function hands them (`TestThePartsWriteAsTheValue`). Every
-  read of every format runs every case of its family, a range of a padded text and octets among them
-  (`TestHub`). A caller binds a type to one read and one write by their signatures alone (`tie/`,
-  `TestAFieldBindsByShape`, `TestACallersTypeBindsThroughTheValueFunction`).
+  (`TestTheZeroFormatPanics`). A write never asks a format's `ReadRefusal`, and answers the
+  library's own error where it has no `WriteRefusal` (`TestAWriteNeverAsksTheReadRefusal`); a
+  read never asks the `WriteRefusal` (`TestAReadNeverAsksTheWriteRefusal`); and a nil pointer of the
+  caller's type in a refusal is called (`TestATypedNilRefusalIsTheCallers`). Options
+  that no format holds are an `*OptionError` and no format (`TestOptionsThatNoFormatHolds`), and the
+  accessors make the format again (`TestTheAccessorsMakeTheFormatAgain`). What a format writes it
+  reads back, what it would refuse of that text the write refuses alike, a refused write leaves the
+  destination as it was, and a value of no text is a `*TextError` (`TestTheWriteRule`,
+  `TestTheWriteRuleOfAHost`); the parts write as the value does, and the value function hands them
+  (`TestThePartsWriteAsTheValue`). Every read of every format runs every case of its family, a range
+  of a padded text and octets among them (`TestHub`). A caller binds a type to one read and one
+  write by their signatures alone (`tie/`, `TestAFieldBindsByShape`,
+  `TestACallersTypeBindsThroughTheValueFunction`).
 - **JSON and text forms** are as the README says (`TestJSON`, `TestJSONV2`).
 - **The README's lengths are the constants** (`TestReadmeLengths`).
 - **The dearest texts are searched for, not guessed**: no name tried allocates or takes more per
