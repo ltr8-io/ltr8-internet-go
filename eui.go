@@ -79,9 +79,9 @@ func (f *EUIFormat) Width() EUIWidth {
 // An EUIReadRefusal makes the error that a refused read of an [EUIFormat] returns, and the read
 // returns it as it is. A format is made with one, or with nil for the library's own. A method is
 // called only where a read refuses: never by a TryParse or a Valid. It is handed the very string
-// the read was given, the same string, and the range read; a read of a []byte hands the whole array
-// as a new string, made for the call alone, whose every byte is the array's. Then the format that
-// refused, whose Width is the width, and why. An error answered must not be nil: a nil one panics.
+// the read was given, the same string, and the range read; a read of a []byte hands a new string of
+// the array's octets up to the range's end, made for the call alone. Then the format that refused,
+// whose Width is the width, and why. An error answered must not be nil: a nil one panics.
 type EUIReadRefusal interface {
 	// Syntax is the error for text[from:to], which is no EUI of the format's width: why, and where,
 	// as a byte index into text, counted from its start and not from from.
