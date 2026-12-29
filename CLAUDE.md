@@ -129,7 +129,7 @@ Each is easy to break silently; the test that holds it is named.
   `CODE_POINT`: its text is bytes, and the 5 of the second and the 4 of the third fall within the
   121, which are counted once. It has `octets`, and runs those 1,541. The suite is asked by the
   reader of case format version 3 in `hubsuite/`, of package `hubsuite_test`, of tests alone, whose
-  shared files are copied byte for byte from ltr8-io/ltr8-datetime-go at `0ae5381`. Its
+  shared files are copied byte for byte from ltr8-io/ltr8-datetime-go at `440755d`. Its
   `adapter_test.go` is the one file of it that names this library: it states the library as the
   reader asks it, and the figures of the run at the pin, each entry point's questions exactly.
   Every other file of `hubsuite/` is the same in every Go port of the family, and names no library
