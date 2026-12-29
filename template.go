@@ -233,7 +233,7 @@ type URITemplateOptions struct {
 // [NewURITemplateFormat] and never changes. Its zero value reads nothing, and panics where it is
 // used. A template is a pattern, and its expansion is no write of its text:
 // [URITemplate.Expand] stays on the template. A format reads a string or a range of one, and no
-// octets, as the other ports read none.
+// octets.
 type URITemplateFormat struct {
 	_        [0]func()
 	made     bool
@@ -355,19 +355,19 @@ func refuseURITemplateRead[T text](f *URITemplateFormat, text T, from, to int, j
 		if f.read == nil {
 			return &URITemplateConstraintError{j.constraint, f.bound(j.constraint), count}
 		}
-		return answered(f.read.Length(stringOf(text), from, to, f, j.constraint, count, f.bound(j.constraint)),
+		return answered(f.read.Length(handed(text, to), from, to, f, j.constraint, count, f.bound(j.constraint)),
 			"URITemplateReadRefusal", "Length")
 	case kindBound:
 		if f.read == nil {
 			return &URITemplateConstraintError{j.constraint, -1, -1}
 		}
-		return answered(f.read.Bound(stringOf(text), from, to, f, j.constraint, int(j.figure), f.level),
+		return answered(f.read.Bound(handed(text, to), from, to, f, j.constraint, int(j.figure), f.level),
 			"URITemplateReadRefusal", "Bound")
 	}
 	if f.read == nil {
 		return &URITemplateSyntaxError{j.reason, j.at(from)}
 	}
-	return answered(f.read.Syntax(stringOf(text), from, to, f, j.reason, j.at(from)), "URITemplateReadRefusal",
+	return answered(f.read.Syntax(handed(text, to), from, to, f, j.reason, j.at(from)), "URITemplateReadRefusal",
 		"Syntax")
 }
 

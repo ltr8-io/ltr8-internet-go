@@ -94,7 +94,7 @@ func refuseHostNameRead[T text](f *HostNameFormat, text T, from, to int, j judge
 		}
 		return &HostSyntaxError{j.reason, j.at(from)}
 	}
-	whole := stringOf(text)
+	whole := handed(text, to)
 	if j.kind == kindConstraint {
 		return answered(f.read.Constraint(whole, from, to, f, j.constraint), "HostNameReadRefusal",
 			"Constraint")
@@ -226,7 +226,7 @@ func refuseHostRead[T text](f *HostFormat, text T, from, to int, j judged) error
 	if f.read == nil {
 		return &HostSyntaxError{j.reason, j.at(from)}
 	}
-	return answered(f.read.Syntax(stringOf(text), from, to, f, j.reason, j.at(from)), "HostReadRefusal",
+	return answered(f.read.Syntax(handed(text, to), from, to, f, j.reason, j.at(from)), "HostReadRefusal",
 		"Syntax")
 }
 

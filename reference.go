@@ -593,7 +593,7 @@ func refuseIRIRead[T text](f *IRIFormat, text T, from, to int, j judged) error {
 		if f.read == nil {
 			return &IRIConstraintError{j.constraint, f.bound(j.constraint), count}
 		}
-		return answered(f.read.Length(stringOf(text), from, to, f, j.constraint, count, f.bound(j.constraint)),
+		return answered(f.read.Length(handed(text, to), from, to, f, j.constraint, count, f.bound(j.constraint)),
 			"IRIReadRefusal", "Length")
 	case kindConstraint:
 		if f.read == nil {
@@ -603,13 +603,13 @@ func refuseIRIRead[T text](f *IRIFormat, text T, from, to int, j judged) error {
 		if end >= 0 {
 			end += from
 		}
-		return answered(f.read.Constraint(stringOf(text), from, to, f, j.constraint, end), "IRIReadRefusal",
+		return answered(f.read.Constraint(handed(text, to), from, to, f, j.constraint, end), "IRIReadRefusal",
 			"Constraint")
 	}
 	if f.read == nil {
 		return &IRISyntaxError{j.reason, j.at(from)}
 	}
-	return answered(f.read.Syntax(stringOf(text), from, to, f, j.reason, j.at(from)), "IRIReadRefusal", "Syntax")
+	return answered(f.read.Syntax(handed(text, to), from, to, f, j.reason, j.at(from)), "IRIReadRefusal", "Syntax")
 }
 
 // valueOfIRI hands a value function the reference's text and where its parts stand in it.

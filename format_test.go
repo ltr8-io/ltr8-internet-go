@@ -226,7 +226,7 @@ func TestACallersRefusalIsHandedWhatItSays(t *testing.T) {
 	}{
 		{"IPv4 Parse", func() error { return err2(r.v4.Parse("1.2.3")) }, `read Syntax "1.2.3" 0 5 UNEXPECTED_END 5`},
 		{"IPv4 ParseRange", func() error { return err2(r.v4.ParseRange("xx01.2.3.4yy", 2, 10)) }, `read Syntax "xx01.2.3.4yy" 2 10 LEADING_ZERO 3`},
-		{"IPv4 ParseBytes", func() error { return err2(r.v4.ParseBytes([]byte("xx11.2.3.4yy"), 2, 10)) }, `read Constraint "xx11.2.3.4yy" 2 10 WITHIN`},
+		{"IPv4 ParseBytes", func() error { return err2(r.v4.ParseBytes([]byte("xx11.2.3.4yy"), 2, 10)) }, `read Constraint "xx11.2.3.4" 2 10 WITHIN`},
 		{"IPv4 ParseString", func() error { return err2(r.v4.ParseStringRange("a1.2.3.4", 1, 8)) }, `read Constraint "a1.2.3.4" 1 8 WITHIN`},
 		{"IPv4 value", func() error {
 			return err2(internet.ParseIPv4AddressValueRange(r.v4, "a1.2.3.4", 1, 8, func(uint32) int { return 0 }))
@@ -235,6 +235,7 @@ func TestACallersRefusalIsHandedWhatItSays(t *testing.T) {
 		{"IPv4 Append", func() error { return err2(r.v4.Append(nil, addr("11.1.1.1"))) }, `write Constraint "11.1.1.1" WITHIN`},
 		{"IPv4 Append of IPv6", func() error { return err2(r.v4.Append(nil, addr("::1"))) }, `write Syntax "::1" UNEXPECTED_CHARACTER 0`},
 		{"IPv4 Append of zero", func() error { return err2(r.v4.Append(nil, netip.Addr{})) }, `write Unwritable ZERO_ADDRESS`},
+		{"IPv4 Append of a zone", func() error { return err2(r.v4.Append(nil, addr("fe80::1%eth0"))) }, `write Unwritable SCOPED_ADDRESS`},
 		{"IPv4 AppendBits", func() error { return err2(r.v4.AppendBits(nil, 0x0b000001)) }, `write Constraint "11.0.0.1" WITHIN`},
 		{"IPv4 AppendString", func() error { return err2(r.v4.AppendString(nil, "1.2.3.4.")) }, `write Syntax "1.2.3.4." OCTET_COUNT 7`},
 		{"IPv6 Parse", func() error { return err2(r.v6.Parse("1::2::3")) }, `read Syntax "1::2::3" 0 7 SECOND_COMPRESSION 5`},
@@ -264,6 +265,32 @@ func TestACallersRefusalIsHandedWhatItSays(t *testing.T) {
 		r.c.got = nil
 		if err := tc.call(); err != errOwn || len(r.c.got) != 1 || r.c.got[0] != tc.want {
 			t.Errorf("%s: %v, handed %q, want %q", tc.name, err, r.c.got, tc.want)
+		}
+	}
+}
+
+// An address with a zone is unwritable to either family's format, by the library's own error,
+// SCOPED_ADDRESS, and not refused as the other family's text: no text of either format spells a
+// zone.
+func TestAZonedAddressIsUnwritableToEitherFamily(t *testing.T) {
+	zoned := addr("fe80::1%eth0")
+	for _, tc := range []struct {
+		name     string
+		append   func() ([]byte, error)
+		writable bool
+	}{
+		{"IPv4", func() ([]byte, error) { return internet.StandardIPv4Address.Append([]byte("x"), zoned) },
+			internet.StandardIPv4Address.Writable(zoned)},
+		{"IPv6", func() ([]byte, error) { return internet.StandardIPv6Address.Append([]byte("x"), zoned) },
+			internet.StandardIPv6Address.Writable(zoned)},
+	} {
+		out, err := tc.append()
+		var te *internet.TextError
+		if !errors.As(err, &te) || te.Reason != internet.TextReasonScopedAddress || string(out) != "x" {
+			t.Errorf("%s: %q, %v, want x and a *TextError of SCOPED_ADDRESS", tc.name, out, err)
+		}
+		if tc.writable {
+			t.Errorf("%s: Writable of a zoned address is true", tc.name)
 		}
 	}
 }

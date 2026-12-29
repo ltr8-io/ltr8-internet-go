@@ -291,7 +291,7 @@ func refuseHostPortRead[T text](f *HostPortFormat, text T, from, to int, j judge
 	if f.read == nil {
 		return f.hostPortError(j, from)
 	}
-	whole := stringOf(text)
+	whole := handed(text, to)
 	const name = "HostPortReadRefusal"
 	switch j.kind {
 	case kindConstraint:
