@@ -207,9 +207,10 @@ Each is easy to break silently; the test that holds it is named.
   calls a refusal (`TestTheQuietReadsCallNoRefusal`, `TestTheQuietReadsOfAHostCallNoRefusal`), a
   refusal that answers nil panics (`TestARefusalThatAnswersNilPanics`), and so does the zero format
   (`TestTheZeroFormatPanics`). A write never asks a format's `ReadRefusal`, and answers the
-  library's own error where it has no `WriteRefusal` (`TestAWriteNeverAsksTheReadRefusal`); a
-  read never asks the `WriteRefusal` (`TestAReadNeverAsksTheWriteRefusal`); and a nil pointer of the
-  caller's type in a refusal is called (`TestATypedNilRefusalIsTheCallers`). Options
+  library's own error where it has no `WriteRefusal` (`TestAWriteNeverAsksTheReadRefusal`,
+  `TestAWriteOfAHostNeverAsksTheReadRefusal`); a read never asks the `WriteRefusal`
+  (`TestAReadNeverAsksTheWriteRefusal`, `TestAReadOfAHostNeverAsksTheWriteRefusal`); and a nil
+  pointer of the caller's type in a refusal is called (`TestATypedNilRefusalIsTheCallers`). Options
   that no format holds are an `*OptionError` and no format (`TestOptionsThatNoFormatHolds`), and the
   accessors make the format again (`TestTheAccessorsMakeTheFormatAgain`). What a format writes it
   reads back, what it would refuse of that text the write refuses alike, a refused write leaves the
