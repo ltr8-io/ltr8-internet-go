@@ -1,0 +1,1887 @@
+package hubsuite_test
+
+// The adapter of ltr8-internet: the one file of the reader that names the library, stating it as
+// the shared files ask it (adapter.md of the reader's notes lists what an adapter states).
+
+import (
+	"encoding/binary"
+	"encoding/hex"
+	"fmt"
+	"net/netip"
+	"reflect"
+	"slices"
+	"strings"
+
+	"ltr8.io/internet"
+)
+
+// The commit of the hub the figures are of, which scripts/fetch-references.sh fetches.
+const hubPin = "407e72020971da346507568b4f34376557ec0f4c"
+
+// ── the shapes ──────────────────────────────────────────────────────────────────────────────
+
+func netIsInt(v any) bool  { _, ok := v.(int64); return ok }
+func netIsBool(v any) bool { _, ok := v.(bool); return ok }
+
+// netIsText is a text, of a string or, holding a lone surrogate, of code points.
+func netIsText(v any) bool {
+	switch v.(type) {
+	case string, Lone:
+		return true
+	}
+	return false
+}
+
+func netIsTexts(v any) bool {
+	l, ok := v.([]any)
+	if !ok {
+		return false
+	}
+	for _, x := range l {
+		if !netIsText(x) {
+			return false
+		}
+	}
+	return true
+}
+
+// netOctets is n octets as a case writes them, in lower-case base16.
+func netOctets(n int) Shape {
+	return func(v any) bool {
+		s, ok := v.(string)
+		if !ok || len(s) != 2*n || strings.ToLower(s) != s {
+			return false
+		}
+		_, err := hex.DecodeString(s)
+		return err == nil
+	}
+}
+
+func netObject(kinds map[string]Shape, optional ...string) Shape {
+	return func(v any) bool {
+		m, ok := v.(map[string]any)
+		if !ok {
+			return false
+		}
+		for k := range m {
+			if _, ok := kinds[k]; !ok {
+				return false
+			}
+		}
+		for k, shape := range kinds {
+			x, ok := m[k]
+			if !ok && !slices.Contains(optional, k) || ok && !shape(x) {
+				return false
+			}
+		}
+		return true
+	}
+}
+
+var (
+	nameShape       = netObject(map[string]Shape{"ascii": netIsText, "unicode": netIsText})
+	hostShape Shape = func(v any) bool {
+		m, ok := v.(map[string]any)
+		if !ok {
+			return false
+		}
+		switch m["kind"] {
+		case "name":
+			return netObject(map[string]Shape{"kind": netIsText, "ascii": netIsText, "unicode": netIsText})(v)
+		case "ipv4":
+			return netObject(map[string]Shape{"kind": netIsText, "octets": netOctets(4)})(v)
+		case "ipv6":
+			return netObject(map[string]Shape{"kind": netIsText, "octets": netOctets(16)})(v)
+		}
+		return false
+	}
+	referenceShape = netObject(map[string]Shape{"scheme": netIsText, "userinfo": netIsText, "host": netIsText,
+		"host_kind": netIsText, "port": netIsText, "path": netIsText, "query": netIsText, "fragment": netIsText,
+		"relative": netIsBool}, "scheme", "userinfo", "host", "host_kind", "port", "query", "fragment")
+	// A variable of an expansion: a text, a list of texts, or a map as an array of pairs.
+	variableShape Shape = func(v any) bool {
+		if netIsText(v) || netIsTexts(v) {
+			return true
+		}
+		l, ok := v.([]any)
+		if !ok {
+			return false
+		}
+		for _, p := range l {
+			pair, ok := p.([]any)
+			if !ok || len(pair) != 2 || !netIsTexts(pair) {
+				return false
+			}
+		}
+		return true
+	}
+	expansionShape Shape = func(v any) bool {
+		m, ok := v.(map[string]any)
+		if !ok || len(m) != 2 || !netIsText(m["template"]) {
+			return false
+		}
+		vars, ok := m["variables"].(map[string]any)
+		if !ok {
+			return false
+		}
+		for _, x := range vars {
+			if !variableShape(x) {
+				return false
+			}
+		}
+		return true
+	}
+)
+
+func netReasons(names []string, unindexed ...string) map[string]bool {
+	out := map[string]bool{}
+	for _, n := range names {
+		out[n] = !slices.Contains(unindexed, n)
+	}
+	return out
+}
+
+func netShapes(shape Shape, names ...string) map[string]Shape {
+	out := map[string]Shape{}
+	for _, n := range names {
+		out[n] = shape
+	}
+	return out
+}
+
+func netJoined(maps ...map[string]Shape) map[string]Shape {
+	out := map[string]Shape{}
+	for _, m := range maps {
+		for k, v := range m {
+			out[k] = v
+		}
+	}
+	return out
+}
+
+var (
+	addressReasons = []string{"UNEXPECTED_CHARACTER", "UNEXPECTED_END", "LEADING_ZERO", "OCTET_ABOVE_255",
+		"OCTET_COUNT", "GROUP_TOO_LONG", "GROUP_COUNT", "SECOND_COMPRESSION"}
+	networkReasons  = []string{"SLASH", "PREFIX_LENGTH", "PREFIX_ABOVE_WIDTH", "ADDRESS"}
+	hostNameReasons = []string{"EMPTY", "PERCENT_ENCODED", "TRAILING_DOT", "EMPTY_LABEL", "NOT_AN_A_LABEL",
+		"LABEL_CHARACTER", "LABEL_HYPHEN", "RESERVED_HYPHENS", "NOT_NFC", "LEADING_COMBINING_MARK",
+		"CHARACTER_NOT_PERMITTED", "LABEL_TOO_LONG", "LAST_LABEL_DIGIT", "BIDI_RULE", "NAME_TOO_LONG"}
+	referenceReasons = []string{"CHARACTER", "PERCENT_ENCODING", "UNCLOSED_IP_LITERAL", "AFTER_IP_LITERAL",
+		"IPV6_ADDRESS", "IP_FUTURE", "PORT", "COLON_IN_FIRST_SEGMENT"}
+	lengths        = []string{"min_length", "max_length"}
+	networkOptions = []string{"min_prefix", "max_prefix", "within", "excluding"}
+)
+
+var listings = map[string]Listing{
+	"ipv4": {Options: netShapes(netIsTexts, "within", "excluding"), Reasons: netReasons(addressReasons[:5]),
+		Constraints: []string{"within", "excluding"}, Value: netOctets(4), Writes: true, WritesValue: true},
+	"ipv6": {Options: netShapes(netIsTexts, "within", "excluding"), Reasons: netReasons(addressReasons),
+		Constraints: []string{"within", "excluding"}, Value: netOctets(16), Writes: true, WritesValue: true},
+	"cidr4": {Options: map[string]Shape{}, Reasons: netReasons(networkReasons),
+		Value: netObject(map[string]Shape{"address": netOctets(4), "prefix_length": netIsInt}), Writes: true, WritesValue: true},
+	"cidr6": {Options: map[string]Shape{}, Reasons: netReasons(networkReasons),
+		Value: netObject(map[string]Shape{"address": netOctets(16), "prefix_length": netIsInt}), Writes: true, WritesValue: true},
+	"cidr4-network": {Options: netJoined(netShapes(netIsInt, "min_prefix", "max_prefix"), netShapes(netIsTexts, "within", "excluding")),
+		Reasons: netReasons(networkReasons), Constraints: append(slices.Clone(networkOptions), "zero_host_bits"),
+		Defaults: []string{"zero_host_bits"},
+		Value:    netObject(map[string]Shape{"address": netOctets(4), "prefix_length": netIsInt}), Writes: true, WritesValue: true},
+	"cidr6-network": {Options: netJoined(netShapes(netIsInt, "min_prefix", "max_prefix"), netShapes(netIsTexts, "within", "excluding")),
+		Reasons: netReasons(networkReasons), Constraints: append(slices.Clone(networkOptions), "zero_host_bits"),
+		Defaults: []string{"zero_host_bits"},
+		Value:    netObject(map[string]Shape{"address": netOctets(16), "prefix_length": netIsInt}), Writes: true, WritesValue: true},
+	"eui48": {Options: map[string]Shape{}, Reasons: netReasons([]string{"DIGIT", "SEPARATOR", "LENGTH"}),
+		Value: netOctets(6), Writes: true, WritesValue: true},
+	"eui64": {Options: map[string]Shape{}, Reasons: netReasons([]string{"DIGIT", "SEPARATOR", "LENGTH"}),
+		Value: netOctets(8), Writes: true, WritesValue: true},
+	"host-name": {Options: netShapes(netIsBool, "allow_idn"), Reasons: netReasons(hostNameReasons, "NAME_TOO_LONG"),
+		Constraints: []string{"allow_idn"}, Value: nameShape, Writes: true, WritesValue: true},
+	"host": {Options: map[string]Shape{},
+		Reasons: netReasons(slices.Concat(hostNameReasons, []string{"ZONE_IDENTIFIER", "NOT_IPV6", "NOT_IPV4"}), "NAME_TOO_LONG"),
+		Value:   hostShape, Writes: true},
+	"host-port": {Options: netJoined(netShapes(netIsBool, "allow_idn", "allow_no_port"), netShapes(netIsInt, "min_port", "max_port")),
+		Reasons: netReasons([]string{"UNCLOSED_IP_LITERAL", "AFTER_IP_LITERAL", "UNBRACKETED_IPV6", "HOST", "HOST_TOO_LONG",
+			"PORT", "PORT_RANGE"}, "HOST_TOO_LONG"),
+		Constraints: []string{"allow_idn", "allow_no_port", "min_port", "max_port"},
+		Value:       netObject(map[string]Shape{"host": hostShape, "port": netIsInt}, "port"), Writes: true, WritesValue: true},
+	"mailbox": {Options: netJoined(netShapes(netIsInt, lengths...), netShapes(netIsBool, "allow_dot_atom_domain", "allow_internationalized")),
+		Reasons: netReasons([]string{"MISSING_AT", "SECOND_AT", "EMPTY_LOCAL_PART", "EMPTY_DOMAIN", "EMPTY_ATOM", "CHARACTER",
+			"LOCAL_PART_TOO_LONG", "DOMAIN", "DOMAIN_TOO_LONG"}, "LOCAL_PART_TOO_LONG", "DOMAIN_TOO_LONG"),
+		Constraints: lengths, Defaults: []string{"max_length"}, TextConstraints: lengths,
+		Value: netObject(map[string]Shape{"domain": netIsText, "local_part": netIsText})},
+	"uri-reference": {Options: netJoined(netShapes(netIsInt, lengths...), netShapes(netIsBool, "allow_relative", "allow_fragment"),
+		netShapes(netIsTexts, "schemes")), Reasons: netReasons(append(slices.Clone(referenceReasons), "NON_ASCII")),
+		Constraints: slices.Concat(lengths, []string{"allow_relative", "schemes", "allow_fragment"}),
+		Defaults:    []string{"max_length"}, TextConstraints: lengths, Value: referenceShape},
+	"iri-reference": {Options: netJoined(netShapes(netIsInt, lengths...), netShapes(netIsBool, "allow_relative", "allow_fragment"),
+		netShapes(netIsTexts, "schemes")), Reasons: netReasons(append(slices.Clone(referenceReasons), "PRIVATE_USE", "NOT_UCSCHAR")),
+		Constraints: slices.Concat(lengths, []string{"allow_relative", "schemes", "allow_fragment"}),
+		Defaults:    []string{"max_length"}, TextConstraints: lengths, Value: referenceShape},
+	"punycode": {Options: map[string]Shape{}, Reasons: netReasons([]string{"TOO_LONG", "NOT_BASIC", "DIGIT", "TRUNCATED",
+		"OVERFLOW", "CODE_POINT"}), Value: netIsText, Writes: true, WritesValue: true,
+		WriterReasons: []string{"TOO_LONG", "CODE_POINT"}, Limits: []string{"TOO_LONG"}},
+	"uri-template": {Options: netShapes(netIsInt, "min_length", "max_length", "max_level"),
+		Reasons: netReasons([]string{"LITERAL", "NOT_UCSCHAR", "PERCENT_ENCODING", "UNCLOSED_EXPRESSION", "RESERVED_OPERATOR",
+			"VARIABLE_NAME", "MODIFIER"}),
+		Constraints: []string{"min_length", "max_length", "max_level"}, Defaults: []string{"max_length"},
+		TextConstraints: lengths,
+		Value:           netObject(map[string]Shape{"level": netIsInt, "variables": netIsTexts})},
+	"uri-template-expansion": {Options: map[string]Shape{}, Reasons: netReasons(nil), Value: expansionShape,
+		WritesValue: true, NoText: true, WriterReasons: []string{"PREFIX_OF_COMPOSITE", "NOT_UNICODE"}},
+}
+
+// ── the values ──────────────────────────────────────────────────────────────────────────────
+
+func hexText(b []byte) string { return hex.EncodeToString(b) }
+
+func octetsOf(v any) []byte {
+	s, _ := v.(string)
+	b, _ := hex.DecodeString(s)
+	return b
+}
+
+func addrOf(v any) (netip.Addr, error) {
+	a, ok := netip.AddrFromSlice(octetsOf(v))
+	if !ok {
+		return netip.Addr{}, fmt.Errorf("%v is no address", v)
+	}
+	return a, nil
+}
+
+func bits4(a netip.Addr) uint32 {
+	b := a.As4()
+	return binary.BigEndian.Uint32(b[:])
+}
+
+func bits6(a netip.Addr) (uint64, uint64) {
+	b := a.As16()
+	return binary.BigEndian.Uint64(b[:8]), binary.BigEndian.Uint64(b[8:])
+}
+
+func addr4(bits uint32) netip.Addr {
+	var b [4]byte
+	binary.BigEndian.PutUint32(b[:], bits)
+	return netip.AddrFrom4(b)
+}
+
+func addr6(high, low uint64) netip.Addr {
+	var b [16]byte
+	binary.BigEndian.PutUint64(b[:8], high)
+	binary.BigEndian.PutUint64(b[8:], low)
+	return netip.AddrFrom16(b)
+}
+
+func netNum(m map[string]any, k string) int64 { n, _ := m[k].(int64); return n }
+
+func hostFields(h internet.Host) map[string]any {
+	if n, ok := h.Name(); ok {
+		return map[string]any{"kind": "name", "ascii": n.ASCII(), "unicode": n.Unicode()}
+	}
+	a, _ := h.Addr()
+	if a.Is4() {
+		return map[string]any{"kind": "ipv4", "octets": hexText(a.AsSlice())}
+	}
+	return map[string]any{"kind": "ipv6", "octets": hexText(a.AsSlice())}
+}
+
+// nameOf is the HostName of a case's {"ascii", "unicode"}: the library makes one by a read alone,
+// so the A-label form is read by the format of no option, and its two forms held to the case's.
+func nameOf(m map[string]any) (internet.HostName, error) {
+	n, err := internet.StandardHostName.Parse(fmt.Sprint(m["ascii"]))
+	if err != nil || n.ASCII() != m["ascii"] || n.Unicode() != m["unicode"] {
+		return internet.HostName{}, fmt.Errorf("no HostName is %v", m)
+	}
+	return n, nil
+}
+
+func hostOf(m map[string]any) (internet.Host, error) {
+	if m["kind"] == "name" {
+		n, err := nameOf(m)
+		if err != nil {
+			return internet.Host{}, err
+		}
+		return internet.HostOfName(n)
+	}
+	a, err := addrOf(m["octets"])
+	if err != nil {
+		return internet.Host{}, err
+	}
+	return internet.HostOfAddr(a)
+}
+
+func referenceFields(r internet.IRI) map[string]any {
+	m := map[string]any{"path": r.Path(), "relative": r.IsRelative()}
+	put := func(k string, s string, ok bool) {
+		if ok {
+			m[k] = s
+		}
+	}
+	s, ok := r.Scheme()
+	put("scheme", s, ok)
+	s, ok = r.Userinfo()
+	put("userinfo", s, ok)
+	s, ok = r.Host()
+	put("host", s, ok)
+	s, ok = r.HostKind()
+	put("host_kind", s, ok)
+	s, ok = r.Port()
+	put("port", s, ok)
+	s, ok = r.Query()
+	put("query", s, ok)
+	s, ok = r.Fragment()
+	put("fragment", s, ok)
+	return m
+}
+
+func fieldsOfFormat(name string) func(v any) (any, error) {
+	return func(v any) (any, error) {
+		switch name {
+		case "ipv4", "ipv6":
+			a, ok := v.(netip.Addr)
+			if !ok {
+				return nil, fmt.Errorf("a %T, and not a netip.Addr", v)
+			}
+			return hexText(a.AsSlice()), nil
+		case "cidr4", "cidr6", "cidr4-network", "cidr6-network":
+			p, ok := v.(netip.Prefix)
+			if !ok {
+				return nil, fmt.Errorf("a %T, and not a netip.Prefix", v)
+			}
+			return map[string]any{"address": hexText(p.Addr().AsSlice()), "prefix_length": int64(p.Bits())}, nil
+		case "eui48", "eui64":
+			b, ok := v.([]byte)
+			if !ok {
+				return nil, fmt.Errorf("a %T, and not a []byte", v)
+			}
+			return hexText(b), nil
+		case "host-name":
+			n, ok := v.(internet.HostName)
+			if !ok {
+				return nil, fmt.Errorf("a %T, and not a HostName", v)
+			}
+			return map[string]any{"ascii": n.ASCII(), "unicode": n.Unicode()}, nil
+		case "host":
+			h, ok := v.(internet.Host)
+			if !ok {
+				return nil, fmt.Errorf("a %T, and not a Host", v)
+			}
+			return hostFields(h), nil
+		case "host-port":
+			h, ok := v.(internet.HostPort)
+			if !ok {
+				return nil, fmt.Errorf("a %T, and not a HostPort", v)
+			}
+			out := map[string]any{"host": hostFields(h.Host())}
+			if p, ok := h.Port(); ok {
+				out["port"] = int64(p)
+			}
+			return out, nil
+		case "mailbox":
+			m, ok := v.(internet.Mailbox)
+			if !ok {
+				return nil, fmt.Errorf("a %T, and not a Mailbox", v)
+			}
+			return map[string]any{"local_part": m.LocalPart(), "domain": m.Domain()}, nil
+		case "uri-reference", "iri-reference":
+			r, ok := v.(internet.IRI)
+			if !ok {
+				return nil, fmt.Errorf("a %T, and not an IRI", v)
+			}
+			return referenceFields(r), nil
+		case "uri-template":
+			t, ok := v.(internet.URITemplate)
+			if !ok {
+				return nil, fmt.Errorf("a %T, and not a URITemplate", v)
+			}
+			vars := []any{}
+			for _, n := range t.Variables() {
+				vars = append(vars, n)
+			}
+			return map[string]any{"level": int64(t.Level()), "variables": vars}, nil
+		case "punycode":
+			s, ok := v.(string)
+			if !ok {
+				return nil, fmt.Errorf("a %T, and not a string", v)
+			}
+			return s, nil
+		}
+		return nil, fmt.Errorf("%s has no value read", name)
+	}
+}
+
+// valueOfFormat is the library's value of a case's value.
+func valueOfFormat(name string) func(fields any) (any, error) {
+	return func(fields any) (any, error) {
+		m, _ := fields.(map[string]any)
+		switch name {
+		case "ipv4", "ipv6":
+			return addrOf(fields)
+		case "cidr4", "cidr6", "cidr4-network", "cidr6-network":
+			a, err := addrOf(m["address"])
+			if err != nil {
+				return nil, err
+			}
+			return netip.PrefixFrom(a, int(netNum(m, "prefix_length"))), nil
+		case "eui48", "eui64":
+			return octetsOf(fields), nil
+		case "host-name":
+			return nameOf(m)
+		case "host":
+			return hostOf(m)
+		case "host-port":
+			host, err := hostOf(m["host"].(map[string]any))
+			if err != nil {
+				return nil, err
+			}
+			if _, ok := m["port"]; !ok {
+				return internet.NewHostNoPort(host)
+			}
+			return internet.NewHostPort(host, uint16(netNum(m, "port")))
+		case "punycode":
+			return fields, nil
+		}
+		return fields, nil
+	}
+}
+
+// ── the reads ───────────────────────────────────────────────────────────────────────────────
+
+// answered marks a value function's answer, which a read through it answers.
+type answered struct{}
+
+func record(calls *Calls, parts ...any) any { calls.Of = append(calls.Of, parts); return answered{} }
+
+// valueFunction is the value functions a read by one hands, each recording what it was handed.
+func valueFunction(name string) func(calls *Calls) []any {
+	return func(calls *Calls) []any {
+		switch name {
+		case "ipv4":
+			return []any{func(bits uint32) any { return record(calls, "ipv4", bits) }}
+		case "ipv6":
+			return []any{func(high, low uint64) any { return record(calls, "ipv6", high, low) }}
+		case "cidr4-network":
+			return []any{func(bits uint32, n int) any { return record(calls, "ipv4", bits, n) }}
+		case "cidr6-network":
+			return []any{func(high, low uint64, n int) any { return record(calls, "ipv6", high, low, n) }}
+		case "eui48", "eui64":
+			return []any{func(eui uint64) any { return record(calls, "eui", eui) }}
+		case "host-name":
+			return []any{func(name string, idn bool) any { return record(calls, "name", name, idn) }}
+		case "host":
+			return []any{func(name string, idn bool) any { return record(calls, "name", name, idn) },
+				func(bits uint32) any { return record(calls, "ipv4", bits) },
+				func(high, low uint64) any { return record(calls, "ipv6", high, low) }}
+		case "host-port":
+			return []any{func(name string, idn bool, port int) any { return record(calls, "name", name, idn, port) },
+				func(bits uint32, port int) any { return record(calls, "ipv4", bits, port) },
+				func(high, low uint64, port int) any { return record(calls, "ipv6", high, low, port) }}
+		case "mailbox":
+			return []any{func(mailbox string, at int) any { return record(calls, "mailbox", mailbox, at) }}
+		case "uri-reference", "iri-reference":
+			return []any{func(reference string, schemeEnd, userinfoEnd, hostFrom, hostTo int, hostKind string,
+				portAt, pathFrom, queryAt, fragmentAt int) any {
+				return record(calls, "reference", reference, schemeEnd, userinfoEnd, hostFrom, hostTo, hostKind,
+					portAt, pathFrom, queryAt, fragmentAt)
+			}}
+		}
+		return []any{func(template string, level int) any { return record(calls, "template", template, level) }}
+	}
+}
+
+// hostOfParts is a host as a case states it, of what a value function was handed: a name by its
+// text as read and whether it is an IDN, which the case's accepted gives as expectedHost does.
+func hostOfParts(p []any) map[string]any {
+	switch p[0] {
+	case "name":
+		return map[string]any{"kind": "name", "name": p[1], "idn": p[2]}
+	case "ipv4":
+		return map[string]any{"kind": "ipv4", "octets": hexText(addr4(p[1].(uint32)).AsSlice())}
+	}
+	return map[string]any{"kind": "ipv6", "octets": hexText(addr6(p[1].(uint64), p[2].(uint64)).AsSlice())}
+}
+
+// referenceOfParts is a reference's components of where the value function was told they stand.
+func referenceOfParts(p []any) map[string]any {
+	r := p[1].(string)
+	at := func(i int) int { return p[i].(int) }
+	schemeEnd, userinfoEnd, hostFrom, hostTo := at(2), at(3), at(4), at(5)
+	kind := p[6].(string)
+	portAt, pathFrom, queryAt, fragmentAt := at(7), at(8), at(9), at(10)
+	out := map[string]any{"relative": schemeEnd < 0}
+	if schemeEnd >= 0 {
+		out["scheme"] = r[:schemeEnd]
+	}
+	if kind != "" {
+		start := 2
+		if schemeEnd >= 0 {
+			start = schemeEnd + 3
+		}
+		if userinfoEnd >= 0 {
+			out["userinfo"] = r[start:userinfoEnd]
+		}
+		out["host"], out["host_kind"] = r[hostFrom:hostTo], kind
+		if portAt >= 0 {
+			out["port"] = r[portAt+1 : pathFrom]
+		}
+	}
+	end := len(r)
+	if fragmentAt >= 0 {
+		out["fragment"] = r[fragmentAt+1:]
+		end = fragmentAt
+	}
+	if queryAt >= 0 {
+		out["query"] = r[queryAt+1 : end]
+		end = queryAt
+	}
+	out["path"] = r[pathFrom:end]
+	return out
+}
+
+func throughCalls(name string) func(v any, calls *Calls) (any, error) {
+	return func(v any, calls *Calls) (any, error) {
+		if _, ok := v.(answered); !ok || len(calls.Of) != 1 {
+			return nil, fmt.Errorf("the value function was called %d times", len(calls.Of))
+		}
+		p := calls.Of[0]
+		switch name {
+		case "ipv4", "ipv6":
+			return hostOfParts(p)["octets"], nil
+		case "cidr4-network":
+			return map[string]any{"address": hexText(addr4(p[1].(uint32)).AsSlice()), "prefix_length": int64(p[2].(int))}, nil
+		case "cidr6-network":
+			return map[string]any{"address": hexText(addr6(p[1].(uint64), p[2].(uint64)).AsSlice()),
+				"prefix_length": int64(p[3].(int))}, nil
+		case "eui48", "eui64":
+			return euiText(name, p[1].(uint64)), nil
+		case "host-name":
+			return map[string]any{"name": p[1], "idn": p[2]}, nil
+		case "host":
+			return hostOfParts(p), nil
+		case "host-port":
+			out := map[string]any{"host": hostOfParts(p[:len(p)-1])}
+			if port := p[len(p)-1].(int); port >= 0 {
+				out["port"] = int64(port)
+			}
+			return out, nil
+		case "mailbox":
+			return map[string]any{"mailbox": p[1], "at": int64(p[2].(int))}, nil
+		case "uri-reference", "iri-reference":
+			return referenceOfParts(p), nil
+		}
+		return map[string]any{"template": p[1], "level": int64(p[2].(int))}, nil
+	}
+}
+
+func euiText(name string, eui uint64) string {
+	var b [8]byte
+	binary.BigEndian.PutUint64(b[:], eui)
+	if name == "eui48" {
+		return hexText(b[2:])
+	}
+	return hexText(b[:])
+}
+
+// expectedName is a host name's accepted as its value function is handed it: the text as read,
+// and whether a label is an A-label or a U-label, which is so where its two forms differ.
+func expectedName(m map[string]any, text string) map[string]any {
+	return map[string]any{"name": text, "idn": m["ascii"] != m["unicode"]}
+}
+
+func expectedHost(m map[string]any, text string) map[string]any {
+	if m["kind"] != "name" {
+		return m
+	}
+	out := expectedName(m, text)
+	out["kind"] = "name"
+	return out
+}
+
+// expectedOfFormat is what a case's accepted asks of a value function's answer, given the text.
+func expectedOfFormat(name string) func(accepted any, text string) any {
+	return func(accepted any, text string) any {
+		m, _ := accepted.(map[string]any)
+		switch name {
+		case "host-name":
+			return expectedName(m, text)
+		case "host":
+			return expectedHost(m, text)
+		case "host-port":
+			hostText := text
+			if !strings.HasPrefix(text, "[") {
+				if at := strings.IndexByte(text, ':'); at >= 0 {
+					hostText = text[:at]
+				}
+			}
+			out := map[string]any{"host": expectedHost(m["host"].(map[string]any), hostText)}
+			if p, ok := m["port"]; ok {
+				out["port"] = p
+			}
+			return out
+		case "mailbox":
+			return map[string]any{"mailbox": text, "at": int64(len(m["local_part"].(string)))}
+		case "uri-template":
+			return map[string]any{"template": text, "level": m["level"]}
+		}
+		return accepted
+	}
+}
+
+func throughString(v any, _ *Calls) (any, error) {
+	if s, ok := v.(string); ok {
+		return s, nil
+	}
+	return nil, fmt.Errorf("ParseString answered a %T", v)
+}
+
+func asGiven(_ any, text string) any { return text }
+
+// valueFuncs is each format's read by a value function, raising and quiet, in its forms.
+var valueFuncs = map[string][2][3]any{
+	"ipv4": {{internet.ParseIPv4AddressValue[any], internet.ParseIPv4AddressValueRange[any], internet.ParseIPv4AddressValueBytes[any]},
+		{internet.TryParseIPv4AddressValue[any], internet.TryParseIPv4AddressValueRange[any], internet.TryParseIPv4AddressValueBytes[any]}},
+	"ipv6": {{internet.ParseIPv6AddressValue[any], internet.ParseIPv6AddressValueRange[any], internet.ParseIPv6AddressValueBytes[any]},
+		{internet.TryParseIPv6AddressValue[any], internet.TryParseIPv6AddressValueRange[any], internet.TryParseIPv6AddressValueBytes[any]}},
+	"cidr4-network": {{internet.ParseIPv4NetworkValue[any], internet.ParseIPv4NetworkValueRange[any], internet.ParseIPv4NetworkValueBytes[any]},
+		{internet.TryParseIPv4NetworkValue[any], internet.TryParseIPv4NetworkValueRange[any], internet.TryParseIPv4NetworkValueBytes[any]}},
+	"cidr6-network": {{internet.ParseIPv6NetworkValue[any], internet.ParseIPv6NetworkValueRange[any], internet.ParseIPv6NetworkValueBytes[any]},
+		{internet.TryParseIPv6NetworkValue[any], internet.TryParseIPv6NetworkValueRange[any], internet.TryParseIPv6NetworkValueBytes[any]}},
+	"eui48": {{internet.ParseEUIValue[any], internet.ParseEUIValueRange[any], internet.ParseEUIValueBytes[any]},
+		{internet.TryParseEUIValue[any], internet.TryParseEUIValueRange[any], internet.TryParseEUIValueBytes[any]}},
+	"eui64": {{internet.ParseEUIValue[any], internet.ParseEUIValueRange[any], internet.ParseEUIValueBytes[any]},
+		{internet.TryParseEUIValue[any], internet.TryParseEUIValueRange[any], internet.TryParseEUIValueBytes[any]}},
+	"host-name": {{internet.ParseHostNameValue[any], internet.ParseHostNameValueRange[any], internet.ParseHostNameValueBytes[any]},
+		{internet.TryParseHostNameValue[any], internet.TryParseHostNameValueRange[any], internet.TryParseHostNameValueBytes[any]}},
+	"host": {{internet.ParseHostValue[any], internet.ParseHostValueRange[any], internet.ParseHostValueBytes[any]},
+		{internet.TryParseHostValue[any], internet.TryParseHostValueRange[any], internet.TryParseHostValueBytes[any]}},
+	"host-port": {{internet.ParseHostPortValue[any], internet.ParseHostPortValueRange[any], internet.ParseHostPortValueBytes[any]},
+		{internet.TryParseHostPortValue[any], internet.TryParseHostPortValueRange[any], internet.TryParseHostPortValueBytes[any]}},
+	"mailbox": {{internet.ParseMailboxValue[any], internet.ParseMailboxValueRange[any], internet.ParseMailboxValueBytes[any]},
+		{internet.TryParseMailboxValue[any], internet.TryParseMailboxValueRange[any], internet.TryParseMailboxValueBytes[any]}},
+	"uri-reference": {{internet.ParseIRIValue[any], internet.ParseIRIValueRange[any], internet.ParseIRIValueBytes[any]},
+		{internet.TryParseIRIValue[any], internet.TryParseIRIValueRange[any], internet.TryParseIRIValueBytes[any]}},
+	"iri-reference": {{internet.ParseIRIValue[any], internet.ParseIRIValueRange[any], internet.ParseIRIValueBytes[any]},
+		{internet.TryParseIRIValue[any], internet.TryParseIRIValueRange[any], internet.TryParseIRIValueBytes[any]}},
+	// A template has no read of octets.
+	"uri-template": {{internet.ParseURITemplateValue[any], internet.ParseURITemplateValueRange[any], nil},
+		{internet.TryParseURITemplateValue[any], internet.TryParseURITemplateValueRange[any], nil}},
+}
+
+func readsOf(name string) []Read {
+	switch name {
+	case "cidr4":
+		return []Read{{Name: "ParseIPv4Network", Func: [3]any{internet.ParseIPv4Network}, Kind: Raising},
+			{Name: "ValidIPv4Network", Func: [3]any{internet.ValidIPv4Network}, Kind: Whether}}
+	case "cidr6":
+		return []Read{{Name: "ParseIPv6Network", Func: [3]any{internet.ParseIPv6Network}, Kind: Raising},
+			{Name: "ValidIPv6Network", Func: [3]any{internet.ValidIPv6Network}, Kind: Whether}}
+	case "punycode":
+		return []Read{{Name: "DecodePunycode", Func: [3]any{internet.DecodePunycode}, Kind: Raising}}
+	case "uri-template-expansion":
+		return nil
+	}
+	whole := name == "uri-template"
+	reads := []Read{
+		{Name: "Parse", Kind: Raising, Whole: whole},
+		{Name: "TryParse", Kind: Quiet, Whole: whole},
+		{Name: "Valid", Kind: Whether, Whole: whole},
+		{Name: "ParseString", Kind: Raising, Answer: throughString, Expected: asGiven, Whole: whole},
+		{Name: "TryParseString", Kind: Quiet, Answer: throughString, Expected: asGiven, Whole: whole},
+	}
+	value := funcName(valueFuncs[name][0][0])
+	expected := expectedOfFormat(name)
+	reads = append(reads,
+		Read{Name: value, Func: valueFuncs[name][0], Kind: Raising, Extra: valueFunction(name), Answer: throughCalls(name), Expected: expected},
+		Read{Name: "Try" + value, Func: valueFuncs[name][1], Kind: Quiet, Extra: valueFunction(name), Answer: throughCalls(name), Expected: expected})
+	if name == "eui48" || name == "eui64" {
+		through := func(v any, _ *Calls) (any, error) {
+			n, ok := v.(uint64)
+			if !ok {
+				return nil, fmt.Errorf("ParseUint64 answered a %T", v)
+			}
+			return euiText(name, n), nil
+		}
+		reads = append(reads, Read{Name: "ParseUint64", Kind: Raising, Answer: through},
+			Read{Name: "TryParseUint64", Kind: Quiet, Answer: through})
+	}
+	return reads
+}
+
+// ── the writes ──────────────────────────────────────────────────────────────────────────────
+
+func writesOf(name string) []Write {
+	held := func(_ any, v any) ([]any, bool) { return []any{v}, v != nil }
+	switch name {
+	case "ipv4":
+		return []Write{{"Append", held, "Writable"}, {"AppendBits", func(_, v any) ([]any, bool) {
+			a, ok := v.(netip.Addr)
+			return []any{bits4(a)}, ok && a.Is4()
+		}, "WritableBits"}}
+	case "ipv6":
+		return []Write{{"Append", held, "Writable"}, {"AppendBits", func(_, v any) ([]any, bool) {
+			a, ok := v.(netip.Addr)
+			if !ok || !a.Is6() {
+				return nil, false
+			}
+			high, low := bits6(a)
+			return []any{high, low}, true
+		}, "WritableBits"}}
+	case "cidr4-network":
+		return []Write{{"Append", held, "Writable"}, {"AppendBits", func(_, v any) ([]any, bool) {
+			p, ok := v.(netip.Prefix)
+			return []any{bits4(p.Addr()), p.Bits()}, ok && p.Addr().Is4()
+		}, "WritableBits"}}
+	case "cidr6-network":
+		return []Write{{"Append", held, "Writable"}, {"AppendBits", func(_, v any) ([]any, bool) {
+			p, ok := v.(netip.Prefix)
+			if !ok || !p.Addr().Is6() {
+				return nil, false
+			}
+			high, low := bits6(p.Addr())
+			return []any{high, low, p.Bits()}, true
+		}, "WritableBits"}}
+	case "eui48", "eui64":
+		width := map[string]int{"eui48": 6, "eui64": 8}[name]
+		return []Write{{"Append", held, "Writable"}, {"AppendUint64", func(_, v any) ([]any, bool) {
+			b, ok := v.([]byte)
+			if !ok || len(b) != width {
+				return nil, false
+			}
+			var n uint64
+			for _, o := range b {
+				n = n<<8 | uint64(o)
+			}
+			return []any{n}, true
+		}, "WritableUint64"}}
+	case "host-name", "mailbox", "uri-reference", "iri-reference", "uri-template":
+		return []Write{{"Append", held, "Writable"}}
+	case "host", "host-port":
+		port := func(v any) (int, internet.Host, bool) {
+			if h, ok := v.(internet.Host); ok {
+				return 0, h, ok
+			}
+			hp, ok := v.(internet.HostPort)
+			p, has := hp.Port()
+			if !has {
+				return -1, hp.Host(), ok
+			}
+			return int(p), hp.Host(), ok
+		}
+		of := func(v6 bool) func(_, v any) ([]any, bool) {
+			return func(_, v any) ([]any, bool) {
+				p, h, ok := port(v)
+				a, isAddr := h.Addr()
+				if !ok || !isAddr || a.Is4() == v6 {
+					return nil, false
+				}
+				var args []any
+				if v6 {
+					high, low := bits6(a)
+					args = []any{high, low}
+				} else {
+					args = []any{bits4(a)}
+				}
+				if name == "host-port" {
+					args = append(args, p)
+				}
+				return args, true
+			}
+		}
+		return []Write{{"Append", held, "Writable"}, {"AppendIPv4Bits", of(false), "WritableIPv4Bits"},
+			{"AppendIPv6Bits", of(true), "WritableIPv6Bits"}}
+	}
+	return nil
+}
+
+// ── the formats ─────────────────────────────────────────────────────────────────────────────
+
+// networks is a list of networks' texts as the library takes it, each read as cidr4 or cidr6
+// reads it by its family; an empty list is a list, which the library refuses.
+func networks(v any) ([]netip.Prefix, error) {
+	out := []netip.Prefix{}
+	for _, x := range v.([]any) {
+		s := x.(string)
+		read := internet.ParseIPv4Network
+		if strings.Contains(s, ":") {
+			read = internet.ParseIPv6Network
+		}
+		p, err := read(s)
+		if err != nil {
+			return nil, fmt.Errorf("%q is no network", s)
+		}
+		out = append(out, p)
+	}
+	return out, nil
+}
+
+func texts(v any) []string {
+	out := []string{}
+	for _, x := range v.([]any) {
+		out = append(out, x.(string))
+	}
+	return out
+}
+
+func int64Option(options map[string]any, name string) *int64 {
+	if n, ok := options[name].(int64); ok {
+		return &n
+	}
+	return nil
+}
+
+func intOption(options map[string]any, name string) *int {
+	if n, ok := options[name].(int64); ok {
+		i := int(n)
+		if int64(i) != n {
+			return nil
+		}
+		return &i
+	}
+	return nil
+}
+
+func boolOption(options map[string]any, name string) *bool {
+	if b, ok := options[name].(bool); ok {
+		return &b
+	}
+	return nil
+}
+
+func listOption(options map[string]any, name string) ([]netip.Prefix, error) {
+	if v, ok := options[name]; ok {
+		return networks(v)
+	}
+	return nil, nil
+}
+
+func optionsOf(name string) func(map[string]any, *Callers) (any, error) {
+	return func(options map[string]any, callers *Callers) (any, error) {
+		var read, write any
+		if callers != nil {
+			read, write = callers.Read, callers.Write
+		}
+		within, err := listOption(options, "within")
+		if err != nil {
+			return nil, err
+		}
+		excluding, err := listOption(options, "excluding")
+		if err != nil {
+			return nil, err
+		}
+		switch name {
+		case "ipv4":
+			o := internet.IPv4AddressOptions{Within: within, Excluding: excluding}
+			if read != nil {
+				o.ReadRefusal, o.WriteRefusal = read.(internet.IPv4AddressReadRefusal), write.(internet.IPv4AddressWriteRefusal)
+			}
+			return o, nil
+		case "ipv6":
+			o := internet.IPv6AddressOptions{Within: within, Excluding: excluding}
+			if read != nil {
+				o.ReadRefusal, o.WriteRefusal = read.(internet.IPv6AddressReadRefusal), write.(internet.IPv6AddressWriteRefusal)
+			}
+			return o, nil
+		case "cidr4-network":
+			o := internet.IPv4NetworkOptions{MinPrefix: int64Option(options, "min_prefix"), MaxPrefix: int64Option(options, "max_prefix"),
+				Within: within, Excluding: excluding}
+			if read != nil {
+				o.ReadRefusal, o.WriteRefusal = read.(internet.IPv4NetworkReadRefusal), write.(internet.IPv4NetworkWriteRefusal)
+			}
+			return o, nil
+		case "cidr6-network":
+			o := internet.IPv6NetworkOptions{MinPrefix: int64Option(options, "min_prefix"), MaxPrefix: int64Option(options, "max_prefix"),
+				Within: within, Excluding: excluding}
+			if read != nil {
+				o.ReadRefusal, o.WriteRefusal = read.(internet.IPv6NetworkReadRefusal), write.(internet.IPv6NetworkWriteRefusal)
+			}
+			return o, nil
+		case "eui48", "eui64":
+			o := internet.EUIOptions{Width: map[string]internet.EUIWidth{"eui48": internet.EUI48, "eui64": internet.EUI64}[name]}
+			if read != nil {
+				o.ReadRefusal, o.WriteRefusal = read.(internet.EUIReadRefusal), write.(internet.EUIWriteRefusal)
+			}
+			return o, nil
+		case "host-name":
+			o := internet.HostNameOptions{AllowIDN: boolOption(options, "allow_idn")}
+			if read != nil {
+				o.ReadRefusal, o.WriteRefusal = read.(internet.HostNameReadRefusal), write.(internet.HostNameWriteRefusal)
+			}
+			return o, nil
+		case "host":
+			o := internet.HostOptions{}
+			if read != nil {
+				o.ReadRefusal, o.WriteRefusal = read.(internet.HostReadRefusal), write.(internet.HostWriteRefusal)
+			}
+			return o, nil
+		case "host-port":
+			o := internet.HostPortOptions{AllowIDN: boolOption(options, "allow_idn"), AllowNoPort: boolOption(options, "allow_no_port"),
+				MinPort: intOption(options, "min_port"), MaxPort: intOption(options, "max_port")}
+			if read != nil {
+				o.ReadRefusal, o.WriteRefusal = read.(internet.HostPortReadRefusal), write.(internet.HostPortWriteRefusal)
+			}
+			return o, nil
+		case "mailbox":
+			o := internet.MailboxOptions{AllowDotAtomDomain: options["allow_dot_atom_domain"] == true,
+				AllowInternationalized: options["allow_internationalized"] == true,
+				MinLength:              int64Option(options, "min_length"), MaxLength: int64Option(options, "max_length")}
+			if read != nil {
+				o.ReadRefusal, o.WriteRefusal = read.(internet.MailboxReadRefusal), write.(internet.MailboxWriteRefusal)
+			}
+			return o, nil
+		case "uri-reference", "iri-reference":
+			o := internet.IRIOptions{Grammar: internet.GrammarIRI, MinLength: int64Option(options, "min_length"),
+				MaxLength: int64Option(options, "max_length"), AllowRelative: boolOption(options, "allow_relative"),
+				AllowFragment: boolOption(options, "allow_fragment")}
+			if name == "uri-reference" {
+				o.Grammar = internet.GrammarURI
+			}
+			if v, ok := options["schemes"]; ok {
+				o.Schemes = texts(v)
+			}
+			if read != nil {
+				o.ReadRefusal, o.WriteRefusal = read.(internet.IRIReadRefusal), write.(internet.IRIWriteRefusal)
+			}
+			return o, nil
+		}
+		o := internet.URITemplateOptions{MinLength: int64Option(options, "min_length"), MaxLength: int64Option(options, "max_length"),
+			MaxLevel: intOption(options, "max_level")}
+		if read != nil {
+			o.ReadRefusal, o.WriteRefusal = read.(internet.URITemplateReadRefusal), write.(internet.URITemplateWriteRefusal)
+		}
+		return o, nil
+	}
+}
+
+func handed(method string, h map[string]any) PortRefusal {
+	p := PortRefusal{Index: -1, Count: -1}
+	at := func(k string) int { n, _ := h[k].(int); return n }
+	figure := func(k string) any {
+		switch n := h[k].(type) {
+		case int64:
+			return n
+		case int:
+			return int64(n)
+		}
+		return nil
+	}
+	switch method {
+	case "Syntax":
+		p.Kind, p.Name, p.Index = KindSyntax, fmt.Sprint(h["reason"]), at("index")
+	case "Constraint":
+		p.Kind, p.Name = KindConstraint, fmt.Sprint(h["constraint"])
+	case "HostBits":
+		p.Kind, p.Name = KindConstraint, string(internet.ConstraintZeroHostBits)
+	case "Bound":
+		p.Kind, p.Name, p.Bound = KindConstraint, fmt.Sprint(h["constraint"]), figure("bound")
+	case "Length":
+		count, _ := h["count"].(int64)
+		p.Kind, p.Name, p.Count, p.Bound = KindConstraint, fmt.Sprint(h["constraint"]), count, figure("bound")
+	case "Unwritable":
+		p.Kind, p.Name = KindUnwritable, fmt.Sprint(h["reason"])
+	default:
+		p.Kind, p.Name = "no refusal of the library", method
+	}
+	return p
+}
+
+func lengthRefusal(constraint internet.Constraint, count, bound int64) PortRefusal {
+	p := PortRefusal{Kind: KindConstraint, Name: string(constraint), Index: -1, Count: count}
+	if bound != -1 {
+		p.Bound = bound
+	}
+	return p
+}
+
+// refusal is the library's refusal as the reader holds it.
+func refusal(err error) (PortRefusal, bool) {
+	syntax := func(reason internet.Reason, index int) (PortRefusal, bool) {
+		return PortRefusal{Kind: KindSyntax, Name: string(reason), Index: index, Count: -1}, true
+	}
+	constraint := func(c internet.Constraint) (PortRefusal, bool) {
+		return PortRefusal{Kind: KindConstraint, Name: string(c), Index: -1, Count: -1}, true
+	}
+	switch e := err.(type) {
+	case *internet.AddressSyntaxError:
+		return syntax(e.Reason, e.Index)
+	case *internet.NetworkSyntaxError:
+		return syntax(e.Reason, e.Index)
+	case *internet.EUISyntaxError:
+		return syntax(e.Reason, e.Index)
+	case *internet.HostSyntaxError:
+		return syntax(e.Reason, e.Index)
+	case *internet.HostPortSyntaxError:
+		return syntax(e.Reason, e.Index)
+	case *internet.MailboxSyntaxError:
+		return syntax(e.Reason, e.Index)
+	case *internet.IRISyntaxError:
+		return syntax(e.Reason, e.Index)
+	case *internet.URITemplateSyntaxError:
+		return syntax(e.Reason, e.Index)
+	case *internet.PunycodeSyntaxError:
+		return syntax(e.Reason, e.Index)
+	case *internet.AddressConstraintError:
+		return constraint(e.Constraint)
+	case *internet.NetworkConstraintError:
+		return constraint(e.Constraint)
+	case *internet.HostNameConstraintError:
+		return constraint(e.Constraint)
+	case *internet.HostPortConstraintError:
+		return constraint(e.Constraint)
+	case *internet.MailboxConstraintError:
+		return lengthRefusal(e.Constraint, e.Count, e.Bound), true
+	case *internet.IRIConstraintError:
+		return lengthRefusal(e.Constraint, e.Count, e.Bound), true
+	case *internet.URITemplateConstraintError:
+		return lengthRefusal(e.Constraint, e.Count, e.Bound), true
+	case *internet.PunycodeLimitError:
+		return PortRefusal{Kind: KindLimit, Name: string(e.Limit), Index: e.Index, Count: -1, Bound: e.Bound}, true
+	case *internet.TextError:
+		return PortRefusal{Kind: KindUnwritable, Name: string(e.Reason), Index: -1, Count: -1}, true
+	case *internet.ExpansionError:
+		return PortRefusal{Kind: KindUnwritable, Name: string(e.Reason), Index: -1, Count: -1}, true
+	}
+	return PortRefusal{}, false
+}
+
+func typeOf[T any]() reflect.Type { return reflect.TypeFor[T]() }
+
+func refusalTypesOf(name string) map[Kind]reflect.Type {
+	text := typeOf[*internet.TextError]()
+	switch name {
+	case "ipv4", "ipv6":
+		return map[Kind]reflect.Type{KindSyntax: typeOf[*internet.AddressSyntaxError](),
+			KindConstraint: typeOf[*internet.AddressConstraintError](), KindUnwritable: text}
+	case "cidr4", "cidr6", "cidr4-network", "cidr6-network":
+		return map[Kind]reflect.Type{KindSyntax: typeOf[*internet.NetworkSyntaxError](),
+			KindConstraint: typeOf[*internet.NetworkConstraintError](), KindUnwritable: text}
+	case "eui48", "eui64":
+		return map[Kind]reflect.Type{KindSyntax: typeOf[*internet.EUISyntaxError](), KindUnwritable: text}
+	case "host-name":
+		return map[Kind]reflect.Type{KindSyntax: typeOf[*internet.HostSyntaxError](),
+			KindConstraint: typeOf[*internet.HostNameConstraintError]()}
+	case "host":
+		return map[Kind]reflect.Type{KindSyntax: typeOf[*internet.HostSyntaxError]()}
+	case "host-port":
+		return map[Kind]reflect.Type{KindSyntax: typeOf[*internet.HostPortSyntaxError](),
+			KindConstraint: typeOf[*internet.HostPortConstraintError](), KindUnwritable: text}
+	case "mailbox":
+		return map[Kind]reflect.Type{KindSyntax: typeOf[*internet.MailboxSyntaxError](),
+			KindConstraint: typeOf[*internet.MailboxConstraintError]()}
+	case "uri-reference", "iri-reference":
+		return map[Kind]reflect.Type{KindSyntax: typeOf[*internet.IRISyntaxError](),
+			KindConstraint: typeOf[*internet.IRIConstraintError]()}
+	case "uri-template":
+		return map[Kind]reflect.Type{KindSyntax: typeOf[*internet.URITemplateSyntaxError](),
+			KindConstraint: typeOf[*internet.URITemplateConstraintError]()}
+	case "punycode":
+		return map[Kind]reflect.Type{KindSyntax: typeOf[*internet.PunycodeSyntaxError](),
+			KindLimit: typeOf[*internet.PunycodeLimitError]()}
+	}
+	return map[Kind]reflect.Type{KindUnwritable: typeOf[*internet.ExpansionError]()}
+}
+
+var factories = map[string]any{"ipv4": internet.NewIPv4AddressFormat, "ipv6": internet.NewIPv6AddressFormat,
+	"cidr4-network": internet.NewIPv4NetworkFormat, "cidr6-network": internet.NewIPv6NetworkFormat,
+	"eui48": internet.NewEUIFormat, "eui64": internet.NewEUIFormat, "host-name": internet.NewHostNameFormat,
+	"host": internet.NewHostFormat, "host-port": internet.NewHostPortFormat, "mailbox": internet.NewMailboxFormat,
+	"uri-reference": internet.NewIRIFormat, "iri-reference": internet.NewIRIFormat,
+	"uri-template": internet.NewURITemplateFormat}
+
+var standards = map[string][2]any{"ipv4": {"StandardIPv4Address", internet.StandardIPv4Address},
+	"ipv6":          {"StandardIPv6Address", internet.StandardIPv6Address},
+	"cidr4-network": {"StandardIPv4Network", internet.StandardIPv4Network},
+	"cidr6-network": {"StandardIPv6Network", internet.StandardIPv6Network},
+	"eui48":         {"StandardEUI", internet.StandardEUI}, "eui64": {"StandardEUI64", internet.StandardEUI64},
+	"host-name": {"StandardHostName", internet.StandardHostName}, "host": {"StandardHost", internet.StandardHost},
+	"host-port": {"StandardHostPort", internet.StandardHostPort}, "mailbox": {"StandardMailbox", internet.StandardMailbox},
+	"uri-reference": {"StandardURI", internet.StandardURI}, "iri-reference": {"StandardIRI", internet.StandardIRI},
+	"uri-template": {"StandardURITemplate", internet.StandardURITemplate}}
+
+var refusalInterfaces = map[string][2]reflect.Type{
+	"ipv4":          {typeOf[internet.IPv4AddressReadRefusal](), typeOf[internet.IPv4AddressWriteRefusal]()},
+	"ipv6":          {typeOf[internet.IPv6AddressReadRefusal](), typeOf[internet.IPv6AddressWriteRefusal]()},
+	"cidr4-network": {typeOf[internet.IPv4NetworkReadRefusal](), typeOf[internet.IPv4NetworkWriteRefusal]()},
+	"cidr6-network": {typeOf[internet.IPv6NetworkReadRefusal](), typeOf[internet.IPv6NetworkWriteRefusal]()},
+	"eui48":         {typeOf[internet.EUIReadRefusal](), typeOf[internet.EUIWriteRefusal]()},
+	"eui64":         {typeOf[internet.EUIReadRefusal](), typeOf[internet.EUIWriteRefusal]()},
+	"host-name":     {typeOf[internet.HostNameReadRefusal](), typeOf[internet.HostNameWriteRefusal]()},
+	"host":          {typeOf[internet.HostReadRefusal](), typeOf[internet.HostWriteRefusal]()},
+	"host-port":     {typeOf[internet.HostPortReadRefusal](), typeOf[internet.HostPortWriteRefusal]()},
+	"mailbox":       {typeOf[internet.MailboxReadRefusal](), typeOf[internet.MailboxWriteRefusal]()},
+	"uri-reference": {typeOf[internet.IRIReadRefusal](), typeOf[internet.IRIWriteRefusal]()},
+	"iri-reference": {typeOf[internet.IRIReadRefusal](), typeOf[internet.IRIWriteRefusal]()},
+	"uri-template":  {typeOf[internet.URITemplateReadRefusal](), typeOf[internet.URITemplateWriteRefusal]()},
+}
+
+func callersOf(name string) func(read, write *Caller) (any, any) {
+	return func(r, w *Caller) (any, any) {
+		switch name {
+		case "ipv4":
+			return callerIPv4AddressReadRefusal{r}, callerIPv4AddressWriteRefusal{w}
+		case "ipv6":
+			return callerIPv6AddressReadRefusal{r}, callerIPv6AddressWriteRefusal{w}
+		case "cidr4-network":
+			return callerIPv4NetworkReadRefusal{r}, callerIPv4NetworkWriteRefusal{w}
+		case "cidr6-network":
+			return callerIPv6NetworkReadRefusal{r}, callerIPv6NetworkWriteRefusal{w}
+		case "eui48", "eui64":
+			return callerEUIReadRefusal{r}, callerEUIWriteRefusal{w}
+		case "host-name":
+			return callerHostNameReadRefusal{r}, callerHostNameWriteRefusal{w}
+		case "host":
+			return callerHostReadRefusal{r}, callerHostWriteRefusal{w}
+		case "host-port":
+			return callerHostPortReadRefusal{r}, callerHostPortWriteRefusal{w}
+		case "mailbox":
+			return callerMailboxReadRefusal{r}, callerMailboxWriteRefusal{w}
+		case "uri-reference", "iri-reference":
+			return callerIRIReadRefusal{r}, callerIRIWriteRefusal{w}
+		}
+		return callerURITemplateReadRefusal{r}, callerURITemplateWriteRefusal{w}
+	}
+}
+
+// accessors are the methods of a format that answer an option, which a case asks through the
+// format its options make.
+var accessors = []string{"Within", "Excluding", "MinPrefix", "MaxPrefix", "Width", "AllowIDN", "AllowNoPort",
+	"MinPort", "MaxPort", "AllowDotAtomDomain", "AllowInternationalized", "MinLength", "MaxLength", "Grammar",
+	"Schemes", "AllowRelative", "AllowFragment", "MaxLevel"}
+
+// unasked is the methods of a format no question asks, each with why.
+func unasked(name string) map[string]string {
+	out := map[string]string{}
+	f, ok := factories[name]
+	if !ok {
+		return nil
+	}
+	t := reflect.TypeOf(f).Out(0)
+	for i := range t.NumMethod() {
+		m := t.Method(i).Name
+		switch {
+		case slices.Contains(accessors, m):
+			out[m] = "an accessor of an option, which the format the case's options make holds"
+		case name == "uri-template" && strings.HasSuffix(m, "Range"):
+			out[m] = "a read of a range, which a template has with no read of octets: the reader asks a " +
+				"method's range only with its octets, so the template's methods are asked whole"
+		}
+	}
+	return out
+}
+
+func formatAdapter(name string) *FormatAdapter {
+	fa := &FormatAdapter{
+		Listing:      listings[name],
+		Reads:        readsOf(name),
+		Writes:       writesOf(name),
+		RefusalTypes: refusalTypesOf(name),
+		Value:        valueOfFormat(name),
+		Fields:       fieldsOfFormat(name),
+		Around:       [2]string{"\U0001F40D\xff", "\xfe\U0001F980"},
+		AroundOctets: [2][]byte{[]byte("\xc2\xa7\xff"), []byte("\xfe\xe2\x80\xa0")},
+		Continues:    [2]string{"1", "0"},
+	}
+	switch name {
+	case "eui48", "eui64":
+		fa.Continues = [2]string{"A", "B"}
+	case "host-name", "host", "mailbox", "uri-reference", "iri-reference", "uri-template":
+		fa.Continues = [2]string{"a", "b"}
+	case "host-port":
+		fa.Continues = [2]string{"a", "0"}
+	case "punycode":
+		fa.Continues = [2]string{"a", "b"}
+		fa.WriterLimits = map[string]string{"TOO_LONG": "TOO_LONG"}
+	}
+	if f, ok := factories[name]; ok {
+		fa.Factory, fa.Options = f, optionsOf(name)
+		fa.StandardName, fa.Standard = standards[name][0].(string), standards[name][1]
+		fa.WriteText = &WriteText{"AppendString", "WritableString"}
+		fa.Refusals, fa.Callers, fa.Handed = refusalInterfaces[name], callersOf(name), handed
+		fa.OptionsRefusal = typeOf[*internet.OptionError]()
+		fa.Unasked = unasked(name)
+	}
+	return fa
+}
+
+func otherFamilyNetwork(c *Case) bool {
+	v6 := c.Format == "ipv6" || c.Format == "cidr6-network"
+	if !v6 && c.Format != "ipv4" && c.Format != "cidr4-network" {
+		return false
+	}
+	for _, option := range []string{"within", "excluding"} {
+		l, _ := c.Options[option].([]any)
+		for _, x := range l {
+			if s, _ := x.(string); strings.Contains(s, ":") != v6 {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func portAdapter() *Adapter {
+	formats := map[string]*FormatAdapter{}
+	for name := range listings {
+		formats[name] = formatAdapter(name)
+	}
+	lone := "a Go string is of bytes, and holds no lone surrogate; the port reads octets"
+	return &Adapter{
+		Hub: "ltr8-internet", Pin: hubPin, Root: "..", Fetched: ".references/hubs/ltr8-internet",
+		Script: "../scripts/fetch-references.sh", Source: "..",
+		Formats: formats,
+		Counts:  internetCounts,
+		SetAside: map[string]string{
+			"AddrText": "the plain write of ipv4 and ipv6, a function answering a string, which the " +
+				"reader asks as no write: no question holds it",
+			"NetworkText": "the plain write of cidr4 and cidr6, a function answering a string, which the " +
+				"reader asks as no write: no question holds it",
+			"EncodePunycode": "the write of punycode, a function answering a string, which the reader asks " +
+				"as no write: no question holds it",
+			"HostOfAddr":             "a maker of a host, which the adapter's Value asks of a case's fields",
+			"HostOfName":             "a maker of a host, which the adapter's Value asks of a case's fields",
+			"NewHostPort":            "a maker of a host and port, which the adapter's Value asks of a case's fields",
+			"NewHostNoPort":          "a maker of a host and port, which the adapter's Value asks of a case's fields",
+			"StringValue":            "a maker of a variable of an expansion, whose write the reader asks as no write",
+			"ListValue":              "a maker of a variable of an expansion, whose write the reader asks as no write",
+			"PairsValue":             "a maker of a variable of an expansion, whose write the reader asks as no write",
+			"IDNABidiViolation":      "a check of a label by IDNA2008 alone, which no format of the suite is",
+			"IDNACharacterViolation": "a check of a label by IDNA2008 alone, which no format of the suite is",
+			"IDNAHasRightToLeft":     "a check of a label by IDNA2008 alone, which no format of the suite is",
+			"IDNAPropertyOf":         "a code point's property by IDNA2008, which no format of the suite is",
+			"NetworkContains":        "a judgement of two networks, which no case states",
+			"NetworkHalves":          "a network's two halves, which no case states",
+			"ErrNoText":              "an error of a value's own text, which no case states",
+			"ErrZero":                "an error of a zero value, which no case states",
+		},
+		Refusal: refusal,
+		Declared: map[string]string{
+			capLone:       lone,
+			"NOT_UNICODE": lone,
+			"CODE_POINT":  lone,
+		},
+		Own:      map[string]func(*Case) bool{"other_family_network": otherFamilyNetwork},
+		Untabled: map[string]string{"constraint zero_host_bits": "The options"},
+		Uncased: map[string]map[string]string{"host": {
+			"BIDI_RULE":              "a reason of the name a host reads, which the cases of host-name state",
+			"LEADING_COMBINING_MARK": "a reason of the name a host reads, which the cases of host-name state",
+			"NAME_TOO_LONG":          "a reason of the name a host reads, which the cases of host-name state",
+			"NOT_AN_A_LABEL":         "a reason of the name a host reads, which the cases of host-name state",
+		}},
+		Sections: map[string]Section{
+			"What a refusal holds": {Why: "the rule of the contract's Judging a case, held of every refusal"},
+			"The formats":          {Why: "its table of the formats, read for their names and held to the listing"},
+			"A write":              {Why: "the writes of each format, asked through each case that writes"},
+			"The length of a text": {Why: "the options of a length, asked through each case that sets them"},
+			"The reasons":          {Why: "the reasons, read and held to the listing"},
+			"The options":          {Why: "its table of the options, read and held to the listing"},
+			"The choices":          {Why: "the choices, asked through their cases"},
+			"The Unicode version":  {Why: "the host's version of Unicode, which a case is asked on and no question asks of"},
+			"Disputed cases":       {Why: "no case is disputed, and the reader reads none"},
+			"The tools":            {Why: "the hub's tools, of which the shared tests run the plants"},
+		},
+	}
+}
+
+// The figures at the pin: the cases judged, those each declaration skips, and each entry point's
+// questions over them.
+var internetCounts = Counts{
+	Run:     8981,
+	Skipped: map[string]int{"CODE_POINT": 4, "NOT_UNICODE": 5, "lone_surrogates": 121},
+	Asked: map[string]int{
+		"Append(into a full slice)":                               3486,
+		"Append(into a full slice) again":                         638,
+		"Append(into room)":                                       3486,
+		"Append(into room) again":                                 638,
+		"AppendBits(into a full slice)":                           1714,
+		"AppendBits(into a full slice) again":                     318,
+		"AppendBits(into room)":                                   1714,
+		"AppendBits(into room) again":                             318,
+		"AppendIPv4Bits(into a full slice)":                       43,
+		"AppendIPv4Bits(into a full slice) again":                 10,
+		"AppendIPv4Bits(into room)":                               43,
+		"AppendIPv4Bits(into room) again":                         10,
+		"AppendIPv6Bits(into a full slice)":                       114,
+		"AppendIPv6Bits(into a full slice) again":                 12,
+		"AppendIPv6Bits(into room)":                               114,
+		"AppendIPv6Bits(into room) again":                         12,
+		"AppendString(into a full slice)":                         15851,
+		"AppendString(into room)":                                 15851,
+		"AppendUint64(into a full slice)":                         120,
+		"AppendUint64(into room)":                                 120,
+		"DecodePunycode(a string)":                                158,
+		"NewHostPortFormat":                                       6,
+		"NewHostPortFormat with the reader's refusals":            6,
+		"NewIPv4AddressFormat":                                    11,
+		"NewIPv4AddressFormat with the reader's refusals":         11,
+		"NewIPv4NetworkFormat":                                    16,
+		"NewIPv4NetworkFormat with the reader's refusals":         16,
+		"NewIPv6AddressFormat":                                    6,
+		"NewIPv6AddressFormat with the reader's refusals":         6,
+		"NewIPv6NetworkFormat":                                    12,
+		"NewIPv6NetworkFormat with the reader's refusals":         12,
+		"NewIRIFormat":                                            16,
+		"NewIRIFormat with the reader's refusals":                 16,
+		"NewMailboxFormat":                                        12,
+		"NewMailboxFormat with the reader's refusals":             12,
+		"NewURITemplateFormat":                                    10,
+		"NewURITemplateFormat with the reader's refusals":         10,
+		"Parse(a string)":                                         19916,
+		"ParseBytes(among octets of no UTF-8)":                    17255,
+		"ParseBytes(among what it reads)":                         17255,
+		"ParseBytes(cut at its end)":                              17255,
+		"ParseBytes(whole)":                                       17255,
+		"ParseBytes(with room past it)":                           17255,
+		"ParseEUIValue(a string)":                                 1380,
+		"ParseEUIValueBytes(among octets of no UTF-8)":            1380,
+		"ParseEUIValueBytes(among what it reads)":                 1380,
+		"ParseEUIValueBytes(cut at its end)":                      1380,
+		"ParseEUIValueBytes(whole)":                               1380,
+		"ParseEUIValueBytes(with room past it)":                   1380,
+		"ParseEUIValueRange(among no UTF-8)":                      1380,
+		"ParseEUIValueRange(among what it reads)":                 1380,
+		"ParseHostNameValue(a string)":                            3606,
+		"ParseHostNameValueBytes(among octets of no UTF-8)":       3606,
+		"ParseHostNameValueBytes(among what it reads)":            3606,
+		"ParseHostNameValueBytes(cut at its end)":                 3606,
+		"ParseHostNameValueBytes(whole)":                          3606,
+		"ParseHostNameValueBytes(with room past it)":              3606,
+		"ParseHostNameValueRange(among no UTF-8)":                 3606,
+		"ParseHostNameValueRange(among what it reads)":            3606,
+		"ParseHostPortValue(a string)":                            1381,
+		"ParseHostPortValueBytes(among octets of no UTF-8)":       1381,
+		"ParseHostPortValueBytes(among what it reads)":            1381,
+		"ParseHostPortValueBytes(cut at its end)":                 1381,
+		"ParseHostPortValueBytes(whole)":                          1381,
+		"ParseHostPortValueBytes(with room past it)":              1381,
+		"ParseHostPortValueRange(among no UTF-8)":                 1381,
+		"ParseHostPortValueRange(among what it reads)":            1381,
+		"ParseHostValue(a string)":                                831,
+		"ParseHostValueBytes(among octets of no UTF-8)":           831,
+		"ParseHostValueBytes(among what it reads)":                831,
+		"ParseHostValueBytes(cut at its end)":                     831,
+		"ParseHostValueBytes(whole)":                              831,
+		"ParseHostValueBytes(with room past it)":                  831,
+		"ParseHostValueRange(among no UTF-8)":                     831,
+		"ParseHostValueRange(among what it reads)":                831,
+		"ParseIPv4AddressValue(a string)":                         1114,
+		"ParseIPv4AddressValueBytes(among octets of no UTF-8)":    1114,
+		"ParseIPv4AddressValueBytes(among what it reads)":         1114,
+		"ParseIPv4AddressValueBytes(cut at its end)":              1114,
+		"ParseIPv4AddressValueBytes(whole)":                       1114,
+		"ParseIPv4AddressValueBytes(with room past it)":           1114,
+		"ParseIPv4AddressValueRange(among no UTF-8)":              1114,
+		"ParseIPv4AddressValueRange(among what it reads)":         1114,
+		"ParseIPv4Network(a string)":                              199,
+		"ParseIPv4NetworkValue(a string)":                         298,
+		"ParseIPv4NetworkValueBytes(among octets of no UTF-8)":    298,
+		"ParseIPv4NetworkValueBytes(among what it reads)":         298,
+		"ParseIPv4NetworkValueBytes(cut at its end)":              298,
+		"ParseIPv4NetworkValueBytes(whole)":                       298,
+		"ParseIPv4NetworkValueBytes(with room past it)":           298,
+		"ParseIPv4NetworkValueRange(among no UTF-8)":              298,
+		"ParseIPv4NetworkValueRange(among what it reads)":         298,
+		"ParseIPv6AddressValue(a string)":                         1171,
+		"ParseIPv6AddressValueBytes(among octets of no UTF-8)":    1171,
+		"ParseIPv6AddressValueBytes(among what it reads)":         1171,
+		"ParseIPv6AddressValueBytes(cut at its end)":              1171,
+		"ParseIPv6AddressValueBytes(whole)":                       1171,
+		"ParseIPv6AddressValueBytes(with room past it)":           1171,
+		"ParseIPv6AddressValueRange(among no UTF-8)":              1171,
+		"ParseIPv6AddressValueRange(among what it reads)":         1171,
+		"ParseIPv6Network(a string)":                              149,
+		"ParseIPv6NetworkValue(a string)":                         196,
+		"ParseIPv6NetworkValueBytes(among octets of no UTF-8)":    196,
+		"ParseIPv6NetworkValueBytes(among what it reads)":         196,
+		"ParseIPv6NetworkValueBytes(cut at its end)":              196,
+		"ParseIPv6NetworkValueBytes(whole)":                       196,
+		"ParseIPv6NetworkValueBytes(with room past it)":           196,
+		"ParseIPv6NetworkValueRange(among no UTF-8)":              196,
+		"ParseIPv6NetworkValueRange(among what it reads)":         196,
+		"ParseIRIValue(a string)":                                 5135,
+		"ParseIRIValueBytes(among octets of no UTF-8)":            5135,
+		"ParseIRIValueBytes(among what it reads)":                 5135,
+		"ParseIRIValueBytes(cut at its end)":                      5135,
+		"ParseIRIValueBytes(whole)":                               5135,
+		"ParseIRIValueBytes(with room past it)":                   5135,
+		"ParseIRIValueRange(among no UTF-8)":                      5135,
+		"ParseIRIValueRange(among what it reads)":                 5135,
+		"ParseMailboxValue(a string)":                             2143,
+		"ParseMailboxValueBytes(among octets of no UTF-8)":        2143,
+		"ParseMailboxValueBytes(among what it reads)":             2143,
+		"ParseMailboxValueBytes(cut at its end)":                  2143,
+		"ParseMailboxValueBytes(whole)":                           2143,
+		"ParseMailboxValueBytes(with room past it)":               2143,
+		"ParseMailboxValueRange(among no UTF-8)":                  2143,
+		"ParseMailboxValueRange(among what it reads)":             2143,
+		"ParseRange(among no UTF-8)":                              17255,
+		"ParseRange(among what it reads)":                         17255,
+		"ParseString(a string)":                                   19916,
+		"ParseStringBytes(among octets of no UTF-8)":              17255,
+		"ParseStringBytes(among what it reads)":                   17255,
+		"ParseStringBytes(cut at its end)":                        17255,
+		"ParseStringBytes(whole)":                                 17255,
+		"ParseStringBytes(with room past it)":                     17255,
+		"ParseStringRange(among no UTF-8)":                        17255,
+		"ParseStringRange(among what it reads)":                   17255,
+		"ParseURITemplateValue(a string)":                         2661,
+		"ParseURITemplateValueRange(among no UTF-8)":              2661,
+		"ParseURITemplateValueRange(among what it reads)":         2661,
+		"ParseUint64(a string)":                                   1380,
+		"ParseUint64Bytes(among octets of no UTF-8)":              1380,
+		"ParseUint64Bytes(among what it reads)":                   1380,
+		"ParseUint64Bytes(cut at its end)":                        1380,
+		"ParseUint64Bytes(whole)":                                 1380,
+		"ParseUint64Bytes(with room past it)":                     1380,
+		"ParseUint64Range(among no UTF-8)":                        1380,
+		"ParseUint64Range(among what it reads)":                   1380,
+		"TryParse(a string)":                                      19916,
+		"TryParseBytes(among octets of no UTF-8)":                 17255,
+		"TryParseBytes(among what it reads)":                      17255,
+		"TryParseBytes(cut at its end)":                           17255,
+		"TryParseBytes(whole)":                                    17255,
+		"TryParseBytes(with room past it)":                        17255,
+		"TryParseEUIValue(a string)":                              1380,
+		"TryParseEUIValueBytes(among octets of no UTF-8)":         1380,
+		"TryParseEUIValueBytes(among what it reads)":              1380,
+		"TryParseEUIValueBytes(cut at its end)":                   1380,
+		"TryParseEUIValueBytes(whole)":                            1380,
+		"TryParseEUIValueBytes(with room past it)":                1380,
+		"TryParseEUIValueRange(among no UTF-8)":                   1380,
+		"TryParseEUIValueRange(among what it reads)":              1380,
+		"TryParseHostNameValue(a string)":                         3606,
+		"TryParseHostNameValueBytes(among octets of no UTF-8)":    3606,
+		"TryParseHostNameValueBytes(among what it reads)":         3606,
+		"TryParseHostNameValueBytes(cut at its end)":              3606,
+		"TryParseHostNameValueBytes(whole)":                       3606,
+		"TryParseHostNameValueBytes(with room past it)":           3606,
+		"TryParseHostNameValueRange(among no UTF-8)":              3606,
+		"TryParseHostNameValueRange(among what it reads)":         3606,
+		"TryParseHostPortValue(a string)":                         1381,
+		"TryParseHostPortValueBytes(among octets of no UTF-8)":    1381,
+		"TryParseHostPortValueBytes(among what it reads)":         1381,
+		"TryParseHostPortValueBytes(cut at its end)":              1381,
+		"TryParseHostPortValueBytes(whole)":                       1381,
+		"TryParseHostPortValueBytes(with room past it)":           1381,
+		"TryParseHostPortValueRange(among no UTF-8)":              1381,
+		"TryParseHostPortValueRange(among what it reads)":         1381,
+		"TryParseHostValue(a string)":                             831,
+		"TryParseHostValueBytes(among octets of no UTF-8)":        831,
+		"TryParseHostValueBytes(among what it reads)":             831,
+		"TryParseHostValueBytes(cut at its end)":                  831,
+		"TryParseHostValueBytes(whole)":                           831,
+		"TryParseHostValueBytes(with room past it)":               831,
+		"TryParseHostValueRange(among no UTF-8)":                  831,
+		"TryParseHostValueRange(among what it reads)":             831,
+		"TryParseIPv4AddressValue(a string)":                      1114,
+		"TryParseIPv4AddressValueBytes(among octets of no UTF-8)": 1114,
+		"TryParseIPv4AddressValueBytes(among what it reads)":      1114,
+		"TryParseIPv4AddressValueBytes(cut at its end)":           1114,
+		"TryParseIPv4AddressValueBytes(whole)":                    1114,
+		"TryParseIPv4AddressValueBytes(with room past it)":        1114,
+		"TryParseIPv4AddressValueRange(among no UTF-8)":           1114,
+		"TryParseIPv4AddressValueRange(among what it reads)":      1114,
+		"TryParseIPv4NetworkValue(a string)":                      298,
+		"TryParseIPv4NetworkValueBytes(among octets of no UTF-8)": 298,
+		"TryParseIPv4NetworkValueBytes(among what it reads)":      298,
+		"TryParseIPv4NetworkValueBytes(cut at its end)":           298,
+		"TryParseIPv4NetworkValueBytes(whole)":                    298,
+		"TryParseIPv4NetworkValueBytes(with room past it)":        298,
+		"TryParseIPv4NetworkValueRange(among no UTF-8)":           298,
+		"TryParseIPv4NetworkValueRange(among what it reads)":      298,
+		"TryParseIPv6AddressValue(a string)":                      1171,
+		"TryParseIPv6AddressValueBytes(among octets of no UTF-8)": 1171,
+		"TryParseIPv6AddressValueBytes(among what it reads)":      1171,
+		"TryParseIPv6AddressValueBytes(cut at its end)":           1171,
+		"TryParseIPv6AddressValueBytes(whole)":                    1171,
+		"TryParseIPv6AddressValueBytes(with room past it)":        1171,
+		"TryParseIPv6AddressValueRange(among no UTF-8)":           1171,
+		"TryParseIPv6AddressValueRange(among what it reads)":      1171,
+		"TryParseIPv6NetworkValue(a string)":                      196,
+		"TryParseIPv6NetworkValueBytes(among octets of no UTF-8)": 196,
+		"TryParseIPv6NetworkValueBytes(among what it reads)":      196,
+		"TryParseIPv6NetworkValueBytes(cut at its end)":           196,
+		"TryParseIPv6NetworkValueBytes(whole)":                    196,
+		"TryParseIPv6NetworkValueBytes(with room past it)":        196,
+		"TryParseIPv6NetworkValueRange(among no UTF-8)":           196,
+		"TryParseIPv6NetworkValueRange(among what it reads)":      196,
+		"TryParseIRIValue(a string)":                              5135,
+		"TryParseIRIValueBytes(among octets of no UTF-8)":         5135,
+		"TryParseIRIValueBytes(among what it reads)":              5135,
+		"TryParseIRIValueBytes(cut at its end)":                   5135,
+		"TryParseIRIValueBytes(whole)":                            5135,
+		"TryParseIRIValueBytes(with room past it)":                5135,
+		"TryParseIRIValueRange(among no UTF-8)":                   5135,
+		"TryParseIRIValueRange(among what it reads)":              5135,
+		"TryParseMailboxValue(a string)":                          2143,
+		"TryParseMailboxValueBytes(among octets of no UTF-8)":     2143,
+		"TryParseMailboxValueBytes(among what it reads)":          2143,
+		"TryParseMailboxValueBytes(cut at its end)":               2143,
+		"TryParseMailboxValueBytes(whole)":                        2143,
+		"TryParseMailboxValueBytes(with room past it)":            2143,
+		"TryParseMailboxValueRange(among no UTF-8)":               2143,
+		"TryParseMailboxValueRange(among what it reads)":          2143,
+		"TryParseRange(among no UTF-8)":                           17255,
+		"TryParseRange(among what it reads)":                      17255,
+		"TryParseString(a string)":                                19916,
+		"TryParseStringBytes(among octets of no UTF-8)":           17255,
+		"TryParseStringBytes(among what it reads)":                17255,
+		"TryParseStringBytes(cut at its end)":                     17255,
+		"TryParseStringBytes(whole)":                              17255,
+		"TryParseStringBytes(with room past it)":                  17255,
+		"TryParseStringRange(among no UTF-8)":                     17255,
+		"TryParseStringRange(among what it reads)":                17255,
+		"TryParseURITemplateValue(a string)":                      2661,
+		"TryParseURITemplateValueRange(among no UTF-8)":           2661,
+		"TryParseURITemplateValueRange(among what it reads)":      2661,
+		"TryParseUint64(a string)":                                1380,
+		"TryParseUint64Bytes(among octets of no UTF-8)":           1380,
+		"TryParseUint64Bytes(among what it reads)":                1380,
+		"TryParseUint64Bytes(cut at its end)":                     1380,
+		"TryParseUint64Bytes(whole)":                              1380,
+		"TryParseUint64Bytes(with room past it)":                  1380,
+		"TryParseUint64Range(among no UTF-8)":                     1380,
+		"TryParseUint64Range(among what it reads)":                1380,
+		"Valid(a string)":                                         19916,
+		"ValidBytes(among octets of no UTF-8)":                    17255,
+		"ValidBytes(among what it reads)":                         17255,
+		"ValidBytes(cut at its end)":                              17255,
+		"ValidBytes(whole)":                                       17255,
+		"ValidBytes(with room past it)":                           17255,
+		"ValidIPv4Network(a string)":                              199,
+		"ValidIPv6Network(a string)":                              149,
+		"ValidRange(among no UTF-8)":                              17255,
+		"ValidRange(among what it reads)":                         17255,
+		"Writable":                                                3486,
+		"Writable again":                                          638,
+		"WritableBits":                                            1714,
+		"WritableBits again":                                      318,
+		"WritableIPv4Bits":                                        43,
+		"WritableIPv4Bits again":                                  10,
+		"WritableIPv6Bits":                                        114,
+		"WritableIPv6Bits again":                                  12,
+		"WritableString":                                          15851,
+		"WritableUint64":                                          120,
+		"by NewEUIFormat":                                         34449,
+		"by NewEUIFormat with the reader's refusals":              34449,
+		"by NewHostFormat":                                        16349,
+		"by NewHostFormat with the reader's refusals":             16349,
+		"by NewHostNameFormat":                                    71268,
+		"by NewHostNameFormat with the reader's refusals":         71268,
+		"by NewHostPortFormat":                                    31477,
+		"by NewHostPortFormat with the reader's refusals":         31477,
+		"by NewIPv4AddressFormat":                                 24879,
+		"by NewIPv4AddressFormat with the reader's refusals":      24879,
+		"by NewIPv4NetworkFormat":                                 8764,
+		"by NewIPv4NetworkFormat with the reader's refusals":      8764,
+		"by NewIPv6AddressFormat":                                 26496,
+		"by NewIPv6AddressFormat with the reader's refusals":      26496,
+		"by NewIPv6NetworkFormat":                                 5507,
+		"by NewIPv6NetworkFormat with the reader's refusals":      5507,
+		"by NewIRIFormat":                                         105386,
+		"by NewIRIFormat with the reader's refusals":              105386,
+		"by NewMailboxFormat":                                     54240,
+		"by NewMailboxFormat with the reader's refusals":          54240,
+		"by NewURITemplateFormat":                                 13102,
+		"by NewURITemplateFormat with the reader's refusals":      13102,
+		"by StandardEUI":                                          18816,
+		"by StandardEUI64":                                        15633,
+		"by StandardHost":                                         16349,
+		"by StandardHostName":                                     69960,
+		"by StandardHostPort":                                     19944,
+		"by StandardIPv4Address":                                  18458,
+		"by StandardIPv4Network":                                  2196,
+		"by StandardIPv6Address":                                  20939,
+		"by StandardIPv6Network":                                  1948,
+		"by StandardIRI":                                          50046,
+		"by StandardMailbox":                                      15797,
+		"by StandardURI":                                          39387,
+		"by StandardURITemplate":                                  11242,
+		"by the package":                                          854,
+		"read again":                                              337,
+		"read again, nothing read":                                18,
+		"read back":                                               858,
+	},
+}
+
+// ── the reader's caller refusals, as each interface of the library takes them ─────────────────
+
+type callerIPv4AddressReadRefusal struct{ c *Caller }
+
+func (r callerIPv4AddressReadRefusal) Syntax(text string, from, to int, f *internet.IPv4AddressFormat, reason internet.Reason, index int) error {
+	return r.c.Call("Syntax", text, from, to, f, reason, index)
+}
+
+func (r callerIPv4AddressReadRefusal) Constraint(text string, from, to int, f *internet.IPv4AddressFormat, constraint internet.Constraint) error {
+	return r.c.Call("Constraint", text, from, to, f, constraint)
+}
+
+type callerIPv4AddressWriteRefusal struct{ c *Caller }
+
+func (r callerIPv4AddressWriteRefusal) Syntax(text string, f *internet.IPv4AddressFormat, reason internet.Reason, index int) error {
+	return r.c.Call("Syntax", text, f, reason, index)
+}
+
+func (r callerIPv4AddressWriteRefusal) Constraint(text string, f *internet.IPv4AddressFormat, constraint internet.Constraint) error {
+	return r.c.Call("Constraint", text, f, constraint)
+}
+
+func (r callerIPv4AddressWriteRefusal) Unwritable(f *internet.IPv4AddressFormat, reason internet.TextReason) error {
+	return r.c.Call("Unwritable", f, reason)
+}
+
+type callerIPv6AddressReadRefusal struct{ c *Caller }
+
+func (r callerIPv6AddressReadRefusal) Syntax(text string, from, to int, f *internet.IPv6AddressFormat, reason internet.Reason, index int) error {
+	return r.c.Call("Syntax", text, from, to, f, reason, index)
+}
+
+func (r callerIPv6AddressReadRefusal) Constraint(text string, from, to int, f *internet.IPv6AddressFormat, constraint internet.Constraint) error {
+	return r.c.Call("Constraint", text, from, to, f, constraint)
+}
+
+type callerIPv6AddressWriteRefusal struct{ c *Caller }
+
+func (r callerIPv6AddressWriteRefusal) Syntax(text string, f *internet.IPv6AddressFormat, reason internet.Reason, index int) error {
+	return r.c.Call("Syntax", text, f, reason, index)
+}
+
+func (r callerIPv6AddressWriteRefusal) Constraint(text string, f *internet.IPv6AddressFormat, constraint internet.Constraint) error {
+	return r.c.Call("Constraint", text, f, constraint)
+}
+
+func (r callerIPv6AddressWriteRefusal) Unwritable(f *internet.IPv6AddressFormat, reason internet.TextReason) error {
+	return r.c.Call("Unwritable", f, reason)
+}
+
+type callerIPv4NetworkReadRefusal struct{ c *Caller }
+
+func (r callerIPv4NetworkReadRefusal) Syntax(text string, from, to int, f *internet.IPv4NetworkFormat, reason internet.Reason, index int) error {
+	return r.c.Call("Syntax", text, from, to, f, reason, index)
+}
+
+func (r callerIPv4NetworkReadRefusal) Constraint(text string, from, to int, f *internet.IPv4NetworkFormat, constraint internet.Constraint) error {
+	return r.c.Call("Constraint", text, from, to, f, constraint)
+}
+
+func (r callerIPv4NetworkReadRefusal) HostBits(text string, from, to int, f *internet.IPv4NetworkFormat, prefixLength int64) error {
+	return r.c.Call("HostBits", text, from, to, f, prefixLength)
+}
+
+func (r callerIPv4NetworkReadRefusal) Bound(text string, from, to int, f *internet.IPv4NetworkFormat, constraint internet.Constraint, prefixLength, bound int64) error {
+	return r.c.Call("Bound", text, from, to, f, constraint, prefixLength, bound)
+}
+
+type callerIPv4NetworkWriteRefusal struct{ c *Caller }
+
+func (r callerIPv4NetworkWriteRefusal) Syntax(text string, f *internet.IPv4NetworkFormat, reason internet.Reason, index int) error {
+	return r.c.Call("Syntax", text, f, reason, index)
+}
+
+func (r callerIPv4NetworkWriteRefusal) Constraint(text string, f *internet.IPv4NetworkFormat, constraint internet.Constraint) error {
+	return r.c.Call("Constraint", text, f, constraint)
+}
+
+func (r callerIPv4NetworkWriteRefusal) HostBits(text string, f *internet.IPv4NetworkFormat, prefixLength int64) error {
+	return r.c.Call("HostBits", text, f, prefixLength)
+}
+
+func (r callerIPv4NetworkWriteRefusal) Bound(text string, f *internet.IPv4NetworkFormat, constraint internet.Constraint, prefixLength, bound int64) error {
+	return r.c.Call("Bound", text, f, constraint, prefixLength, bound)
+}
+
+func (r callerIPv4NetworkWriteRefusal) Unwritable(f *internet.IPv4NetworkFormat, reason internet.TextReason) error {
+	return r.c.Call("Unwritable", f, reason)
+}
+
+type callerIPv6NetworkReadRefusal struct{ c *Caller }
+
+func (r callerIPv6NetworkReadRefusal) Syntax(text string, from, to int, f *internet.IPv6NetworkFormat, reason internet.Reason, index int) error {
+	return r.c.Call("Syntax", text, from, to, f, reason, index)
+}
+
+func (r callerIPv6NetworkReadRefusal) Constraint(text string, from, to int, f *internet.IPv6NetworkFormat, constraint internet.Constraint) error {
+	return r.c.Call("Constraint", text, from, to, f, constraint)
+}
+
+func (r callerIPv6NetworkReadRefusal) HostBits(text string, from, to int, f *internet.IPv6NetworkFormat, prefixLength int64) error {
+	return r.c.Call("HostBits", text, from, to, f, prefixLength)
+}
+
+func (r callerIPv6NetworkReadRefusal) Bound(text string, from, to int, f *internet.IPv6NetworkFormat, constraint internet.Constraint, prefixLength, bound int64) error {
+	return r.c.Call("Bound", text, from, to, f, constraint, prefixLength, bound)
+}
+
+type callerIPv6NetworkWriteRefusal struct{ c *Caller }
+
+func (r callerIPv6NetworkWriteRefusal) Syntax(text string, f *internet.IPv6NetworkFormat, reason internet.Reason, index int) error {
+	return r.c.Call("Syntax", text, f, reason, index)
+}
+
+func (r callerIPv6NetworkWriteRefusal) Constraint(text string, f *internet.IPv6NetworkFormat, constraint internet.Constraint) error {
+	return r.c.Call("Constraint", text, f, constraint)
+}
+
+func (r callerIPv6NetworkWriteRefusal) HostBits(text string, f *internet.IPv6NetworkFormat, prefixLength int64) error {
+	return r.c.Call("HostBits", text, f, prefixLength)
+}
+
+func (r callerIPv6NetworkWriteRefusal) Bound(text string, f *internet.IPv6NetworkFormat, constraint internet.Constraint, prefixLength, bound int64) error {
+	return r.c.Call("Bound", text, f, constraint, prefixLength, bound)
+}
+
+func (r callerIPv6NetworkWriteRefusal) Unwritable(f *internet.IPv6NetworkFormat, reason internet.TextReason) error {
+	return r.c.Call("Unwritable", f, reason)
+}
+
+type callerEUIReadRefusal struct{ c *Caller }
+
+func (r callerEUIReadRefusal) Syntax(text string, from, to int, f *internet.EUIFormat, reason internet.Reason, index int) error {
+	return r.c.Call("Syntax", text, from, to, f, reason, index)
+}
+
+type callerEUIWriteRefusal struct{ c *Caller }
+
+func (r callerEUIWriteRefusal) Syntax(text string, f *internet.EUIFormat, reason internet.Reason, index int) error {
+	return r.c.Call("Syntax", text, f, reason, index)
+}
+
+func (r callerEUIWriteRefusal) Unwritable(f *internet.EUIFormat, reason internet.TextReason) error {
+	return r.c.Call("Unwritable", f, reason)
+}
+
+type callerHostNameReadRefusal struct{ c *Caller }
+
+func (r callerHostNameReadRefusal) Syntax(text string, from, to int, f *internet.HostNameFormat, reason internet.Reason, index int) error {
+	return r.c.Call("Syntax", text, from, to, f, reason, index)
+}
+
+func (r callerHostNameReadRefusal) Constraint(text string, from, to int, f *internet.HostNameFormat, constraint internet.Constraint) error {
+	return r.c.Call("Constraint", text, from, to, f, constraint)
+}
+
+type callerHostNameWriteRefusal struct{ c *Caller }
+
+func (r callerHostNameWriteRefusal) Syntax(text string, f *internet.HostNameFormat, reason internet.Reason, index int) error {
+	return r.c.Call("Syntax", text, f, reason, index)
+}
+
+func (r callerHostNameWriteRefusal) Constraint(text string, f *internet.HostNameFormat, constraint internet.Constraint) error {
+	return r.c.Call("Constraint", text, f, constraint)
+}
+
+type callerHostReadRefusal struct{ c *Caller }
+
+func (r callerHostReadRefusal) Syntax(text string, from, to int, f *internet.HostFormat, reason internet.Reason, index int) error {
+	return r.c.Call("Syntax", text, from, to, f, reason, index)
+}
+
+type callerHostWriteRefusal struct{ c *Caller }
+
+func (r callerHostWriteRefusal) Syntax(text string, f *internet.HostFormat, reason internet.Reason, index int) error {
+	return r.c.Call("Syntax", text, f, reason, index)
+}
+
+type callerHostPortReadRefusal struct{ c *Caller }
+
+func (r callerHostPortReadRefusal) Syntax(text string, from, to int, f *internet.HostPortFormat, reason internet.Reason, index int) error {
+	return r.c.Call("Syntax", text, from, to, f, reason, index)
+}
+
+func (r callerHostPortReadRefusal) Constraint(text string, from, to int, f *internet.HostPortFormat, constraint internet.Constraint) error {
+	return r.c.Call("Constraint", text, from, to, f, constraint)
+}
+
+func (r callerHostPortReadRefusal) Bound(text string, from, to int, f *internet.HostPortFormat, constraint internet.Constraint, port, bound int) error {
+	return r.c.Call("Bound", text, from, to, f, constraint, port, bound)
+}
+
+type callerHostPortWriteRefusal struct{ c *Caller }
+
+func (r callerHostPortWriteRefusal) Syntax(text string, f *internet.HostPortFormat, reason internet.Reason, index int) error {
+	return r.c.Call("Syntax", text, f, reason, index)
+}
+
+func (r callerHostPortWriteRefusal) Constraint(text string, f *internet.HostPortFormat, constraint internet.Constraint) error {
+	return r.c.Call("Constraint", text, f, constraint)
+}
+
+func (r callerHostPortWriteRefusal) Bound(text string, f *internet.HostPortFormat, constraint internet.Constraint, port, bound int) error {
+	return r.c.Call("Bound", text, f, constraint, port, bound)
+}
+
+func (r callerHostPortWriteRefusal) Unwritable(f *internet.HostPortFormat, reason internet.TextReason) error {
+	return r.c.Call("Unwritable", f, reason)
+}
+
+type callerMailboxReadRefusal struct{ c *Caller }
+
+func (r callerMailboxReadRefusal) Syntax(text string, from, to int, f *internet.MailboxFormat, reason internet.Reason, index int) error {
+	return r.c.Call("Syntax", text, from, to, f, reason, index)
+}
+
+func (r callerMailboxReadRefusal) Length(text string, from, to int, f *internet.MailboxFormat, constraint internet.Constraint, count, bound int64) error {
+	return r.c.Call("Length", text, from, to, f, constraint, count, bound)
+}
+
+type callerMailboxWriteRefusal struct{ c *Caller }
+
+func (r callerMailboxWriteRefusal) Syntax(text string, f *internet.MailboxFormat, reason internet.Reason, index int) error {
+	return r.c.Call("Syntax", text, f, reason, index)
+}
+
+func (r callerMailboxWriteRefusal) Length(f *internet.MailboxFormat, constraint internet.Constraint, count, bound int64) error {
+	return r.c.Call("Length", f, constraint, count, bound)
+}
+
+type callerIRIReadRefusal struct{ c *Caller }
+
+func (r callerIRIReadRefusal) Syntax(text string, from, to int, f *internet.IRIFormat, reason internet.Reason, index int) error {
+	return r.c.Call("Syntax", text, from, to, f, reason, index)
+}
+
+func (r callerIRIReadRefusal) Length(text string, from, to int, f *internet.IRIFormat, constraint internet.Constraint, count, bound int64) error {
+	return r.c.Call("Length", text, from, to, f, constraint, count, bound)
+}
+
+func (r callerIRIReadRefusal) Constraint(text string, from, to int, f *internet.IRIFormat, constraint internet.Constraint, schemeEnd int) error {
+	return r.c.Call("Constraint", text, from, to, f, constraint, schemeEnd)
+}
+
+type callerIRIWriteRefusal struct{ c *Caller }
+
+func (r callerIRIWriteRefusal) Syntax(text string, f *internet.IRIFormat, reason internet.Reason, index int) error {
+	return r.c.Call("Syntax", text, f, reason, index)
+}
+
+func (r callerIRIWriteRefusal) Length(f *internet.IRIFormat, constraint internet.Constraint, count, bound int64) error {
+	return r.c.Call("Length", f, constraint, count, bound)
+}
+
+func (r callerIRIWriteRefusal) Constraint(text string, f *internet.IRIFormat, constraint internet.Constraint, schemeEnd int) error {
+	return r.c.Call("Constraint", text, f, constraint, schemeEnd)
+}
+
+type callerURITemplateReadRefusal struct{ c *Caller }
+
+func (r callerURITemplateReadRefusal) Syntax(text string, from, to int, f *internet.URITemplateFormat, reason internet.Reason, index int) error {
+	return r.c.Call("Syntax", text, from, to, f, reason, index)
+}
+
+func (r callerURITemplateReadRefusal) Length(text string, from, to int, f *internet.URITemplateFormat, constraint internet.Constraint, count, bound int64) error {
+	return r.c.Call("Length", text, from, to, f, constraint, count, bound)
+}
+
+func (r callerURITemplateReadRefusal) Bound(text string, from, to int, f *internet.URITemplateFormat, constraint internet.Constraint, level, bound int) error {
+	return r.c.Call("Bound", text, from, to, f, constraint, level, bound)
+}
+
+type callerURITemplateWriteRefusal struct{ c *Caller }
+
+func (r callerURITemplateWriteRefusal) Syntax(text string, f *internet.URITemplateFormat, reason internet.Reason, index int) error {
+	return r.c.Call("Syntax", text, f, reason, index)
+}
+
+func (r callerURITemplateWriteRefusal) Length(f *internet.URITemplateFormat, constraint internet.Constraint, count, bound int64) error {
+	return r.c.Call("Length", f, constraint, count, bound)
+}
+
+func (r callerURITemplateWriteRefusal) Bound(text string, f *internet.URITemplateFormat, constraint internet.Constraint, level, bound int) error {
+	return r.c.Call("Bound", text, f, constraint, level, bound)
+}

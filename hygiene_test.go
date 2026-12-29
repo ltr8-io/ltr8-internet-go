@@ -99,7 +99,11 @@ func TestEveryTestThatClaudeMdNamesExists(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	matches = append(matches, tie...)
+	reader, err := filepath.Glob(filepath.Join("hubsuite", "*_test.go"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	matches = slices.Concat(matches, tie, reader)
 	for _, name := range matches {
 		raw, err := os.ReadFile(name)
 		if err != nil {
@@ -126,5 +130,5 @@ func TestEveryTestThatClaudeMdNamesExists(t *testing.T) {
 	}
 }
 
-// unnamed are the tests that hold no invariant of their own: the reader's, and this one.
-var unnamed = []string{"TestTextValues", "TestEveryTestThatClaudeMdNamesExists"}
+// unnamed are the tests that hold no invariant of their own: this one.
+var unnamed = []string{"TestEveryTestThatClaudeMdNamesExists"}

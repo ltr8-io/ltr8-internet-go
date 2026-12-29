@@ -53,7 +53,7 @@ of a standard stays in octets and is Go's own `len`: a label's 63, a name's 253 
 **This list is the CI job, in order** (`.github/workflows/ci.yml`).
 
 ```bash
-./scripts/fetch-references.sh      # the hub's suite, at its pinned commit
+./scripts/fetch-references.sh      # the hub's suite and its tools, at the pinned commit
 test -z "$(gofmt -l .)"
 go mod tidy -diff
 go vet ./...
@@ -65,9 +65,11 @@ GOARCH=386 go test ./...           # where an int has 32 bits; it runs on x86 al
 
 CI runs the job on Go 1.26.0, named `Go 1.26`, and on the newest 1.27, named `Go 1.27`.
 `GOTOOLCHAIN=go1.26.0 go test ./...` runs another Go than the one installed. The suite is pinned by
-its commit in `scripts/fetch-references.sh`. **A suite that is not fetched fails the tests**, and is
-never skipped. `LTR8_HUB_INTERNET` names another checkout of the hub. `LTR8_COST=1 go test -run
-'TestCostReport|TestNoTextIsDearer' -v` searches for the dearest texts. A text that the fuzzing
+its commit in `scripts/fetch-references.sh`, which writes it to the checkout's `PIN`. **A suite that
+is not fetched fails the tests**, and is never skipped. The reader's plants run the hub's own tool
+on `python3`, or on the Python that `LTR8_HUB_TOOLS_PYTHON` names, of 3.13 or later; a tool that
+fails fails the test. `LTR8_HUB_INTERNET` names another checkout of the hub. `LTR8_COST=1 go test
+-run 'TestCostReport|TestNoTextIsDearer' -v` searches for the dearest texts. A text that the fuzzing
 finds at fault is written to `testdata/fuzz/`, and is committed with the fix.
 
 ## A change
@@ -107,8 +109,8 @@ ready, and with a patch when it is ready itself.
 
 ## Conventions
 
-- Go 1.26.0, and the two dependencies. No `unsafe` but in `guard_test.go`, and no `reflect`
-  outside the tests.
+- Go 1.26.0, and the two dependencies. No `unsafe` but in `guard_test.go` and the shared reader of
+  `hubsuite/`, which knows a string by its memory, and no `reflect` outside the tests.
 - **A comment says why, never what**, in the present tense. A doc comment of the public surface is
   the one place a comment says what.
 - A behaviour is pinned by a test that asserts results exactly, and a message is compared whole.
@@ -122,13 +124,45 @@ ready, and with a patch when it is ready itself.
 
 Each is easy to break silently; the test that holds it is named.
 
-- **Every case of the hub's suite runs and passes**, but the 116 of a lone surrogate (`TestHub`).
-  The port lacks `lone_surrogates` and `NOT_UNICODE`: its text is bytes, and the 5 of the second
-  fall within the 116. It has `octets`, and runs those 1,541. The counts are asserted, by family, by
-  format and in all, against the hub's README. `TestTheSuiteIsAtItsPin` holds the suite to the
-  pin, and `TestAMissingSuiteFails` holds a suite that is not there to a failure.
-- **A wrong answer in a case fails the reader** (`TestAPlantedWrongAnswerFailsTheReader`), and a
-  fault of the suite is a failure (`TestAFaultOfTheSuiteIsAFailure`).
+- **Every case of the hub's suite runs and passes**, but the 121 of a lone surrogate
+  (`TestTheSuitePasses`). The port declares that it lacks `lone_surrogates`, `NOT_UNICODE` and
+  `CODE_POINT`: its text is bytes, and the 5 of the second and the 4 of the third fall within the
+  121. It has `octets`, and runs those 1,541. The suite is asked by the reader of case format
+  version 3 in `hubsuite/`, of package `hubsuite_test`, of tests alone, whose shared files are
+  copied byte for byte from ltr8-io/ltr8-datetime-go at `d3ce85e`. Its `adapter_test.go` is the
+  one file of it that names this library: it states the library as the reader asks it, and the
+  figures of the run at the pin, each entry point's questions exactly. Every other file of
+  `hubsuite/` is the same in every Go port of the family, and names no library
+  (`TestTheSharedFilesNameNoLibrary`). Each case is asked of every read in each of its forms, a
+  string, a range of one among octets of no UTF-8 and among characters the format reads, and octets
+  whole, among others, with room past them and cut at their end; of the format of its options, of
+  the standard one where it has none, and of one made with the reader's caller refusals; of
+  `AppendString`; and an accepted value of every write, into a destination with room and into a
+  full one. The line states every figure (`TestTheLineStatesEveryFigure`). The figures are those a
+  count of the case files makes (`TestTheFiguresAreCountedFromTheCases`), and a run is held to them
+  exactly (`TestTheFiguresOfTheAdapterAreHeld`). The suite is at its pin, and a checkout at another
+  commit or of none is a fault, never a skip (`TestACheckoutAtAnotherCommitOrNoneIsAFault`,
+  `TestTheEnvironmentNamesACheckoutHeldToThePin`, `TestTheScriptFetchesThePin`,
+  `TestNoTestIsSkipped`). An allowed difference is judged both ways
+  (`TestAnAllowedDifferenceIsJudgedBothWays`). The reader does not yet ask the plain writes
+  `AddrText` and `NetworkText`, `EncodePunycode` or an expansion, and holds a refusal that unwraps
+  to none, which a `*HostPortSyntaxError` of `HOST` and `HOST_TOO_LONG` does: those cases fail,
+  and the reader's draft holds them as faults of its own.
+- **The reader fails what is wrong.** Each plant of the hub's own tool, of an answer, of a layout
+  and of a write, fails it by the hold its note names (`TestEachPlantOfTheHubFailsByItsHold`), and
+  so does each table of the README it reads, planted (`TestEachTableOfTheReadmeIsHeldBothWays`).
+  Each entry point planted wrong, or left out, fails its case, and so does the library's refusal in
+  place of the reader's caller refusal (`TestEachEntryPlantedWrongFails`,
+  `TestEachEntryLeftOutFails`, `TestALibraryRefusalInPlaceOfACallersFails`). The reader's own tests
+  ask a made-up library of `hubsuite/madeup_test.go` through a made-up hub, and plant a fault of
+  each hold in it (`TestTheMadeUpSuitePasses`, `TestEachFaultOfTheLibraryFailsByItsHold`,
+  `TestEveryPlantIsOfTheLibrary`, `TestAWritersReasonGivenAsALimitIsHeldByName`,
+  `TestTheEntriesOfTheMadeUpLibraryAreHeld`, `TestTheMadeUpFiguresAreCountedFromTheCases`,
+  `TestEachTableOfTheMadeUpReadmeIsHeldBothWays`, `TestTheListingIsHeldToTheReadmeBothWays`,
+  `TestAMadeUpCheckoutAtAnotherCommitIsAFault`, `TestAMadeUpDifferenceIsHeldBothWays`,
+  `TestEachExportIsAskedOrSetAside`, `TestWhatIsNotHeldIsListed`,
+  `TestARefusalOfAnotherPackageIsAFault`, `TestTheSurroundingsOfARangeAreHeld`,
+  `TestAQuestionTheShapeDoesNotAskIsAFault`, `TestEachArgumentTheShapeNamesIsHanded`).
 - **A refusal is syntax, a constraint or a limit, and a family's kinds share an interface**
   (`TestRefusalsAreParserErrorsAndHaveBounds`, `TestPunycodeLimitIsALimitError`,
   `TestABoundOfZeroIsAFigure`).
@@ -226,9 +260,9 @@ Each is easy to break silently; the test that holds it is named.
   leaves the destination as it was, and a value of no text is a `*TextError` (`TestTheWriteRule`,
   `TestTheWriteRuleOfAHost`, `TestTheWriteRuleOfAReference`); the parts write as the value does, and
   the value function hands them (`TestThePartsWriteAsTheValue`). Every read of every format runs
-  every case of its family, a range of a padded text and octets among them (`TestHub`). A caller
-  binds a type to one read and one write by their signatures alone (`tie/`,
-  `TestAFieldBindsByShape`, `TestACallersTypeBindsThroughTheValueFunction`).
+  every case of its family, a range among other text and octets among them
+  (`TestTheSuitePasses`). A caller binds a type to one read and one write by their signatures alone
+  (`tie/`, `TestAFieldBindsByShape`, `TestACallersTypeBindsThroughTheValueFunction`).
 - **JSON and text forms** are as the README says (`TestJSON`, `TestJSONV2`): `MarshalText` is the
   value's own text, as 1.0.0 wrote it, under no format and held to no length, and `UnmarshalText`
   reads as the standard format does (`TestMarshalTextIsTheValuesOwnText`).
