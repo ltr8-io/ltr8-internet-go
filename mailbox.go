@@ -2,8 +2,6 @@ package internet
 
 import (
 	"strings"
-
-	units "ltr8.io/unicode-units"
 )
 
 // The lengths of a mailbox whose domain is any dot-atom, in code points. The default is the
@@ -22,7 +20,7 @@ func isAtext(c byte) bool {
 // answers where it stopped. i is the index of its first byte; an empty atom is refused at the
 // place the contract names. Atoms are read as RFC 5322 section 3.2.3's, and as RFC 6532 section
 // 3.1's where international is true.
-func scanAtoms(s string, i int, international, domain bool) (int, refusal) {
+func scanAtoms[T text](s T, i int, international, domain bool) (int, refusal) {
 	atoms := 0 // atoms read since the last dot
 	afterDot := false
 	for i < len(s) {
@@ -66,7 +64,7 @@ func scanAtoms(s string, i int, international, domain bool) (int, refusal) {
 
 type mailboxMode struct{ dotAtom, international bool }
 
-func scanMailbox(s string, m mailboxMode) (int, refusal) {
+func scanMailbox[T text](s T, m mailboxMode) (int, refusal) {
 	if len(s) > 0 && s[0] == '@' {
 		return 0, refusal{ReasonEmptyLocalPart, 0}
 	}
@@ -94,7 +92,7 @@ func scanMailbox(s string, m mailboxMode) (int, refusal) {
 		}
 		return at, refusal{}
 	}
-	if k := strings.IndexByte(domain, '@'); k >= 0 {
+	if k := indexByte(domain, '@'); k >= 0 {
 		return 0, refusal{ReasonSecondAt, at + 1 + k}
 	}
 	if !m.international {
@@ -104,7 +102,7 @@ func scanMailbox(s string, m mailboxMode) (int, refusal) {
 			}
 		}
 	}
-	if _, _, f := scanName(domain, false); f.reason != "" {
+	if _, _, _, f := scanName(domain, false); f.reason != "" {
 		if f.reason == ReasonNameTooLong {
 			return 0, refusal{ReasonDomainTooLong, -1}
 		}
@@ -136,155 +134,205 @@ func (m Mailbox) Domain() string {
 // String is the mailbox as written.
 func (m Mailbox) String() string { return m.text }
 
-// ParseMailbox reads a mailbox whose domain is a host name of ASCII, with the local part at most 64
-// octets. It refuses with a *MailboxSyntaxError.
-func ParseMailbox(text string) (Mailbox, error) {
-	return MailboxParser{}.Parse(text)
-}
-
-// ValidMailbox reports whether text is a mailbox, as ParseMailbox reads it.
-func ValidMailbox(text string) bool { _, r := scanMailbox(text, mailboxMode{}); return r.reason == "" }
-
-// MailboxOptions are the options of a mailbox parser. A nil pointer is unset.
+// MailboxOptions are the options of a [MailboxFormat]. A nil pointer is unset. A refusal is nil
+// only where the field is: a nil pointer of the caller's type in it is the caller's refusal, and is
+// called, as Go calls a method of a nil pointer. A write never asks the ReadRefusal, nor a read the
+// WriteRefusal.
 type MailboxOptions struct {
 	// AllowDotAtomDomain, where true, admits a domain of any dot-atom-text, and neither side's own
 	// limit. MinLength and MaxLength need it.
-	AllowDotAtomDomain *bool
+	AllowDotAtomDomain bool
 	// AllowInternationalized, where true, reads RFC 6531's mailbox: any character beyond ASCII but
 	// a surrogate is atext, and a host-name domain may have U-labels.
-	AllowInternationalized *bool
+	AllowInternationalized bool
 	// MinLength admits a text of at least this many code points.
-	MinLength *int
+	MinLength *int64
 	// MaxLength admits a text of at most this many code points, 1 to 8,192. It is 1,024 where
 	// unset.
-	MaxLength *int
+	MaxLength *int64
+	// ReadRefusal makes the error of a refused read, and is the library's own where nil.
+	ReadRefusal MailboxReadRefusal
+	// WriteRefusal makes the error of a refused write, and is the library's own where nil.
+	WriteRefusal MailboxWriteRefusal
 }
 
-// A MailboxParser reads mailboxes held to options. Its zero value is the parser of no option.
-type MailboxParser struct {
+// A MailboxFormat reads and writes mailboxes under its options. It is made by [NewMailboxFormat]
+// and never changes. Its zero value reads nothing, and panics where it is used.
+type MailboxFormat struct {
 	_ [0]func()
 	mailboxMode
-	min, max int // 0 where unset; the maximum is held only where it is not the default
+	made     bool
+	min, max int64
+	read     MailboxReadRefusal
+	write    MailboxWriteRefusal
 }
 
-// NewMailboxParser makes a parser of the options, or refuses them with an *OptionError that names
-// the first at fault: MinLength or MaxLength without AllowDotAtomDomain, MinLength below 0,
-// MaxLength outside 1 to 8,192, or MinLength above the greatest length, set or by default.
-func NewMailboxParser(o MailboxOptions) (MailboxParser, error) {
-	p := MailboxParser{mailboxMode: mailboxMode{
-		dotAtom:       o.AllowDotAtomDomain != nil && *o.AllowDotAtomDomain,
-		international: o.AllowInternationalized != nil && *o.AllowInternationalized,
-	}}
-	if o.MinLength != nil || o.MaxLength != nil {
-		if !p.dotAtom {
-			if o.MinLength != nil {
-				return MailboxParser{}, &OptionError{"MinLength"}
-			}
-			return MailboxParser{}, &OptionError{"MaxLength"}
+// StandardMailbox is the format of no option: RFC 5321's mailbox, with a domain that is a host
+// name of ASCII.
+var StandardMailbox = must(NewMailboxFormat(MailboxOptions{}))
+
+// NewMailboxFormat makes the format of the options, or refuses them with an *OptionError that
+// names the first at fault, and a nil format: MinLength or MaxLength without AllowDotAtomDomain,
+// MinLength below 0, MaxLength outside 1 to 8,192, or MinLength above the greatest length, set or
+// by default.
+func NewMailboxFormat(o MailboxOptions) (*MailboxFormat, error) {
+	f := &MailboxFormat{mailboxMode: mailboxMode{dotAtom: o.AllowDotAtomDomain,
+		international: o.AllowInternationalized}, made: true, max: DefaultMailboxMaxLength,
+		read: o.ReadRefusal, write: o.WriteRefusal}
+	if (o.MinLength != nil || o.MaxLength != nil) && !f.dotAtom {
+		if o.MinLength != nil {
+			return nil, &OptionError{"MinLength"}
 		}
+		return nil, &OptionError{"MaxLength"}
 	}
-	hi := DefaultMailboxMaxLength
 	if o.MinLength != nil {
 		if *o.MinLength < 0 {
-			return MailboxParser{}, &OptionError{"MinLength"}
+			return nil, &OptionError{"MinLength"}
 		}
-		p.min = *o.MinLength
+		f.min = *o.MinLength
 	}
 	if o.MaxLength != nil {
 		if *o.MaxLength < 1 || *o.MaxLength > UpperMailboxMaxLength {
-			return MailboxParser{}, &OptionError{"MaxLength"}
+			return nil, &OptionError{"MaxLength"}
 		}
-		hi = *o.MaxLength
-		if hi != DefaultMailboxMaxLength {
-			p.max = hi
+		f.max = *o.MaxLength
+	}
+	if f.min > f.max {
+		return nil, &OptionError{"MinLength"}
+	}
+	return f, nil
+}
+
+func (f *MailboxFormat) check() { madeCheck(f.made, "NewMailboxFormat") }
+
+// AllowDotAtomDomain reports whether the format reads a domain of any dot-atom-text.
+func (f *MailboxFormat) AllowDotAtomDomain() bool { f.check(); return f.dotAtom }
+
+// AllowInternationalized reports whether the format reads RFC 6531's mailbox.
+func (f *MailboxFormat) AllowInternationalized() bool { f.check(); return f.international }
+
+// MinLength answers the least length of a text the format reads, in code points: 0 until given.
+func (f *MailboxFormat) MinLength() int64 { f.check(); return f.min }
+
+// MaxLength answers the greatest length of a text the format reads, in code points: 1,024 until
+// given, in every mode. Without AllowDotAtomDomain the sides' own limits keep a mailbox within
+// it, and it is never reached.
+func (f *MailboxFormat) MaxLength() int64 { f.check(); return f.max }
+
+// A MailboxReadRefusal makes the error that a refused read of a [MailboxFormat] returns, and the
+// read returns it as it is. A method is called only where a read refuses: never by a TryParse or a
+// Valid. Each is handed the very string the read was given, and the range read; a read of a []byte
+// hands a new string of the array's octets up to the range's end, made for the call alone. Then the
+// format that refused, and why. An error answered must not be nil: a nil one panics.
+type MailboxReadRefusal interface {
+	// Syntax is the error for text[from:to], which is no mailbox: why, and where, as a byte index
+	// into text, counted from its start and not from from, or -1.
+	Syntax(text string, from, to int, f *MailboxFormat, reason Reason, index int) error
+	// Length is the error for text[from:to], whose length in code points, count, is outside bound,
+	// the MinLength or the MaxLength that constraint names. The range is counted whole only once
+	// it is refused.
+	Length(text string, from, to int, f *MailboxFormat, constraint Constraint, count, bound int64) error
+}
+
+// A MailboxWriteRefusal makes the error that a refused write of a [MailboxFormat] returns, and the
+// write returns it as it is, with the destination unchanged. A method is called only where a
+// write refuses: never by a Writable. An error answered must not be nil: a nil one panics.
+type MailboxWriteRefusal interface {
+	// Syntax is the error for text, which the format's read refuses for the reason at the byte
+	// index into text: the caller's own string, or the text a Mailbox holds.
+	Syntax(text string, f *MailboxFormat, reason Reason, index int) error
+	// Length is the error for a text whose length in code points, count, is outside bound, the
+	// MinLength or the MaxLength that constraint names. It is handed no text, since a mailbox may
+	// be long.
+	Length(f *MailboxFormat, constraint Constraint, count, bound int64) error
+}
+
+func judgeMailbox[T text](f *MailboxFormat, part T, _ bool) (int, judged) {
+	f.check()
+	if f.dotAtom {
+		if shorterThan(part, f.min) {
+			return 0, judged{kind: kindLength, constraint: ConstraintMinLength}
 		}
-	}
-	if p.min > hi {
-		return MailboxParser{}, &OptionError{"MinLength"}
-	}
-	return p, nil
-}
-
-// Options answers the options the parser was made from, a default as unset.
-func (p MailboxParser) Options() MailboxOptions {
-	var o MailboxOptions
-	if p.dotAtom {
-		t := true
-		o.AllowDotAtomDomain = &t
-	}
-	if p.international {
-		t := true
-		o.AllowInternationalized = &t
-	}
-	if p.min > 0 {
-		v := p.min
-		o.MinLength = &v
-	}
-	if p.max > 0 {
-		v := p.max
-		o.MaxLength = &v
-	}
-	return o
-}
-
-// Equal reports whether two parsers are made of the same options, once resolved.
-func (p MailboxParser) Equal(o MailboxParser) bool {
-	return p.mailboxMode == o.mailboxMode && p.min == o.min && p.max == o.max
-}
-
-// MaxLength is the greatest length of a mailbox that the parser admits, in octets, where its
-// domain is any dot-atom; a parser without AllowDotAtomDomain has no such length.
-func (p MailboxParser) MaxLength() int {
-	if p.max > 0 {
-		return p.max
-	}
-	return DefaultMailboxMaxLength
-}
-
-// Violation names the constraint of length that a mailbox breaks, MinLength or MaxLength, and
-// whether it breaks one. A parser without AllowDotAtomDomain has no length option, and the zero
-// Mailbox breaks NotAValue.
-func (p MailboxParser) Violation(m Mailbox) (Constraint, bool) {
-	if m.text == "" {
-		return ConstraintNotAValue, true
-	}
-	if !p.dotAtom {
-		return "", false
-	}
-	if units.ShorterThanCodePoints(m.text, int64(p.min)) {
-		return ConstraintMinLength, true
-	}
-	if units.LongerThanCodePoints(m.text, int64(p.MaxLength())) {
-		return ConstraintMaxLength, true
-	}
-	return "", false
-}
-
-// Parse reads a mailbox. Where the parser has AllowDotAtomDomain its length is judged first,
-// before a character is read, and refused with a *MailboxConstraintError. Any other refusal is a
-// *MailboxSyntaxError.
-func (p MailboxParser) Parse(text string) (Mailbox, error) {
-	if p.dotAtom {
-		if units.ShorterThanCodePoints(text, int64(p.min)) {
-			return Mailbox{}, &MailboxConstraintError{ConstraintMinLength, p.min}
-		}
-		if units.LongerThanCodePoints(text, int64(p.MaxLength())) {
-			return Mailbox{}, &MailboxConstraintError{ConstraintMaxLength, p.MaxLength()}
+		if longerThan(part, f.max) {
+			return 0, judged{kind: kindLength, constraint: ConstraintMaxLength}
 		}
 	}
-	at, r := scanMailbox(text, p.mailboxMode)
+	at, r := scanMailbox(part, f.mailboxMode)
 	if r.reason != "" {
-		return Mailbox{}, &MailboxSyntaxError{r.reason, r.index}
+		return 0, syntaxOf(r)
 	}
-	return Mailbox{strings.Clone(text), at}, nil
+	return at, judged{}
 }
 
-// Valid reports whether the parser reads text.
-func (p MailboxParser) Valid(text string) bool {
-	if p.dotAtom && (units.ShorterThanCodePoints(text, int64(p.min)) ||
-		units.LongerThanCodePoints(text, int64(p.MaxLength()))) {
-		return false
+func (f *MailboxFormat) bound(c Constraint) int64 {
+	if c == ConstraintMinLength {
+		return f.min
 	}
-	_, r := scanMailbox(text, p.mailboxMode)
-	return r.reason == ""
+	return f.max
 }
+
+func refuseMailboxRead[T text](f *MailboxFormat, text T, from, to int, j judged) error {
+	if j.kind == kindLength {
+		count := codePoints(text[from:to])
+		if f.read == nil {
+			return &MailboxConstraintError{j.constraint, f.bound(j.constraint), count}
+		}
+		return answered(f.read.Length(handed(text, to), from, to, f, j.constraint, count, f.bound(j.constraint)),
+			"MailboxReadRefusal", "Length")
+	}
+	if f.read == nil {
+		return &MailboxSyntaxError{j.reason, j.at(from)}
+	}
+	return answered(f.read.Syntax(handed(text, to), from, to, f, j.reason, j.at(from)), "MailboxReadRefusal",
+		"Syntax")
+}
+
+// mailboxError is the library's own refusal of a write of text, made where a format has no
+// WriteRefusal. A format's ReadRefusal is never asked of a write.
+func (f *MailboxFormat) mailboxError(text string, j judged) error {
+	if j.kind == kindLength {
+		return &MailboxConstraintError{Constraint: j.constraint, Bound: f.bound(j.constraint),
+			Count: codePoints(text)}
+	}
+	return &MailboxSyntaxError{j.reason, j.index}
+}
+
+// ownString is a string of the text's own: a copy of a string, so that a value keeps none of a
+// larger text, and the octets as a string.
+func ownString[T text](t T) string {
+	if s, ok := any(t).(string); ok {
+		return strings.Clone(s)
+	}
+	return string(any(t).([]byte))
+}
+
+// Append appends the mailbox as written, and answers the destination. It refuses a mailbox that
+// the format's read would refuse in its text, for the same reason at the same index, or for its
+// length: one read under other options, and the zero Mailbox as the read refuses the empty text.
+// The refusal is the format's MailboxWriteRefusal's, by default a [*MailboxSyntaxError] or a
+// [*MailboxConstraintError], and beside it the destination is as it was given.
+func (f *MailboxFormat) Append(dst []byte, m Mailbox) ([]byte, error) {
+	return f.AppendString(dst, m.text)
+}
+
+// AppendString appends text as it is given, where [MailboxFormat.ParseString] reads it, and
+// refuses it otherwise, as that read does, handing the refusal the caller's own string.
+func (f *MailboxFormat) AppendString(dst []byte, text string) ([]byte, error) {
+	if _, j := judgeMailbox(f, text, false); !j.ok() {
+		if f.write == nil {
+			return dst, f.mailboxError(text, j)
+		}
+		if j.kind == kindLength {
+			return dst, answered(f.write.Length(f, j.constraint, codePoints(text), f.bound(j.constraint)),
+				"MailboxWriteRefusal", "Length")
+		}
+		return dst, answered(f.write.Syntax(text, f, j.reason, j.index), "MailboxWriteRefusal", "Syntax")
+	}
+	return append(dst, text...), nil
+}
+
+// Writable reports whether [MailboxFormat.Append] writes the mailbox. It calls no refusal.
+func (f *MailboxFormat) Writable(m Mailbox) bool { return f.Valid(m.text) }
+
+// WritableString reports whether [MailboxFormat.AppendString] writes text.
+func (f *MailboxFormat) WritableString(text string) bool { return f.Valid(text) }

@@ -32,6 +32,33 @@ every port; its patch is this port's own.
   and `ValidIPv6Network`, which keep the host bits, stay, as do `AddrText`, `NetworkText`,
   `NetworkContains` and `NetworkHalves`.
 - **An EUI** is a `[]byte` of its width, or a `uint64`, where it was a `[6]byte` or an `[8]byte`.
+- **Formats replace the parsers of host names, hosts, hosts and ports and mailboxes.**
+  `HostNameFormat`, `HostFormat`, `HostPortFormat` and `MailboxFormat`, made by
+  `NewHostNameFormat` and its kin, with `StandardHostName`, `StandardHost`, `StandardHostPort` and
+  `StandardMailbox`, read as the address formats do. `ParseHostNameValue`, `ParseHostValue`,
+  `ParseHostPortValue` and `ParseMailboxValue` read to a caller's type without making a name's two
+  forms. A host and a host and port write by parts too, `AppendIPv4Bits` and `AppendIPv6Bits`, a
+  port of -1 for none; a port outside -1 to 65535 is a `*TextError` of `PORT`. A host and port's
+  refusal has `Bound` for `MinPort` and `MaxPort`, and a mailbox's `Length`, handed the count and
+  the bound.
+- **Removed**, with the parsers they were: `ParseHostName`, `ValidHostName`, `ParseHost`,
+  `ValidHost`, `ParseHostPort`, `ValidHostPort`, `ParseMailbox`, `ValidMailbox`, `HostNameParser`,
+  `NewHostNameParser`, `HostPortParser`, `NewHostPortParser`, `MailboxParser` and
+  `NewMailboxParser`. `HostNameOptions`, `HostPortOptions` and `MailboxOptions` are the formats'
+  options now, with the refusals among them; `MailboxOptions.AllowDotAtomDomain` and
+  `AllowInternationalized` are `bool`, false where unset as they were, and its `MinLength` and
+  `MaxLength` `*int64`. `HostOptions` is new. `UnmarshalText` of each value reads as its standard
+  format does, which is as the function it named did.
+- **A mailbox format's write refuses what its read refuses.** `MailboxParser.Violation` judged a
+  mailbox's length alone, and that only under `AllowDotAtomDomain`, so it admitted a mailbox read
+  under wider options than the parser's. A format's `Append` and `Writable` judge the mailbox's text
+  as its read would: a mailbox read under `AllowInternationalized` or `AllowDotAtomDomain` is
+  refused by a format without them, with the syntax refusal its read gives (`CHARACTER`, `DOMAIN`,
+  `DOMAIN_TOO_LONG`, `LOCAL_PART_TOO_LONG`).
+- **A mailbox's refusal of a length holds the count.** `MailboxConstraintError.Bound` is an
+  `int64`, and `Count`, new, is the text's length in code points, -1 where the constraint is no
+  length. The message is as it was. A format's refusal counts the text whole, once it is refused;
+  its quiet read and its check read no further than before.
 
 ## 1.0.0 - 2026-12-17
 

@@ -28,9 +28,10 @@ func (n HostName) MarshalText() ([]byte, error) {
 	return []byte(n.unicode), nil
 }
 
-// UnmarshalText reads a host name, as ParseHostName does. It changes nothing where it refuses.
+// UnmarshalText reads a host name, as [StandardHostName] does. It changes nothing where it
+// refuses.
 func (n *HostName) UnmarshalText(text []byte) error {
-	v, err := ParseHostName(string(text))
+	v, err := StandardHostName.ParseBytes(text, 0, len(text))
 	if err != nil {
 		return err
 	}
@@ -46,9 +47,9 @@ func (h Host) MarshalText() ([]byte, error) {
 	return []byte(h.String()), nil
 }
 
-// UnmarshalText reads a host, as ParseHost does. It changes nothing where it refuses.
+// UnmarshalText reads a host, as [StandardHost] does. It changes nothing where it refuses.
 func (h *Host) UnmarshalText(text []byte) error {
-	v, err := ParseHost(string(text))
+	v, err := StandardHost.ParseBytes(text, 0, len(text))
 	if err != nil {
 		return err
 	}
@@ -64,10 +65,10 @@ func (h HostPort) MarshalText() ([]byte, error) {
 	return []byte(h.String()), nil
 }
 
-// UnmarshalText reads a host and a port, as ParseHostPort does. It changes nothing where it
+// UnmarshalText reads a host and a port, as [StandardHostPort] does. It changes nothing where it
 // refuses.
 func (h *HostPort) UnmarshalText(text []byte) error {
-	v, err := ParseHostPort(string(text))
+	v, err := StandardHostPort.ParseBytes(text, 0, len(text))
 	if err != nil {
 		return err
 	}
@@ -100,9 +101,9 @@ func (m Mailbox) MarshalText() ([]byte, error) {
 	return []byte(m.text), nil
 }
 
-// UnmarshalText reads a mailbox, as ParseMailbox does. It changes nothing where it refuses.
+// UnmarshalText reads a mailbox, as [StandardMailbox] does. It changes nothing where it refuses.
 func (m *Mailbox) UnmarshalText(text []byte) error {
-	v, err := ParseMailbox(string(text))
+	v, err := StandardMailbox.ParseBytes(text, 0, len(text))
 	if err != nil {
 		return err
 	}
@@ -130,28 +131,10 @@ func (t *URITemplate) UnmarshalText(text []byte) error {
 // A type that has no text form answers ErrNoText, so that encoding/json does not write it as {}.
 
 // MarshalText answers ErrNoText.
-func (HostNameParser) MarshalText() ([]byte, error) { return nil, ErrNoText }
-
-// UnmarshalText answers ErrNoText.
-func (*HostNameParser) UnmarshalText([]byte) error { return ErrNoText }
-
-// MarshalText answers ErrNoText.
-func (HostPortParser) MarshalText() ([]byte, error) { return nil, ErrNoText }
-
-// UnmarshalText answers ErrNoText.
-func (*HostPortParser) UnmarshalText([]byte) error { return ErrNoText }
-
-// MarshalText answers ErrNoText.
 func (IRIParser) MarshalText() ([]byte, error) { return nil, ErrNoText }
 
 // UnmarshalText answers ErrNoText.
 func (*IRIParser) UnmarshalText([]byte) error { return ErrNoText }
-
-// MarshalText answers ErrNoText.
-func (MailboxParser) MarshalText() ([]byte, error) { return nil, ErrNoText }
-
-// UnmarshalText answers ErrNoText.
-func (*MailboxParser) UnmarshalText([]byte) error { return ErrNoText }
 
 // MarshalText answers ErrNoText.
 func (URITemplateParser) MarshalText() ([]byte, error) { return nil, ErrNoText }

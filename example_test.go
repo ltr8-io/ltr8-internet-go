@@ -16,18 +16,18 @@ func ExampleIPv6AddressFormat_Parse() {
 	// internet: address: SECOND_COMPRESSION at byte 5
 }
 
-func ExampleParseHostName() {
-	n, err := internet.ParseHostName("B\u00fccher.Example")
+func ExampleHostNameFormat_Parse() {
+	n, err := internet.StandardHostName.Parse("B\u00fccher.Example")
 	fmt.Println(n.Unicode(), n.ASCII(), err)
-	_, err = internet.ParseHostName("a_b.example")
+	_, err = internet.StandardHostName.Parse("a_b.example")
 	fmt.Println(err)
 	// Output:
 	// bücher.example xn--bcher-kva.example <nil>
 	// internet: host: LABEL_CHARACTER at byte 1
 }
 
-func ExampleParseHostPort() {
-	h, err := internet.ParseHostPort("[::1]:8080")
+func ExampleHostPortFormat_Parse() {
+	h, err := internet.StandardHostPort.Parse("[::1]:8080")
 	port, _ := h.Port()
 	fmt.Println(h, port, err)
 	// Output:
@@ -56,8 +56,8 @@ func ExampleParseIRI() {
 	// https example.org 8443 /a/b <nil>
 }
 
-func ExampleParseMailbox() {
-	m, err := internet.ParseMailbox("user.name@example.com")
+func ExampleMailboxFormat_Parse() {
+	m, err := internet.StandardMailbox.Parse("user.name@example.com")
 	fmt.Println(m.LocalPart(), m.Domain(), err)
 	// Output:
 	// user.name example.com <nil>

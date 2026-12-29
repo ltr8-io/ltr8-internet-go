@@ -14,7 +14,7 @@ import (
 // encoding/json/v2 answers otherwise than encoding/json, in three places that the README names. It
 // builds from Go 1.27.
 func TestJSONV2(t *testing.T) {
-	a, _ := internet.ParseHostName("a.example")
+	a, _ := internet.StandardHostName.Parse("a.example")
 
 	// null sets the field to the zero value, which v1 leaves as it was.
 	v := struct{ N internet.HostName }{a}

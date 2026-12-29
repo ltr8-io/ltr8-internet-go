@@ -24,21 +24,21 @@ func (c *calls) add(format string, args ...any) error {
 type v4Read struct{ *calls }
 
 func (r v4Read) Syntax(text string, from, to int, _ *internet.IPv4AddressFormat, reason internet.Reason, i int) error {
-	return r.add("read Syntax %q %d %d %s %d", text, from, to, reason, i)
+	return r.add("read Syntax %+q %d %d %s %d", text, from, to, reason, i)
 }
 
 func (r v4Read) Constraint(text string, from, to int, _ *internet.IPv4AddressFormat, c internet.Constraint) error {
-	return r.add("read Constraint %q %d %d %s", text, from, to, c)
+	return r.add("read Constraint %+q %d %d %s", text, from, to, c)
 }
 
 type v4Write struct{ *calls }
 
 func (w v4Write) Syntax(text string, _ *internet.IPv4AddressFormat, reason internet.Reason, i int) error {
-	return w.add("write Syntax %q %s %d", text, reason, i)
+	return w.add("write Syntax %+q %s %d", text, reason, i)
 }
 
 func (w v4Write) Constraint(text string, _ *internet.IPv4AddressFormat, c internet.Constraint) error {
-	return w.add("write Constraint %q %s", text, c)
+	return w.add("write Constraint %+q %s", text, c)
 }
 
 func (w v4Write) Unwritable(_ *internet.IPv4AddressFormat, reason internet.TextReason) error {
@@ -48,21 +48,21 @@ func (w v4Write) Unwritable(_ *internet.IPv4AddressFormat, reason internet.TextR
 type v6Read struct{ *calls }
 
 func (r v6Read) Syntax(text string, from, to int, _ *internet.IPv6AddressFormat, reason internet.Reason, i int) error {
-	return r.add("read Syntax %q %d %d %s %d", text, from, to, reason, i)
+	return r.add("read Syntax %+q %d %d %s %d", text, from, to, reason, i)
 }
 
 func (r v6Read) Constraint(text string, from, to int, _ *internet.IPv6AddressFormat, c internet.Constraint) error {
-	return r.add("read Constraint %q %d %d %s", text, from, to, c)
+	return r.add("read Constraint %+q %d %d %s", text, from, to, c)
 }
 
 type v6Write struct{ *calls }
 
 func (w v6Write) Syntax(text string, _ *internet.IPv6AddressFormat, reason internet.Reason, i int) error {
-	return w.add("write Syntax %q %s %d", text, reason, i)
+	return w.add("write Syntax %+q %s %d", text, reason, i)
 }
 
 func (w v6Write) Constraint(text string, _ *internet.IPv6AddressFormat, c internet.Constraint) error {
-	return w.add("write Constraint %q %s", text, c)
+	return w.add("write Constraint %+q %s", text, c)
 }
 
 func (w v6Write) Unwritable(_ *internet.IPv6AddressFormat, reason internet.TextReason) error {
@@ -72,38 +72,38 @@ func (w v6Write) Unwritable(_ *internet.IPv6AddressFormat, reason internet.TextR
 type n4Read struct{ *calls }
 
 func (r n4Read) Syntax(text string, from, to int, _ *internet.IPv4NetworkFormat, reason internet.Reason, i int) error {
-	return r.add("read Syntax %q %d %d %s %d", text, from, to, reason, i)
+	return r.add("read Syntax %+q %d %d %s %d", text, from, to, reason, i)
 }
 
 func (r n4Read) Constraint(text string, from, to int, _ *internet.IPv4NetworkFormat, c internet.Constraint) error {
-	return r.add("read Constraint %q %d %d %s", text, from, to, c)
+	return r.add("read Constraint %+q %d %d %s", text, from, to, c)
 }
 
 func (r n4Read) HostBits(text string, from, to int, _ *internet.IPv4NetworkFormat, n int64) error {
-	return r.add("read HostBits %q %d %d %d", text, from, to, n)
+	return r.add("read HostBits %+q %d %d %d", text, from, to, n)
 }
 
 func (r n4Read) Bound(text string, from, to int, _ *internet.IPv4NetworkFormat, c internet.Constraint,
 	n, bound int64) error {
-	return r.add("read Bound %q %d %d %s %d %d", text, from, to, c, n, bound)
+	return r.add("read Bound %+q %d %d %s %d %d", text, from, to, c, n, bound)
 }
 
 type n4Write struct{ *calls }
 
 func (w n4Write) Syntax(text string, _ *internet.IPv4NetworkFormat, reason internet.Reason, i int) error {
-	return w.add("write Syntax %q %s %d", text, reason, i)
+	return w.add("write Syntax %+q %s %d", text, reason, i)
 }
 
 func (w n4Write) Constraint(text string, _ *internet.IPv4NetworkFormat, c internet.Constraint) error {
-	return w.add("write Constraint %q %s", text, c)
+	return w.add("write Constraint %+q %s", text, c)
 }
 
 func (w n4Write) HostBits(text string, _ *internet.IPv4NetworkFormat, n int64) error {
-	return w.add("write HostBits %q %d", text, n)
+	return w.add("write HostBits %+q %d", text, n)
 }
 
 func (w n4Write) Bound(text string, _ *internet.IPv4NetworkFormat, c internet.Constraint, n, bound int64) error {
-	return w.add("write Bound %q %s %d %d", text, c, n, bound)
+	return w.add("write Bound %+q %s %d %d", text, c, n, bound)
 }
 
 func (w n4Write) Unwritable(_ *internet.IPv4NetworkFormat, reason internet.TextReason) error {
@@ -113,38 +113,38 @@ func (w n4Write) Unwritable(_ *internet.IPv4NetworkFormat, reason internet.TextR
 type n6Read struct{ *calls }
 
 func (r n6Read) Syntax(text string, from, to int, _ *internet.IPv6NetworkFormat, reason internet.Reason, i int) error {
-	return r.add("read Syntax %q %d %d %s %d", text, from, to, reason, i)
+	return r.add("read Syntax %+q %d %d %s %d", text, from, to, reason, i)
 }
 
 func (r n6Read) Constraint(text string, from, to int, _ *internet.IPv6NetworkFormat, c internet.Constraint) error {
-	return r.add("read Constraint %q %d %d %s", text, from, to, c)
+	return r.add("read Constraint %+q %d %d %s", text, from, to, c)
 }
 
 func (r n6Read) HostBits(text string, from, to int, _ *internet.IPv6NetworkFormat, n int64) error {
-	return r.add("read HostBits %q %d %d %d", text, from, to, n)
+	return r.add("read HostBits %+q %d %d %d", text, from, to, n)
 }
 
 func (r n6Read) Bound(text string, from, to int, _ *internet.IPv6NetworkFormat, c internet.Constraint,
 	n, bound int64) error {
-	return r.add("read Bound %q %d %d %s %d %d", text, from, to, c, n, bound)
+	return r.add("read Bound %+q %d %d %s %d %d", text, from, to, c, n, bound)
 }
 
 type n6Write struct{ *calls }
 
 func (w n6Write) Syntax(text string, _ *internet.IPv6NetworkFormat, reason internet.Reason, i int) error {
-	return w.add("write Syntax %q %s %d", text, reason, i)
+	return w.add("write Syntax %+q %s %d", text, reason, i)
 }
 
 func (w n6Write) Constraint(text string, _ *internet.IPv6NetworkFormat, c internet.Constraint) error {
-	return w.add("write Constraint %q %s", text, c)
+	return w.add("write Constraint %+q %s", text, c)
 }
 
 func (w n6Write) HostBits(text string, _ *internet.IPv6NetworkFormat, n int64) error {
-	return w.add("write HostBits %q %d", text, n)
+	return w.add("write HostBits %+q %d", text, n)
 }
 
 func (w n6Write) Bound(text string, _ *internet.IPv6NetworkFormat, c internet.Constraint, n, bound int64) error {
-	return w.add("write Bound %q %s %d %d", text, c, n, bound)
+	return w.add("write Bound %+q %s %d %d", text, c, n, bound)
 }
 
 func (w n6Write) Unwritable(_ *internet.IPv6NetworkFormat, reason internet.TextReason) error {
@@ -154,13 +154,13 @@ func (w n6Write) Unwritable(_ *internet.IPv6NetworkFormat, reason internet.TextR
 type euiRead struct{ *calls }
 
 func (r euiRead) Syntax(text string, from, to int, f *internet.EUIFormat, reason internet.Reason, i int) error {
-	return r.add("read Syntax %q %d %d %d %s %d", text, from, to, f.Width(), reason, i)
+	return r.add("read Syntax %+q %d %d %d %s %d", text, from, to, f.Width(), reason, i)
 }
 
 type euiWrite struct{ *calls }
 
 func (w euiWrite) Syntax(text string, f *internet.EUIFormat, reason internet.Reason, i int) error {
-	return w.add("write Syntax %q %d %s %d", text, f.Width(), reason, i)
+	return w.add("write Syntax %+q %d %s %d", text, f.Width(), reason, i)
 }
 
 func (w euiWrite) Unwritable(f *internet.EUIFormat, reason internet.TextReason) error {
@@ -436,6 +436,10 @@ func TestTheZeroFormatPanics(t *testing.T) {
 		"IPv6NetworkFormat": {func() { new(internet.IPv6NetworkFormat).Writable(prefix("::/0")) }, "NewIPv6NetworkFormat"},
 		"EUIFormat":         {func() { new(internet.EUIFormat).Width() }, "NewEUIFormat"},
 		"EUIFormat writes":  {func() { new(internet.EUIFormat).AppendString(nil, "x") }, "NewEUIFormat"},
+		"HostNameFormat":    {func() { new(internet.HostNameFormat).Parse("a") }, "NewHostNameFormat"},
+		"HostFormat":        {func() { new(internet.HostFormat).AppendIPv4Bits(nil, 0) }, "NewHostFormat"},
+		"HostPortFormat":    {func() { new(internet.HostPortFormat).MaxPort() }, "NewHostPortFormat"},
+		"MailboxFormat":     {func() { new(internet.MailboxFormat).Writable(internet.Mailbox{}) }, "NewMailboxFormat"},
 	} {
 		func() {
 			defer func() {
@@ -576,7 +580,7 @@ func TestTheWriteRule(t *testing.T) {
 			// The read of the value's own text refuses it alike.
 			text := fmt.Sprint(v)
 			if _, rerr := read(text); fmt.Sprint(rerr) != fmt.Sprint(err) {
-				t.Fatalf("%s %v: the write refuses with %v, the read of %q with %v", what, v, err, text, rerr)
+				t.Fatalf("%s %v: the write refuses with %v, the read of %+q with %v", what, v, err, text, rerr)
 			}
 			return
 		}
@@ -651,14 +655,14 @@ func TestThePartsWriteAsTheValue(t *testing.T) {
 		w1, e1 := internet.StandardIPv4Address.AppendBits(nil, bits)
 		got, err := internet.ParseIPv4AddressValue(internet.StandardIPv4Address, string(w1), func(b uint32) uint32 { return b })
 		if e1 != nil || err != nil || got != bits {
-			t.Fatalf("%08x: %q %v, %08x %v", bits, w1, e1, got, err)
+			t.Fatalf("%08x: %+q %v, %08x %v", bits, w1, e1, got, err)
 		}
 		high, low := rnd.Uint64(), rnd.Uint64()
 		w2, e2 := internet.StandardIPv6Address.AppendBits(nil, high, low)
 		h, l := uint64(0), uint64(0)
 		_, err = internet.ParseIPv6AddressValue(internet.StandardIPv6Address, string(w2), func(a, b uint64) int { h, l = a, b; return 0 })
 		if e2 != nil || err != nil || h != high || l != low {
-			t.Fatalf("%x %x: %q %v", high, low, w2, err)
+			t.Fatalf("%x %x: %+q %v", high, low, w2, err)
 		}
 		n := rnd.IntN(33)
 		masked := bits &^ (uint32(1<<(32-n)) - 1)
@@ -670,7 +674,7 @@ func TestThePartsWriteAsTheValue(t *testing.T) {
 		var gn int
 		_, err = internet.ParseIPv4NetworkValue(internet.StandardIPv4Network, string(w3), func(b uint32, k int) int { gb, gn = b, k; return 0 })
 		if e3 != nil || err != nil || gb != masked || gn != n {
-			t.Fatalf("%08x/%d: %q %v %v", masked, n, w3, e3, err)
+			t.Fatalf("%08x/%d: %+q %v %v", masked, n, w3, e3, err)
 		}
 		k := rnd.IntN(129)
 		ph, pl := high, low
@@ -693,13 +697,13 @@ func TestThePartsWriteAsTheValue(t *testing.T) {
 		var gk int
 		_, err = internet.ParseIPv6NetworkValue(internet.StandardIPv6Network, string(w4), func(a, b uint64, m int) int { gh, gl, gk = a, b, m; return 0 })
 		if e4 != nil || err != nil || gh != ph || gl != pl || gk != k {
-			t.Fatalf("%x %x/%d: %q %v %v", ph, pl, k, w4, e4, err)
+			t.Fatalf("%x %x/%d: %+q %v %v", ph, pl, k, w4, e4, err)
 		}
 		eui := rnd.Uint64()
 		w5, e5 := internet.StandardEUI64.AppendUint64(nil, eui)
 		g5, err := internet.StandardEUI64.ParseUint64(string(w5))
 		if e5 != nil || err != nil || g5 != eui {
-			t.Fatalf("%x: %q %v %v", eui, w5, e5, err)
+			t.Fatalf("%x: %+q %v %v", eui, w5, e5, err)
 		}
 		o, _ := internet.StandardEUI64.Parse(string(w5))
 		if w6, err := internet.StandardEUI64.Append(nil, o); err != nil || string(w6) != string(w5) {
@@ -709,7 +713,7 @@ func TestThePartsWriteAsTheValue(t *testing.T) {
 		w7, e7 := internet.StandardEUI.AppendUint64(nil, short)
 		g7, err := internet.ParseEUIValue(internet.StandardEUI, string(w7), func(e uint64) uint64 { return e })
 		if e7 != nil || err != nil || g7 != short {
-			t.Fatalf("%x: %q %v %v", short, w7, e7, err)
+			t.Fatalf("%x: %+q %v %v", short, w7, e7, err)
 		}
 	}
 }
@@ -719,4 +723,319 @@ func must[F any](f *F, err error) *F {
 		panic(err)
 	}
 	return f
+}
+
+type nameRead struct{ *calls }
+
+func (r nameRead) Syntax(text string, from, to int, _ *internet.HostNameFormat, reason internet.Reason, i int) error {
+	return r.add("read Syntax %+q %d %d %s %d", text, from, to, reason, i)
+}
+
+func (r nameRead) Constraint(text string, from, to int, _ *internet.HostNameFormat, c internet.Constraint) error {
+	return r.add("read Constraint %+q %d %d %s", text, from, to, c)
+}
+
+type nameWrite struct{ *calls }
+
+func (w nameWrite) Syntax(text string, _ *internet.HostNameFormat, reason internet.Reason, i int) error {
+	return w.add("write Syntax %+q %s %d", text, reason, i)
+}
+
+func (w nameWrite) Constraint(text string, _ *internet.HostNameFormat, c internet.Constraint) error {
+	return w.add("write Constraint %+q %s", text, c)
+}
+
+type hostRead struct{ *calls }
+
+func (r hostRead) Syntax(text string, from, to int, _ *internet.HostFormat, reason internet.Reason, i int) error {
+	return r.add("read Syntax %+q %d %d %s %d", text, from, to, reason, i)
+}
+
+type hostWrite struct{ *calls }
+
+func (w hostWrite) Syntax(text string, _ *internet.HostFormat, reason internet.Reason, i int) error {
+	return w.add("write Syntax %+q %s %d", text, reason, i)
+}
+
+type portRead struct{ *calls }
+
+func (r portRead) Syntax(text string, from, to int, _ *internet.HostPortFormat, reason internet.Reason, i int) error {
+	return r.add("read Syntax %+q %d %d %s %d", text, from, to, reason, i)
+}
+
+func (r portRead) Constraint(text string, from, to int, _ *internet.HostPortFormat, c internet.Constraint) error {
+	return r.add("read Constraint %+q %d %d %s", text, from, to, c)
+}
+
+func (r portRead) Bound(text string, from, to int, _ *internet.HostPortFormat, c internet.Constraint, port, bound int) error {
+	return r.add("read Bound %+q %d %d %s %d %d", text, from, to, c, port, bound)
+}
+
+type portWrite struct{ *calls }
+
+func (w portWrite) Syntax(text string, _ *internet.HostPortFormat, reason internet.Reason, i int) error {
+	return w.add("write Syntax %+q %s %d", text, reason, i)
+}
+
+func (w portWrite) Constraint(text string, _ *internet.HostPortFormat, c internet.Constraint) error {
+	return w.add("write Constraint %+q %s", text, c)
+}
+
+func (w portWrite) Bound(text string, _ *internet.HostPortFormat, c internet.Constraint, port, bound int) error {
+	return w.add("write Bound %+q %s %d %d", text, c, port, bound)
+}
+
+func (w portWrite) Unwritable(_ *internet.HostPortFormat, reason internet.TextReason) error {
+	return w.add("write Unwritable %s", reason)
+}
+
+type boxRead struct{ *calls }
+
+func (r boxRead) Syntax(text string, from, to int, _ *internet.MailboxFormat, reason internet.Reason, i int) error {
+	return r.add("read Syntax %+q %d %d %s %d", text, from, to, reason, i)
+}
+
+func (r boxRead) Length(text string, from, to int, _ *internet.MailboxFormat, c internet.Constraint, count, bound int64) error {
+	return r.add("read Length %+q %d %d %s %d %d", text, from, to, c, count, bound)
+}
+
+type boxWrite struct{ *calls }
+
+func (w boxWrite) Syntax(text string, _ *internet.MailboxFormat, reason internet.Reason, i int) error {
+	return w.add("write Syntax %+q %s %d", text, reason, i)
+}
+
+func (w boxWrite) Length(_ *internet.MailboxFormat, c internet.Constraint, count, bound int64) error {
+	return w.add("write Length %s %d %d", c, count, bound)
+}
+
+// hostsRecorded are formats of hosts and mailboxes made with a recording refusal each way.
+type hostsRecorded struct {
+	c    *calls
+	name *internet.HostNameFormat
+	host *internet.HostFormat
+	port *internet.HostPortFormat
+	box  *internet.MailboxFormat
+}
+
+func recordedHosts(t *testing.T) hostsRecorded {
+	t.Helper()
+	c := &calls{}
+	no := false
+	return hostsRecorded{c: c,
+		name: must(internet.NewHostNameFormat(internet.HostNameOptions{AllowIDN: &no, ReadRefusal: nameRead{c},
+			WriteRefusal: nameWrite{c}})),
+		host: must(internet.NewHostFormat(internet.HostOptions{ReadRefusal: hostRead{c}, WriteRefusal: hostWrite{c}})),
+		port: must(internet.NewHostPortFormat(internet.HostPortOptions{AllowIDN: &no, AllowNoPort: &no,
+			MinPort: new(80), MaxPort: new(8080), ReadRefusal: portRead{c}, WriteRefusal: portWrite{c}})),
+		box: must(internet.NewMailboxFormat(internet.MailboxOptions{AllowDotAtomDomain: true, MinLength: new(int64(4)),
+			MaxLength: new(int64(8)), ReadRefusal: boxRead{c}, WriteRefusal: boxWrite{c}})),
+	}
+}
+
+// A caller's refusal of a host or a mailbox is handed what the shape says, as of an address.
+func TestACallersRefusalOfAHostIsHandedWhatItSays(t *testing.T) {
+	r := recordedHosts(t)
+	err2 := func(_ any, err error) error { return err }
+	idn, _ := internet.StandardHostName.Parse("b\u00fccher.example")
+	idnPort, _ := internet.StandardHostPort.Parse("b\u00fccher.example:80")
+	wide, _ := internet.NewMailboxFormat(internet.MailboxOptions{AllowDotAtomDomain: true, AllowInternationalized: true})
+	long, _ := wide.Parse("\U0001F600@\U0001F600.\U0001F600\U0001F600\U0001F600\U0001F600\U0001F600")
+	for _, tc := range []struct {
+		name string
+		call func() error
+		want string
+	}{
+		{"name Parse", func() error { return err2(r.name.Parse("a..b")) }, `read Syntax "a..b" 0 4 EMPTY_LABEL 2`},
+		{"name ParseRange", func() error { return err2(r.name.ParseRange("x\u00e9a_b", 3, 6)) }, `read Syntax "x\u00e9a_b" 3 6 LABEL_CHARACTER 4`},
+		{"name ParseBytes", func() error { return err2(r.name.ParseBytes([]byte("xb\u00fccher.de"), 1, 11)) },
+			`read Constraint "xb\u00fccher.de" 1 11 ALLOW_IDN`},
+		{"name value", func() error {
+			return err2(internet.ParseHostNameValueRange(r.name, "xxn--bcher-kva.de", 1, 17, func(string, bool) int { return 0 }))
+		}, `read Constraint "xxn--bcher-kva.de" 1 17 ALLOW_IDN`},
+		{"name Append", func() error { return err2(r.name.Append(nil, idn)) }, `write Constraint "b\u00fccher.example" ALLOW_IDN`},
+		{"name Append of zero", func() error { return err2(r.name.Append(nil, internet.HostName{})) }, `write Syntax "" EMPTY 0`},
+		{"name AppendString", func() error { return err2(r.name.AppendString(nil, "a-")) }, `write Syntax "a-" LABEL_HYPHEN 1`},
+		{"host Parse", func() error { return err2(r.host.ParseRange("x1.2.3.4.5", 1, 10)) }, `read Syntax "x1.2.3.4.5" 1 10 NOT_IPV4 8`},
+		{"host Append of zero", func() error { return err2(r.host.Append(nil, internet.Host{})) }, `write Syntax "" EMPTY 0`},
+		{"host AppendString", func() error { return err2(r.host.AppendString(nil, "[::1")) }, `write Syntax "[::1" NOT_IPV6 4`},
+		{"port Parse", func() error { return err2(r.port.Parse("a:99999")) }, `read Syntax "a:99999" 0 7 PORT_RANGE 2`},
+		{"port no port", func() error { return err2(r.port.ParseRange("xa", 1, 2)) }, `read Constraint "xa" 1 2 ALLOW_NO_PORT`},
+		{"port MinPort", func() error { return err2(r.port.ParseBytes([]byte("a:79"), 0, 4)) }, `read Bound "a:79" 0 4 MIN_PORT 79 80`},
+		{"port MaxPort", func() error { return err2(r.port.Parse("[::1]:8081")) }, `read Bound "[::1]:8081" 0 10 MAX_PORT 8081 8080`},
+		{"port IDN", func() error { return err2(r.port.Parse("b\u00fccher.example:80")) }, `read Constraint "b\u00fccher.example:80" 0 18 ALLOW_IDN`},
+		{"port Append", func() error { return err2(r.port.Append(nil, idnPort)) }, `write Constraint "b\u00fccher.example:80" ALLOW_IDN`},
+		{"port AppendIPv6Bits", func() error { return err2(r.port.AppendIPv6Bits(nil, 0, 1, 9000)) }, `write Bound "[::1]:9000" MAX_PORT 9000 8080`},
+		{"port AppendIPv4Bits, none", func() error { return err2(r.port.AppendIPv4Bits(nil, 0x7f000001, -1)) },
+			`write Constraint "127.0.0.1" ALLOW_NO_PORT`},
+		{"port AppendIPv4Bits, past", func() error { return err2(r.port.AppendIPv4Bits(nil, 0, 65536)) }, `write Unwritable PORT`},
+		{"port Append of zero", func() error { return err2(r.port.Append(nil, internet.HostPort{})) }, `write Syntax "" HOST 0`},
+		{"mailbox Parse", func() error { return err2(r.box.Parse("a@b")) }, `read Length "a@b" 0 3 MIN_LENGTH 3 4`},
+		{"mailbox ParseRange", func() error { return err2(r.box.ParseRange("x\U0001F600@b.cdefgh", 1, 13)) },
+			`read Length "x\U0001f600@b.cdefgh" 1 13 MAX_LENGTH 9 8`},
+		{"mailbox syntax", func() error { return err2(r.box.ParseBytes([]byte("xa.@bc"), 1, 6)) }, `read Syntax "xa.@bc" 1 6 EMPTY_ATOM 3`},
+		{"mailbox Append", func() error { return err2(r.box.Append(nil, long)) }, `write Length MAX_LENGTH 9 8`},
+		{"mailbox AppendString", func() error { return err2(r.box.AppendString(nil, "a@b@c")) }, `write Syntax "a@b@c" SECOND_AT 3`},
+	} {
+		r.c.got = nil
+		if err := tc.call(); err != errOwn || len(r.c.got) != 1 || r.c.got[0] != tc.want {
+			t.Errorf("%s: %v, handed %q, want %q", tc.name, err, r.c.got, tc.want)
+		}
+	}
+}
+
+// The quiet reads and the checks of a host or a mailbox call no refusal.
+func TestTheQuietReadsOfAHostCallNoRefusal(t *testing.T) {
+	r := recordedHosts(t)
+	for _, text := range []string{"", "a..b", "b\u00fccher.example", "a:79", "a", "[::1]:9000", "a@b", "a@b.cdefghijk",
+		"\xff", "x:99999"} {
+		b, n := []byte(text), len(text)
+		r.name.TryParse(text)
+		r.name.TryParseBytes(b, 0, n)
+		r.name.TryParseStringRange(text, 0, n)
+		r.name.ValidBytes(b, 0, n)
+		r.name.WritableString(text)
+		internet.TryParseHostNameValue(r.name, text, func(string, bool) int { return 0 })
+		r.host.TryParseRange(text, 0, n)
+		r.host.Valid(text)
+		internet.TryParseHostValueBytes(r.host, b, 0, n, func(string, bool) int { return 0 },
+			func(uint32) int { return 0 }, func(uint64, uint64) int { return 0 })
+		r.port.TryParse(text)
+		r.port.TryParseStringBytes(b, 0, n)
+		r.port.ValidRange(text, 0, n)
+		internet.TryParseHostPortValue(r.port, text, func(string, bool, int) int { return 0 },
+			func(uint32, int) int { return 0 }, func(uint64, uint64, int) int { return 0 })
+		r.box.TryParse(text)
+		r.box.TryParseBytes(b, 0, n)
+		r.box.Valid(text)
+		r.box.WritableString(text)
+		internet.TryParseMailboxValueRange(r.box, text, 0, n, func(string, int) int { return 0 })
+	}
+	idn, _ := internet.StandardHostName.Parse("b\u00fccher.example")
+	r.name.Writable(idn)
+	r.name.Writable(internet.HostName{})
+	r.host.Writable(internet.Host{})
+	r.port.Writable(internet.HostPort{})
+	r.port.WritableIPv4Bits(0, 70000)
+	r.port.WritableIPv6Bits(0, 0, -1)
+	r.box.Writable(internet.Mailbox{})
+	if _, err := r.port.Parse("[::1]:80"); err != nil {
+		t.Fatal(err)
+	}
+	if len(r.c.got) != 0 {
+		t.Errorf("a refusal was called: %q", r.c.got)
+	}
+}
+
+// The write rule of a host name, a host, a host and port and a mailbox: what a format writes it
+// reads back as the same value, and a value its read would refuse in its text the write refuses
+// alike.
+func TestTheWriteRuleOfAHost(t *testing.T) {
+	rnd := rand.New(rand.NewPCG(1123, 5890))
+	no := false
+	names := []*internet.HostNameFormat{internet.StandardHostName,
+		must(internet.NewHostNameFormat(internet.HostNameOptions{AllowIDN: &no}))}
+	ports := []*internet.HostPortFormat{internet.StandardHostPort,
+		must(internet.NewHostPortFormat(internet.HostPortOptions{AllowIDN: &no, AllowNoPort: &no, MinPort: new(100),
+			MaxPort: new(30000)}))}
+	boxes := []*internet.MailboxFormat{internet.StandardMailbox,
+		must(internet.NewMailboxFormat(internet.MailboxOptions{AllowInternationalized: true})),
+		must(internet.NewMailboxFormat(internet.MailboxOptions{AllowDotAtomDomain: true, MinLength: new(int64(5)),
+			MaxLength: new(int64(12))}))}
+	wide := must(internet.NewMailboxFormat(internet.MailboxOptions{AllowDotAtomDomain: true, AllowInternationalized: true,
+		MaxLength: new(int64(8192))}))
+	labels := []string{"a", "b9", "xn--bcher-kva", "b\u00fccher", "ex-ample", "\u05d0", "1", "\u0645\u0644"}
+	someName := func() string {
+		parts := make([]string, 1+rnd.IntN(3))
+		for i := range parts {
+			parts[i] = labels[rnd.IntN(len(labels))]
+		}
+		return strings.Join(parts, ".")
+	}
+	written, refused := 0, 0
+	same := func(what string, v any, out []byte, err error, writable bool, back func(string) (any, error)) {
+		if err != nil {
+			refused++
+			if writable {
+				t.Fatalf("%s %v: refused, and writable", what, v)
+			}
+			if len(out) != 0 {
+				t.Fatalf("%s %v: a refused write wrote %q", what, v, out)
+			}
+			return
+		}
+		written++
+		if !writable {
+			t.Fatalf("%s %v: written, and not writable", what, v)
+		}
+		got, rerr := back(string(out))
+		if rerr != nil || fmt.Sprint(got) != fmt.Sprint(v) {
+			t.Fatalf("%s %v: written %q, read back %v, %v", what, v, out, got, rerr)
+		}
+	}
+	for range 3000 {
+		n, err := internet.StandardHostName.Parse(someName())
+		if err != nil {
+			continue
+		}
+		for _, f := range names {
+			out, err := f.Append(nil, n)
+			same("name", n, out, err, f.Writable(n), func(s string) (any, error) { return f.Parse(s) })
+			if err != nil {
+				if _, rerr := f.Parse(n.Unicode()); fmt.Sprint(rerr) != fmt.Sprint(err) {
+					t.Fatalf("%v: the write refuses with %v, the read with %v", n, err, rerr)
+				}
+			}
+		}
+		h, _ := internet.HostOfName(n)
+		if rnd.IntN(2) == 0 {
+			h, _ = internet.HostOfAddr(addrOf6(rnd.Uint64(), rnd.Uint64()))
+		}
+		out, err := internet.StandardHost.Append(nil, h)
+		same("host", h, out, err, internet.StandardHost.Writable(h),
+			func(s string) (any, error) { return internet.StandardHost.Parse(s) })
+		hp, _ := internet.NewHostPort(h, uint16(rnd.IntN(40000)))
+		if rnd.IntN(3) == 0 {
+			hp, _ = internet.NewHostNoPort(h)
+		}
+		for _, f := range ports {
+			out, err := f.Append(nil, hp)
+			same("host and port", hp, out, err, f.Writable(hp), func(s string) (any, error) { return f.Parse(s) })
+			if err != nil {
+				if _, rerr := f.Parse(hp.String()); fmt.Sprint(rerr) != fmt.Sprint(err) {
+					t.Fatalf("%v: the write refuses with %v, the read with %v", hp, err, rerr)
+				}
+			}
+			port := rnd.IntN(70000) - 2
+			bits := rnd.Uint32()
+			out, err = f.AppendIPv4Bits(nil, bits, port)
+			if (err == nil) != f.WritableIPv4Bits(bits, port) {
+				t.Fatalf("%08x:%d: AppendIPv4Bits %v and WritableIPv4Bits disagree", bits, port, err)
+			}
+			if err == nil {
+				if _, rerr := f.Parse(string(out)); rerr != nil {
+					t.Fatalf("%q: %v", out, rerr)
+				}
+			}
+		}
+		local := []string{"a", "\u00e9", "a.b", "a..b", "x"}[rnd.IntN(5)]
+		box := local + "@" + n.Unicode()
+		if rnd.IntN(4) == 0 {
+			box = local + "@" + n.ASCII()
+		}
+		m, err := wide.Parse(box)
+		if err != nil {
+			continue
+		}
+		for _, f := range boxes {
+			out, err := f.Append(nil, m)
+			same("mailbox", m, out, err, f.Writable(m), func(s string) (any, error) { return f.Parse(s) })
+			if _, rerr := f.Parse(m.String()); fmt.Sprint(rerr) != fmt.Sprint(err) {
+				t.Fatalf("%v: the write refuses with %v, the read with %v", m, err, rerr)
+			}
+		}
+	}
+	if written < 3000 || refused < 3000 {
+		t.Errorf("%d written and %d refused: the values ask too little", written, refused)
+	}
 }

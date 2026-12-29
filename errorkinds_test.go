@@ -22,12 +22,12 @@ func TestRefusalsAreParserErrorsAndHaveBounds(t *testing.T) {
 		t.Errorf("a network refusal is no NetworkParserError: %v", err)
 	}
 	var h internet.HostParserError
-	_, err = internet.ParseHostName("a..b")
+	_, err = internet.StandardHostName.Parse("a..b")
 	if !errors.As(err, &h) {
 		t.Errorf("a host refusal is no HostParserError: %v", err)
 	}
 	var hp internet.HostPortParserError
-	_, err = internet.ParseHostPort("a:99999")
+	_, err = internet.StandardHostPort.Parse("a:99999")
 	if !errors.As(err, &hp) {
 		t.Errorf("a host and port refusal is no HostPortParserError: %v", err)
 	}
@@ -37,7 +37,7 @@ func TestRefusalsAreParserErrorsAndHaveBounds(t *testing.T) {
 		t.Errorf("a reference refusal is no IRIParserError: %v", err)
 	}
 	var m internet.MailboxParserError
-	_, err = internet.ParseMailbox("nobody")
+	_, err = internet.StandardMailbox.Parse("nobody")
 	if !errors.As(err, &m) {
 		t.Errorf("a mailbox refusal is no MailboxParserError: %v", err)
 	}

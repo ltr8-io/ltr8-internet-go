@@ -11,32 +11,38 @@ func init() {
 		syntax:     reflect.TypeOf((*internet.MailboxSyntaxError)(nil)),
 		constraint: reflect.TypeOf((*internet.MailboxConstraintError)(nil)),
 		readers: func(c suiteCase) ([]reader, bool, error) {
-			if len(c.options) == 0 {
-				p, _ := internet.NewMailboxParser(internet.MailboxOptions{})
-				return []reader{
-					{name: "plain", read: func(s string) (any, error) { return internet.ParseMailbox(s) }, valid: internet.ValidMailbox},
-					{name: "parser", read: func(s string) (any, error) { return p.Parse(s) }, valid: p.Valid},
-				}, false, nil
-			}
 			var o internet.MailboxOptions
+			for key, dst := range map[string]*bool{"allow_dot_atom_domain": &o.AllowDotAtomDomain,
+				"allow_internationalized": &o.AllowInternationalized} {
+				b, err := optBool(c, key)
+				if err != nil {
+					return nil, false, err
+				}
+				*dst = b != nil && *b
+			}
 			var err error
-			if o.AllowDotAtomDomain, err = optBool(c, "allow_dot_atom_domain"); err != nil {
+			if o.MinLength, err = optInt64(c, "min_length"); err != nil {
 				return nil, false, err
 			}
-			if o.AllowInternationalized, err = optBool(c, "allow_internationalized"); err != nil {
+			if o.MaxLength, err = optInt64(c, "max_length"); err != nil {
 				return nil, false, err
 			}
-			if o.MinLength, err = optInt(c, "min_length"); err != nil {
-				return nil, false, err
+			parsed := len(c.options) > 0
+			f := internet.StandardMailbox
+			if parsed {
+				if f, err = internet.NewMailboxFormat(o); err != nil {
+					return nil, true, nil
+				}
 			}
-			if o.MaxLength, err = optInt(c, "max_length"); err != nil {
-				return nil, false, err
-			}
-			p, err := internet.NewMailboxParser(o)
-			if err != nil {
-				return nil, true, nil
-			}
-			return []reader{{name: "parser", parser: true, read: func(s string) (any, error) { return p.Parse(s) }, valid: p.Valid}}, false, nil
+			return valueFunctionReadsParts(formatReaders(f, parsed, func(s string) (any, error) {
+				return internet.ParseMailboxValue(f, s, func(mailbox string, at int) any {
+					m, err := f.Parse(mailbox)
+					if err != nil || len(m.LocalPart()) != at {
+						return errParts
+					}
+					return m
+				})
+			})), false, nil
 		},
 		shape: func(v any) any {
 			m := v.(internet.Mailbox)

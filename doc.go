@@ -11,9 +11,10 @@
 // function such as [ParseIPv4AddressValue]; it writes what it reads, and refuses to write a value
 // its read would refuse in its text. [ParseIPv4Network] reads a network with the host bits kept. An
 // EUI is a []byte of six or eight octets, or a uint64, read and written by an [EUIFormat]. A host
-// name, a host, a host and port, a mailbox, a reference and a template are values of the library's
-// own, each of which holds its own copy of its text and does not change. Their zero values are
-// described where each type is.
+// name, a host, a host and port and a mailbox are read and written by [HostNameFormat],
+// [HostFormat], [HostPortFormat] and [MailboxFormat]. A host name, a host, a host and port, a
+// mailbox, a reference and a template are values of the library's own, each of which holds its own
+// copy of its text and does not change. Their zero values are described where each type is.
 //
 // A read refuses with a typed error that carries a [Reason], the stable code that every port gives,
 // and an index, as the hub's suite states them: [*AddressSyntaxError], [*NetworkSyntaxError],
@@ -31,11 +32,11 @@
 // start.
 //
 // A reference and a URI Template are read to 8,192 code points by default, and a mailbox whose
-// domain is any dot-atom to 1,024, which a parser raises to eight times that. A length counts code
-// points, each ill-formed subpart of UTF-8 as one, and is judged before the text is parsed. A
-// host name, a host and port, an address, a network and an EUI are bounded by their standards, and
-// so is a mailbox's local part, in octets; Punycode by itself is held to 256 code points with no
-// option.
+// domain is any dot-atom to 1,024, which a parser or a format raises to eight times that. A length
+// counts code points, each ill-formed subpart of UTF-8 as one, and is judged before the text is
+// parsed. A host name, a host and port, an address, a network and an EUI are bounded by their
+// standards, and so is a mailbox's local part, in octets; Punycode by itself is held to 256 code
+// points with no option.
 //
 // A host name is judged by IDNA2008's rules, with RFC 5892's properties calculated from the tables
 // of the Go's own unicode package and the answers of ltr8-unicode-identifier-go, so that the
