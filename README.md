@@ -38,7 +38,7 @@ out, err := t.ExpandMap(map[string]internet.Value{"id": internet.StringValue("a 
 ```
 
 Each read has a `Valid` form that allocates nothing for an address, a network, an EUI, an ASCII
-host name and a template.
+host name, a mailbox, a reference and a template.
 
 ### Formats
 
@@ -101,6 +101,23 @@ An address is a `net/netip.Addr` and a network a `net/netip.Prefix`, the host's 
 a `[]byte` of six or eight octets, or a `uint64`. A host name, a host, a host and port, a mailbox, a
 reference and a template are types of the package, since the standard library has none that holds
 them exactly.
+
+### What allocates
+
+A check, `Valid` or `Writable`, and a quiet read, `TryParse`, of a text refused allocate nothing. A
+refused read or write allocates its error alone, and a write that succeeds nothing beyond growing
+`dst`. A read answers an address, a network and an EUI's `uint64` with no allocation, and an EUI's
+`[]byte` with one. These part from that, and `TestTheReadmesAllocationFigures` holds each:
+
+- A host name's read makes its two forms: `Parse` of `www.example.com` allocates 5 times, and of
+  `bücher.example` 18.
+- A host name with a U-label or an A-label is normalized, through ltr8-unicode-identifier, for any
+  read or check, of a text read or refused: `Valid` of `bücher.example` allocates 13 times, and of
+  `xn--bcher-kva.example` 12. The reads and checks of a host and of a host and port with such a name
+  allocate alike, and so do `WritableString` and `AppendString`. A reference with such a host is not
+  normalized, and its `Valid` allocates nothing.
+- A mailbox, a reference and a template copy the text they hold, once, so that they keep none of
+  the caller's string.
 
 ### Errors
 
@@ -267,6 +284,20 @@ The other reads, measured at their greatest length (`TestCostReport`):
 | a template of 65,536 code points of a four-octet literal (262,144 octets) | 2.6 ms | as above |
 | a dot-atom mailbox of 8,192 code points (`AllowDotAtomDomain`) | 1.3 to 2.9 ms | as above |
 | Punycode of 256 code points | 3 microseconds a read | 6 times |
+
+**The count of a refused length.** A refusal of a length holds the text's count of code points, so
+a format's read counts the whole text once it has refused it. Its quiet read and its check count
+nothing past the bound. A reference of a megabyte past `MaxLength`, by `LTR8_COST=1 go test -run
+TestCountReport -v`:
+
+| A text of 1 MB refused | Code points | `Parse`, which counts | `Valid` |
+|---|---|---|---|
+| ASCII | 1,048,576 | 1.0 ms | 123 ns |
+| characters of two to four octets, U+00E9, U+4E2D and U+1F600 | 349,530 | 3.4 ms | 123 ns |
+| ill-formed octets, each `FF` | 1,048,576 | 18.8 ms | 113 ns |
+
+Each `Parse` allocates once, for the error, and each `Valid` nothing. The times were taken once,
+under a load average of about 54.
 
 The writer of an expansion is not limited: one 2 MB value of a two-octet character expands to 6 MB
 in 9 ms and allocates about 19 times the value.

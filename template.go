@@ -353,7 +353,7 @@ func refuseURITemplateRead[T text](f *URITemplateFormat, text T, from, to int, j
 	case kindLength:
 		count := codePoints(text[from:to])
 		if f.read == nil {
-			return &URITemplateConstraintError{j.constraint, f.bound(j.constraint), count}
+			return &URITemplateConstraintError{j.constraint, count, f.bound(j.constraint)}
 		}
 		return answered(f.read.Length(handed(text, to), from, to, f, j.constraint, count, f.bound(j.constraint)),
 			"URITemplateReadRefusal", "Length")

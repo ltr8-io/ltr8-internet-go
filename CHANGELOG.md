@@ -69,15 +69,16 @@ every port; its patch is this port's own.
   `IRIOptions` and `URITemplateOptions` are the formats' options now: their `MinLength` and
   `MaxLength` are `*int64`, `IRIOptions` has `Grammar`, and each has the refusals.
   `AllowRelative`, `AllowFragment` and `MaxLevel` are as they were.
-- **A reference's and a template's refusal of a length holds the count.**
-  `IRIConstraintError.Bound` and `URITemplateConstraintError.Bound` are `int64`, and `Count`, new
-  in each, is the text's length in code points, -1 where the constraint is no length. A format's
+- **A reference's and a template's refusal of a length holds the count.** `IRIConstraintError.Bound`
+  and `URITemplateConstraintError.Bound` are `int64`, and `Count`, new in each and declared before
+  `Bound`, is the text's length in code points, -1 where the constraint is no length. A format's
   refusal of a length counts the text whole once it is refused; `UnmarshalText` reads as the
   standard format does.
-- **A mailbox's refusal of a length holds the count.** `MailboxConstraintError.Bound` is an
-  `int64`, and `Count`, new, is the text's length in code points, -1 where the constraint is no
-  length. The message is as it was. A format's refusal counts the text whole, once it is refused;
-  its quiet read and its check read no further than before.
+- **A mailbox's refusal of a length holds the count.** `MailboxConstraintError.Bound` is an `int64`,
+  and `Count`, new, is the text's length in code points, -1 where the constraint is no length. Its
+  fields are `Constraint`, `Count` and `Bound`, in that order, so a composite literal of 1.0.0's two
+  fields does not compile. The message is as it was. A format's refusal counts the text whole, once
+  it is refused; its quiet read and its check read no further than before.
 
 ## 1.0.0 - 2026-12-17
 

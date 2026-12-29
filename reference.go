@@ -591,7 +591,7 @@ func refuseIRIRead[T text](f *IRIFormat, text T, from, to int, j judged) error {
 	case kindLength:
 		count := codePoints(text[from:to])
 		if f.read == nil {
-			return &IRIConstraintError{j.constraint, f.bound(j.constraint), count}
+			return &IRIConstraintError{j.constraint, count, f.bound(j.constraint)}
 		}
 		return answered(f.read.Length(handed(text, to), from, to, f, j.constraint, count, f.bound(j.constraint)),
 			"IRIReadRefusal", "Length")

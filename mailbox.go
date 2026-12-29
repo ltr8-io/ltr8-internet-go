@@ -272,7 +272,7 @@ func refuseMailboxRead[T text](f *MailboxFormat, text T, from, to int, j judged)
 	if j.kind == kindLength {
 		count := codePoints(text[from:to])
 		if f.read == nil {
-			return &MailboxConstraintError{j.constraint, f.bound(j.constraint), count}
+			return &MailboxConstraintError{j.constraint, count, f.bound(j.constraint)}
 		}
 		return answered(f.read.Length(handed(text, to), from, to, f, j.constraint, count, f.bound(j.constraint)),
 			"MailboxReadRefusal", "Length")

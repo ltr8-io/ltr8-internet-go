@@ -340,15 +340,15 @@ func (e *HostNameConstraintError) Error() string {
 type IRIConstraintError struct {
 	Constraint Constraint
 
-	// Bound is the MinLength or the MaxLength that the text was held to, in code points, and -1 for
-	// every other constraint. It is the option's figure and nothing of the text. A caller that
-	// builds the error sets Bound, since Go's zero value is 0, and -1 means none.
-	Bound int64
-
 	// Count is the text's length in code points, each ill-formed subpart of UTF-8 as one, where
 	// the text was refused for its length, and -1 for every other constraint: of a write, the text
 	// it would have written. It is a figure and nothing of the text.
 	Count int64
+
+	// Bound is the MinLength or the MaxLength that the text was held to, in code points, and -1 for
+	// every other constraint. It is the option's figure and nothing of the text. A caller that
+	// builds the error sets Bound, since Go's zero value is 0, and -1 means none.
+	Bound int64
 }
 
 // Error names the constraint, and for a length the figure in code points.
@@ -361,15 +361,15 @@ func (e *IRIConstraintError) Error() string {
 type MailboxConstraintError struct {
 	Constraint Constraint
 
-	// Bound is the MinLength or the MaxLength that the text was held to, in code points, and -1 for
-	// every other constraint. It is the option's figure and nothing of the text. A caller that
-	// builds the error sets Bound, since Go's zero value is 0, and -1 means none.
-	Bound int64
-
 	// Count is the text's length in code points, each ill-formed subpart of UTF-8 as one, where
 	// the text was refused for its length, and -1 for every other constraint: of a write, the text
 	// it would have written. It is a figure and nothing of the text.
 	Count int64
+
+	// Bound is the MinLength or the MaxLength that the text was held to, in code points, and -1 for
+	// every other constraint. It is the option's figure and nothing of the text. A caller that
+	// builds the error sets Bound, since Go's zero value is 0, and -1 means none.
+	Bound int64
 }
 
 // Error names the constraint, and for a length the figure in code points.
@@ -381,15 +381,15 @@ func (e *MailboxConstraintError) Error() string {
 type URITemplateConstraintError struct {
 	Constraint Constraint
 
-	// Bound is the MinLength or the MaxLength that the text was held to, in code points, and -1 for
-	// every other constraint. It is the option's figure and nothing of the text. A caller that
-	// builds the error sets Bound, since Go's zero value is 0, and -1 means none.
-	Bound int64
-
 	// Count is the text's length in code points, each ill-formed subpart of UTF-8 as one, where
 	// the text was refused for its length, and -1 for every other constraint: of a write, the text
 	// it would have written. It is a figure and nothing of the text.
 	Count int64
+
+	// Bound is the MinLength or the MaxLength that the text was held to, in code points, and -1 for
+	// every other constraint. It is the option's figure and nothing of the text. A caller that
+	// builds the error sets Bound, since Go's zero value is 0, and -1 means none.
+	Bound int64
 }
 
 // Error names the constraint, and for a length the figure in code points.
