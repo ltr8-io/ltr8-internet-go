@@ -49,6 +49,12 @@ every port; its patch is this port's own.
   `AllowInternationalized` are `bool`, false where unset as they were, and its `MinLength` and
   `MaxLength` `*int64`. `HostOptions` is new. `UnmarshalText` of each value reads as its standard
   format does, which is as the function it named did.
+- **A mailbox format's write refuses what its read refuses.** `MailboxParser.Violation` judged a
+  mailbox's length alone, and that only under `AllowDotAtomDomain`, so it admitted a mailbox read
+  under wider options than the parser's. A format's `Append` and `Writable` judge the mailbox's text
+  as its read would: a mailbox read under `AllowInternationalized` or `AllowDotAtomDomain` is
+  refused by a format without them, with the syntax refusal its read gives (`CHARACTER`, `DOMAIN`,
+  `DOMAIN_TOO_LONG`, `LOCAL_PART_TOO_LONG`).
 - **A mailbox's refusal of a length holds the count.** `MailboxConstraintError.Bound` is an
   `int64`, and `Count`, new, is the text's length in code points, -1 where the constraint is no
   length. The message is as it was. A format's refusal counts the text whole, once it is refused;

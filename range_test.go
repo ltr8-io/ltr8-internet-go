@@ -47,6 +47,10 @@ func rangeFormats() []struct {
 		{"IPv6 network", internet.StandardIPv6Network, "2001:db8::/32"},
 		{"EUI", internet.StandardEUI, "00-11-22-33-44-55"},
 		{"EUI-64", internet.StandardEUI64, "00-11-22-33-44-55-66-77"},
+		{"host name", internet.StandardHostName, "example.com"},
+		{"host", internet.StandardHost, "[2001:db8::1]"},
+		{"host and port", internet.StandardHostPort, "example.com:80"},
+		{"mailbox", internet.StandardMailbox, "a@example.com"},
 	}
 }
 
@@ -87,9 +91,9 @@ func TestARangePastTheLengthPanics(t *testing.T) {
 			}
 		}
 	}
-	// Five formats of fifteen reads and an EUI's twenty: ten of a range and ten of octets each,
-	// and the EUI's ParseUint64 forms four more.
-	if want := 4*10 + 2*14; asked != want {
+	// Eight formats of fifteen reads and an EUI's twenty: ten of a range and of octets each, and
+	// the EUI's ParseUint64 forms four more.
+	if want := 8*10 + 2*14; asked != want {
 		t.Errorf("%d ranged reads asked, want %d", asked, want)
 	}
 }
@@ -131,6 +135,34 @@ func TestARangePastTheLengthPanicsInAValueRead(t *testing.T) {
 		{"TryParseEUIValueBytes", func() {
 			internet.TryParseEUIValueBytes(internet.StandardEUI, b, 0, 8, func(uint64) int { return 0 })
 		}},
+		{"ParseHostNameValueBytes", func() {
+			internet.ParseHostNameValueBytes(internet.StandardHostName, b, 0, 8, func(string, bool) int { return 0 })
+		}},
+		{"TryParseHostNameValueBytes", func() {
+			internet.TryParseHostNameValueBytes(internet.StandardHostName, b, 0, 8, func(string, bool) int { return 0 })
+		}},
+		{"ParseHostValueBytes", func() {
+			internet.ParseHostValueBytes(internet.StandardHost, b, 0, 8, func(string, bool) int { return 0 },
+				func(uint32) int { return 0 }, func(uint64, uint64) int { return 0 })
+		}},
+		{"TryParseHostValueBytes", func() {
+			internet.TryParseHostValueBytes(internet.StandardHost, b, 0, 8, func(string, bool) int { return 0 },
+				func(uint32) int { return 0 }, func(uint64, uint64) int { return 0 })
+		}},
+		{"ParseHostPortValueBytes", func() {
+			internet.ParseHostPortValueBytes(internet.StandardHostPort, b, 0, 8, func(string, bool, int) int { return 0 },
+				func(uint32, int) int { return 0 }, func(uint64, uint64, int) int { return 0 })
+		}},
+		{"TryParseHostPortValueBytes", func() {
+			internet.TryParseHostPortValueBytes(internet.StandardHostPort, b, 0, 8, func(string, bool, int) int { return 0 },
+				func(uint32, int) int { return 0 }, func(uint64, uint64, int) int { return 0 })
+		}},
+		{"ParseMailboxValueBytes", func() {
+			internet.ParseMailboxValueBytes(internet.StandardMailbox, b, 0, 8, func(string, int) int { return 0 })
+		}},
+		{"TryParseMailboxValueBytes", func() {
+			internet.TryParseMailboxValueBytes(internet.StandardMailbox, b, 0, 8, func(string, int) int { return 0 })
+		}},
 	} {
 		if got := rangePanic(tc.call); got != "internet: the range [0, 8) is out of a text of length 3" {
 			t.Errorf("%s(b[:3], 0, 8): %s", tc.name, got)
@@ -159,6 +191,27 @@ func TestARefusalOfOctetsIsHandedTheTextToTheRangesEnd(t *testing.T) {
 			t.Errorf("%s: %v, handed %q, want %q", tc.name, err, r.c.got, tc.want)
 		}
 		if strings.Contains(strings.Join(r.c.got, ""), "secret") {
+			t.Errorf("%s: handed octets past the range", tc.name)
+		}
+	}
+	h := recordedHosts(t)
+	for _, tc := range []struct {
+		name string
+		call func() error
+		want string
+	}{
+		{"host name", func() error { return err2(h.name.ParseBytes([]byte("xa..b secret"), 1, 5)) }, `read Syntax "xa..b" 1 5 EMPTY_LABEL 3`},
+		{"host", func() error { return err2(h.host.ParseStringBytes([]byte("[::1 secret"), 0, 4)) }, `read Syntax "[::1" 0 4 NOT_IPV6 4`},
+		{"host and port", func() error { return err2(h.port.ParseBytes([]byte("a:79 secret"), 0, 4)) }, `read Bound "a:79" 0 4 MIN_PORT 79 80`},
+		{"mailbox", func() error {
+			return err2(internet.ParseMailboxValueBytes(h.box, []byte("a@b secret"), 0, 3, func(string, int) int { return 0 }))
+		}, `read Length "a@b" 0 3 MIN_LENGTH 3 4`},
+	} {
+		h.c.got = nil
+		if err := tc.call(); err != errOwn || len(h.c.got) != 1 || h.c.got[0] != tc.want {
+			t.Errorf("%s: %v, handed %q, want %q", tc.name, err, h.c.got, tc.want)
+		}
+		if strings.Contains(strings.Join(h.c.got, ""), "secret") {
 			t.Errorf("%s: handed octets past the range", tc.name)
 		}
 	}
