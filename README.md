@@ -117,8 +117,11 @@ platform of 64 bits; a normalized name allocates once less on one of 32 bits:
   `bücher.example` 18.
 - A host name with a U-label or an A-label is normalized, through ltr8-unicode-identifier, for any
   read or check, of a text read or refused: `Valid` of `bücher.example` allocates 13 times, and of
-  `xn--bcher-kva.example` 12. The reads and checks of a host and of a host and port with such a name
-  allocate alike, and so do `WritableString` and `AppendString`. A reference with such a host is not
+  `xn--bcher-kva.example` 12. So is a label that holds an octet beyond ASCII and is no UTF-8, which
+  is judged as a U-label is, and refused: `Valid` of `a`, the octet FF and `b` allocates 2 times, of
+  the octet FF alone once, and `ValidBytes` of the three octets 3 times. The reads and checks of a
+  host and of a host and port with such a name allocate alike, and so do `WritableString` and
+  `AppendString`. A reference with such a host is not
   normalized, and its `Valid` allocates nothing.
 - A mailbox, a reference and a template copy the text they hold, once, so that they keep none of
   the caller's string.

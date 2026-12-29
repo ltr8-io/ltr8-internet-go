@@ -216,13 +216,14 @@ Each is easy to break silently; the test that holds it is named.
   that answers nil panics (`TestARefusalThatAnswersNilPanics`), and so does the zero format
   (`TestTheZeroFormatPanics`). A write never asks a format's `ReadRefusal`, and answers the
   library's own error where it has no `WriteRefusal` (`TestAWriteNeverAsksTheReadRefusal`,
-  `TestAWriteOfAHostNeverAsksTheReadRefusal`); a read never asks the `WriteRefusal`
-  (`TestAReadNeverAsksTheWriteRefusal`, `TestAReadOfAHostNeverAsksTheWriteRefusal`); and a nil
-  pointer of the caller's type in a refusal is called (`TestATypedNilRefusalIsTheCallers`). Options
-  that no format holds are an `*OptionError` and no format (`TestOptionsThatNoFormatHolds`), and the
-  accessors make the format again (`TestTheAccessorsMakeTheFormatAgain`). What a format writes it
-  reads back, what it would refuse of that text the write refuses alike, a refused write leaves the
-  destination as it was, and a value of no text is a `*TextError` (`TestTheWriteRule`,
+  `TestAWriteOfAHostNeverAsksTheReadRefusal`, `TestAWriteOfAReferenceNeverAsksTheReadRefusal`); a
+  read never asks the `WriteRefusal` (`TestAReadNeverAsksTheWriteRefusal`,
+  `TestAReadOfAHostNeverAsksTheWriteRefusal`, `TestAReadOfAReferenceNeverAsksTheWriteRefusal`); and
+  a nil pointer of the caller's type in a refusal is called (`TestATypedNilRefusalIsTheCallers`).
+  Options that no format holds are an `*OptionError` and no format (`TestOptionsThatNoFormatHolds`),
+  and the accessors make the format again (`TestTheAccessorsMakeTheFormatAgain`). What a format
+  writes it reads back, what it would refuse of that text the write refuses alike, a refused write
+  leaves the destination as it was, and a value of no text is a `*TextError` (`TestTheWriteRule`,
   `TestTheWriteRuleOfAHost`, `TestTheWriteRuleOfAReference`); the parts write as the value does, and
   the value function hands them (`TestThePartsWriteAsTheValue`). Every read of every format runs
   every case of its family, a range of a padded text and octets among them (`TestHub`). A caller

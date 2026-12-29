@@ -211,10 +211,12 @@ const (
 	UpperTemplateMaxLength   = UpperReferenceMaxLength
 )
 
-// URITemplateOptions are what a [URITemplateFormat] is made of. The zero URITemplateOptions are
-// the standard's reading of a template with the library's errors, which is [StandardURITemplate].
-// A nil pointer is unset. A length is an option where it is not nil, since 0 is a number that a
-// caller sets; a caller writes one as new(int64(64)).
+// URITemplateOptions are what a [URITemplateFormat] is made of. The zero URITemplateOptions are the
+// standard's reading of a template with the library's errors, which is [StandardURITemplate]. A nil
+// pointer is unset. A length is an option where it is not nil, since 0 is a number that a caller
+// sets; a caller writes one as new(int64(64)). A refusal is nil only where the field is: a nil
+// pointer of the caller's type in it is the caller's refusal, and is called, as Go calls a method
+// of a nil pointer. A write never asks the ReadRefusal, nor a read the WriteRefusal.
 type URITemplateOptions struct {
 	// MinLength admits a text of at least this many code points.
 	MinLength *int64
@@ -381,12 +383,25 @@ func (f *URITemplateFormat) Append(dst []byte, t URITemplate) ([]byte, error) {
 	return f.AppendString(dst, t.text)
 }
 
+// templateError is the library's own refusal of a write of text, made where a format has no
+// WriteRefusal. A format's ReadRefusal is never asked of a write.
+func (f *URITemplateFormat) templateError(text string, j judged) error {
+	switch j.kind {
+	case kindLength:
+		return &URITemplateConstraintError{Constraint: j.constraint, Count: codePoints(text),
+			Bound: f.bound(j.constraint)}
+	case kindBound:
+		return &URITemplateConstraintError{Constraint: j.constraint, Count: -1, Bound: -1}
+	}
+	return &URITemplateSyntaxError{j.reason, j.index}
+}
+
 // AppendString appends text as it is given, where [URITemplateFormat.ParseString] reads it, and
 // refuses it otherwise, as that read does, handing the refusal the caller's own string.
 func (f *URITemplateFormat) AppendString(dst []byte, text string) ([]byte, error) {
 	if _, j := judgeURITemplate(f, text, false); !j.ok() {
 		if f.write == nil {
-			return dst, refuseURITemplateRead(f, text, 0, len(text), j)
+			return dst, f.templateError(text, j)
 		}
 		switch j.kind {
 		case kindLength:
