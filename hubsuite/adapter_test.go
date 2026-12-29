@@ -438,9 +438,54 @@ func valueOfFormat(name string) func(fields any) (any, error) {
 			return internet.NewHostPort(host, uint16(netNum(m, "port")))
 		case "punycode":
 			return fields, nil
+		case "uri-template-expansion":
+			return expansionOf(m)
 		}
 		return fields, nil
 	}
+}
+
+// A netExpansion is the value of an expansion's case: the template, read by the standard format,
+// and its variables as the library takes them.
+type netExpansion struct {
+	template  internet.URITemplate
+	variables map[string]internet.Value
+}
+
+// expansionOf is the expansion of a case's value. A variable of a list of pairs is a map, in the
+// order of its pairs; a list of texts is a list; an empty list is either, and undefined.
+func expansionOf(m map[string]any) (any, error) {
+	text, _ := m["template"].(string)
+	t, err := internet.StandardURITemplate.Parse(text)
+	if err != nil {
+		return nil, fmt.Errorf("the template %q: %w", text, err)
+	}
+	vars := map[string]internet.Value{}
+	for name, v := range m["variables"].(map[string]any) {
+		switch x := v.(type) {
+		case string:
+			vars[name] = internet.StringValue(x)
+		case []any:
+			var items []string
+			var pairs []internet.Pair
+			for _, each := range x {
+				switch y := each.(type) {
+				case string:
+					items = append(items, y)
+				case []any:
+					pairs = append(pairs, internet.Pair{Name: y[0].(string), Value: y[1].(string)})
+				}
+			}
+			if pairs != nil {
+				vars[name] = internet.PairsValue(pairs...)
+			} else {
+				vars[name] = internet.ListValue(items...)
+			}
+		default:
+			return nil, fmt.Errorf("the variable %s is a %T, which no Value holds", name, v)
+		}
+	}
+	return netExpansion{t, vars}, nil
 }
 
 // ── the reads ───────────────────────────────────────────────────────────────────────────────
@@ -678,13 +723,16 @@ func readsOf(name string) []Read {
 	case "uri-template-expansion":
 		return nil
 	}
-	whole := name == "uri-template"
+	var forms []Form
+	if name == "uri-template" {
+		forms = []Form{FormString, FormRange}
+	}
 	reads := []Read{
-		{Name: "Parse", Kind: Raising, Whole: whole},
-		{Name: "TryParse", Kind: Quiet, Whole: whole},
-		{Name: "Valid", Kind: Whether, Whole: whole},
-		{Name: "ParseString", Kind: Raising, Answer: throughString, Expected: asGiven, Whole: whole},
-		{Name: "TryParseString", Kind: Quiet, Answer: throughString, Expected: asGiven, Whole: whole},
+		{Name: "Parse", Kind: Raising, Forms: forms},
+		{Name: "TryParse", Kind: Quiet, Forms: forms},
+		{Name: "Valid", Kind: Whether, Forms: forms},
+		{Name: "ParseString", Kind: Raising, Answer: throughString, Expected: asGiven, Forms: forms},
+		{Name: "TryParseString", Kind: Quiet, Answer: throughString, Expected: asGiven, Forms: forms},
 	}
 	value := funcName(valueFuncs[name][0][0])
 	expected := expectedOfFormat(name)
@@ -711,36 +759,36 @@ func writesOf(name string) []Write {
 	held := func(_ any, v any) ([]any, bool) { return []any{v}, v != nil }
 	switch name {
 	case "ipv4":
-		return []Write{{"Append", held, "Writable"}, {"AppendBits", func(_, v any) ([]any, bool) {
+		return []Write{{"Append", held, "Writable", nil}, {"AppendBits", func(_, v any) ([]any, bool) {
 			a, ok := v.(netip.Addr)
 			return []any{bits4(a)}, ok && a.Is4()
-		}, "WritableBits"}}
+		}, "WritableBits", nil}}
 	case "ipv6":
-		return []Write{{"Append", held, "Writable"}, {"AppendBits", func(_, v any) ([]any, bool) {
+		return []Write{{"Append", held, "Writable", nil}, {"AppendBits", func(_, v any) ([]any, bool) {
 			a, ok := v.(netip.Addr)
 			if !ok || !a.Is6() {
 				return nil, false
 			}
 			high, low := bits6(a)
 			return []any{high, low}, true
-		}, "WritableBits"}}
+		}, "WritableBits", nil}}
 	case "cidr4-network":
-		return []Write{{"Append", held, "Writable"}, {"AppendBits", func(_, v any) ([]any, bool) {
+		return []Write{{"Append", held, "Writable", nil}, {"AppendBits", func(_, v any) ([]any, bool) {
 			p, ok := v.(netip.Prefix)
 			return []any{bits4(p.Addr()), p.Bits()}, ok && p.Addr().Is4()
-		}, "WritableBits"}}
+		}, "WritableBits", nil}}
 	case "cidr6-network":
-		return []Write{{"Append", held, "Writable"}, {"AppendBits", func(_, v any) ([]any, bool) {
+		return []Write{{"Append", held, "Writable", nil}, {"AppendBits", func(_, v any) ([]any, bool) {
 			p, ok := v.(netip.Prefix)
 			if !ok || !p.Addr().Is6() {
 				return nil, false
 			}
 			high, low := bits6(p.Addr())
 			return []any{high, low, p.Bits()}, true
-		}, "WritableBits"}}
+		}, "WritableBits", nil}}
 	case "eui48", "eui64":
 		width := map[string]int{"eui48": 6, "eui64": 8}[name]
-		return []Write{{"Append", held, "Writable"}, {"AppendUint64", func(_, v any) ([]any, bool) {
+		return []Write{{"Append", held, "Writable", nil}, {"AppendUint64", func(_, v any) ([]any, bool) {
 			b, ok := v.([]byte)
 			if !ok || len(b) != width {
 				return nil, false
@@ -750,9 +798,9 @@ func writesOf(name string) []Write {
 				n = n<<8 | uint64(o)
 			}
 			return []any{n}, true
-		}, "WritableUint64"}}
+		}, "WritableUint64", nil}}
 	case "host-name", "mailbox", "uri-reference", "iri-reference", "uri-template":
-		return []Write{{"Append", held, "Writable"}}
+		return []Write{{"Append", held, "Writable", nil}}
 	case "host", "host-port":
 		port := func(v any) (int, internet.Host, bool) {
 			if h, ok := v.(internet.Host); ok {
@@ -785,8 +833,25 @@ func writesOf(name string) []Write {
 				return args, true
 			}
 		}
-		return []Write{{"Append", held, "Writable"}, {"AppendIPv4Bits", of(false), "WritableIPv4Bits"},
-			{"AppendIPv6Bits", of(true), "WritableIPv6Bits"}}
+		return []Write{{"Append", held, "Writable", nil}, {"AppendIPv4Bits", of(false), "WritableIPv4Bits", nil},
+			{"AppendIPv6Bits", of(true), "WritableIPv6Bits", nil}}
+	case "cidr4", "cidr6":
+		v6 := name == "cidr6"
+		return []Write{{Name: "NetworkText", Func: internet.NetworkText, Args: func(_, v any) ([]any, bool) {
+			p, ok := v.(netip.Prefix)
+			return []any{p}, ok && p.Addr().Is6() == v6
+		}}}
+	case "punycode":
+		return []Write{{Name: "EncodePunycode", Func: internet.EncodePunycode, Args: func(_, v any) ([]any, bool) {
+			text, ok := v.(string)
+			return []any{text}, ok
+		}}}
+	case "uri-template-expansion":
+		return []Write{{Name: "ExpandMap", Func: internet.URITemplate.ExpandMap,
+			Args: func(_, v any) ([]any, bool) {
+				e, ok := v.(netExpansion)
+				return []any{e.template, e.variables}, ok
+			}}}
 	}
 	return nil
 }
@@ -869,62 +934,53 @@ func optionsOf(name string) func(map[string]any, *Callers) (any, error) {
 		switch name {
 		case "ipv4":
 			o := internet.IPv4AddressOptions{Within: within, Excluding: excluding}
-			if read != nil {
-				o.ReadRefusal, o.WriteRefusal = read.(internet.IPv4AddressReadRefusal), write.(internet.IPv4AddressWriteRefusal)
-			}
+			o.ReadRefusal, _ = read.(internet.IPv4AddressReadRefusal)
+			o.WriteRefusal, _ = write.(internet.IPv4AddressWriteRefusal)
 			return o, nil
 		case "ipv6":
 			o := internet.IPv6AddressOptions{Within: within, Excluding: excluding}
-			if read != nil {
-				o.ReadRefusal, o.WriteRefusal = read.(internet.IPv6AddressReadRefusal), write.(internet.IPv6AddressWriteRefusal)
-			}
+			o.ReadRefusal, _ = read.(internet.IPv6AddressReadRefusal)
+			o.WriteRefusal, _ = write.(internet.IPv6AddressWriteRefusal)
 			return o, nil
 		case "cidr4-network":
 			o := internet.IPv4NetworkOptions{MinPrefix: int64Option(options, "min_prefix"), MaxPrefix: int64Option(options, "max_prefix"),
 				Within: within, Excluding: excluding}
-			if read != nil {
-				o.ReadRefusal, o.WriteRefusal = read.(internet.IPv4NetworkReadRefusal), write.(internet.IPv4NetworkWriteRefusal)
-			}
+			o.ReadRefusal, _ = read.(internet.IPv4NetworkReadRefusal)
+			o.WriteRefusal, _ = write.(internet.IPv4NetworkWriteRefusal)
 			return o, nil
 		case "cidr6-network":
 			o := internet.IPv6NetworkOptions{MinPrefix: int64Option(options, "min_prefix"), MaxPrefix: int64Option(options, "max_prefix"),
 				Within: within, Excluding: excluding}
-			if read != nil {
-				o.ReadRefusal, o.WriteRefusal = read.(internet.IPv6NetworkReadRefusal), write.(internet.IPv6NetworkWriteRefusal)
-			}
+			o.ReadRefusal, _ = read.(internet.IPv6NetworkReadRefusal)
+			o.WriteRefusal, _ = write.(internet.IPv6NetworkWriteRefusal)
 			return o, nil
 		case "eui48", "eui64":
 			o := internet.EUIOptions{Width: map[string]internet.EUIWidth{"eui48": internet.EUI48, "eui64": internet.EUI64}[name]}
-			if read != nil {
-				o.ReadRefusal, o.WriteRefusal = read.(internet.EUIReadRefusal), write.(internet.EUIWriteRefusal)
-			}
+			o.ReadRefusal, _ = read.(internet.EUIReadRefusal)
+			o.WriteRefusal, _ = write.(internet.EUIWriteRefusal)
 			return o, nil
 		case "host-name":
 			o := internet.HostNameOptions{AllowIDN: boolOption(options, "allow_idn")}
-			if read != nil {
-				o.ReadRefusal, o.WriteRefusal = read.(internet.HostNameReadRefusal), write.(internet.HostNameWriteRefusal)
-			}
+			o.ReadRefusal, _ = read.(internet.HostNameReadRefusal)
+			o.WriteRefusal, _ = write.(internet.HostNameWriteRefusal)
 			return o, nil
 		case "host":
 			o := internet.HostOptions{}
-			if read != nil {
-				o.ReadRefusal, o.WriteRefusal = read.(internet.HostReadRefusal), write.(internet.HostWriteRefusal)
-			}
+			o.ReadRefusal, _ = read.(internet.HostReadRefusal)
+			o.WriteRefusal, _ = write.(internet.HostWriteRefusal)
 			return o, nil
 		case "host-port":
 			o := internet.HostPortOptions{AllowIDN: boolOption(options, "allow_idn"), AllowNoPort: boolOption(options, "allow_no_port"),
 				MinPort: intOption(options, "min_port"), MaxPort: intOption(options, "max_port")}
-			if read != nil {
-				o.ReadRefusal, o.WriteRefusal = read.(internet.HostPortReadRefusal), write.(internet.HostPortWriteRefusal)
-			}
+			o.ReadRefusal, _ = read.(internet.HostPortReadRefusal)
+			o.WriteRefusal, _ = write.(internet.HostPortWriteRefusal)
 			return o, nil
 		case "mailbox":
 			o := internet.MailboxOptions{AllowDotAtomDomain: options["allow_dot_atom_domain"] == true,
 				AllowInternationalized: options["allow_internationalized"] == true,
 				MinLength:              int64Option(options, "min_length"), MaxLength: int64Option(options, "max_length")}
-			if read != nil {
-				o.ReadRefusal, o.WriteRefusal = read.(internet.MailboxReadRefusal), write.(internet.MailboxWriteRefusal)
-			}
+			o.ReadRefusal, _ = read.(internet.MailboxReadRefusal)
+			o.WriteRefusal, _ = write.(internet.MailboxWriteRefusal)
 			return o, nil
 		case "uri-reference", "iri-reference":
 			o := internet.IRIOptions{Grammar: internet.GrammarIRI, MinLength: int64Option(options, "min_length"),
@@ -936,16 +992,14 @@ func optionsOf(name string) func(map[string]any, *Callers) (any, error) {
 			if v, ok := options["schemes"]; ok {
 				o.Schemes = texts(v)
 			}
-			if read != nil {
-				o.ReadRefusal, o.WriteRefusal = read.(internet.IRIReadRefusal), write.(internet.IRIWriteRefusal)
-			}
+			o.ReadRefusal, _ = read.(internet.IRIReadRefusal)
+			o.WriteRefusal, _ = write.(internet.IRIWriteRefusal)
 			return o, nil
 		}
 		o := internet.URITemplateOptions{MinLength: int64Option(options, "min_length"), MaxLength: int64Option(options, "max_length"),
 			MaxLevel: intOption(options, "max_level")}
-		if read != nil {
-			o.ReadRefusal, o.WriteRefusal = read.(internet.URITemplateReadRefusal), write.(internet.URITemplateWriteRefusal)
-		}
+		o.ReadRefusal, _ = read.(internet.URITemplateReadRefusal)
+		o.WriteRefusal, _ = write.(internet.URITemplateWriteRefusal)
 		return o, nil
 	}
 }
@@ -1158,9 +1212,6 @@ func unasked(name string) map[string]string {
 		switch {
 		case slices.Contains(accessors, m):
 			out[m] = "an accessor of an option, which the format the case's options make holds"
-		case name == "uri-template" && strings.HasSuffix(m, "Range"):
-			out[m] = "a read of a range, which a template has with no read of octets: the reader asks a " +
-				"method's range only with its octets, so the template's methods are asked whole"
 		}
 	}
 	return out
@@ -1180,7 +1231,7 @@ func formatAdapter(name string) *FormatAdapter {
 	}
 	switch name {
 	case "eui48", "eui64":
-		fa.Continues = [2]string{"A", "B"}
+		fa.Continues = [2]string{"E", "F"}
 	case "host-name", "host", "mailbox", "uri-reference", "iri-reference", "uri-template":
 		fa.Continues = [2]string{"a", "b"}
 	case "host-port":
@@ -1195,9 +1246,89 @@ func formatAdapter(name string) *FormatAdapter {
 		fa.WriteText = &WriteText{"AppendString", "WritableString"}
 		fa.Refusals, fa.Callers, fa.Handed = refusalInterfaces[name], callersOf(name), handed
 		fa.OptionsRefusal = typeOf[*internet.OptionError]()
+		fa.Spelling = spellingOf(name)
 		fa.Unasked = unasked(name)
 	}
+	fa.HiddenParts = hiddenParts[name]
 	return fa
+}
+
+// spellingOf is the text a write of a case's value would write, which a caller's write refusal is
+// handed: the standard format's write, which refuses no value of its type; and of a format whose
+// value is its text, the text read.
+func spellingOf(name string) func(c *Case, fields any) (string, bool) {
+	return func(c *Case, fields any) (string, bool) {
+		switch name {
+		case "mailbox", "uri-reference", "iri-reference", "uri-template":
+			return string(c.Input), c.HasInput
+		}
+		v, err := valueOfFormat(name)(fields)
+		if err != nil {
+			return "", false
+		}
+		var b []byte
+		switch x := v.(type) {
+		case netip.Addr:
+			t, err := internet.AddrText(x)
+			return t, err == nil
+		case netip.Prefix:
+			t, err := internet.NetworkText(x)
+			return t, err == nil
+		case internet.HostName:
+			b, err = internet.StandardHostName.Append(nil, x)
+		case internet.Host:
+			b, err = internet.StandardHost.Append(nil, x)
+		case internet.HostPort:
+			b, err = internet.StandardHostPort.Append(nil, x)
+		default:
+			return "", false
+		}
+		return string(b), err == nil
+	}
+}
+
+// The parts of a text a refusal must not hold whatever their length.
+
+// userinfoOf is a reference's userinfo: what is before the last "@" of its authority.
+func userinfoOf(c *Case) []string {
+	rest := string(c.Input)
+	if _, after, ok := strings.Cut(rest, "//"); ok {
+		rest = after
+	}
+	if end := strings.IndexAny(rest, "/?#"); end >= 0 {
+		rest = rest[:end]
+	}
+	if at := strings.LastIndex(rest, "@"); at > 0 {
+		return []string{rest[:at]}
+	}
+	return nil
+}
+
+// localPartOf is a mailbox's local part, before its last "@"; and of a host and port, what a
+// caller wrote before an "@", which no host holds.
+func localPartOf(c *Case) []string {
+	text := string(c.Input)
+	if at := strings.LastIndex(text, "@"); at > 0 {
+		return []string{text[:at]}
+	}
+	return nil
+}
+
+// zoneOf is an address's zone, after its "%".
+func zoneOf(c *Case) []string {
+	_, zone, ok := strings.Cut(string(c.Input), "%")
+	if zone = strings.TrimRight(zone, "]:0123456789"); !ok || zone == "" {
+		return nil
+	}
+	return []string{zone}
+}
+
+// zoneOrLocalPartOf is both, of a host and port.
+func zoneOrLocalPartOf(c *Case) []string { return append(zoneOf(c), localPartOf(c)...) }
+
+var hiddenParts = map[string]func(*Case) []string{
+	"uri-reference": userinfoOf, "iri-reference": userinfoOf, "mailbox": localPartOf,
+	"ipv6": zoneOf, "host": zoneOf, "host-port": zoneOrLocalPartOf,
 }
 
 func otherFamilyNetwork(c *Case) bool {
@@ -1228,19 +1359,15 @@ func portAdapter() *Adapter {
 		Formats: formats,
 		Counts:  internetCounts,
 		SetAside: map[string]string{
-			"AddrText": "the plain write of ipv4 and ipv6, a function answering a string, which the " +
-				"reader asks as no write: no question holds it",
-			"NetworkText": "the plain write of cidr4 and cidr6, a function answering a string, which the " +
-				"reader asks as no write: no question holds it",
-			"EncodePunycode": "the write of punycode, a function answering a string, which the reader asks " +
-				"as no write: no question holds it",
+			"AddrText": "the plain write of an address, a function of no format, which the reader calls " +
+				"with the format first on a format of a factory, as ipv4 and ipv6 are: no question holds it",
 			"HostOfAddr":             "a maker of a host, which the adapter's Value asks of a case's fields",
 			"HostOfName":             "a maker of a host, which the adapter's Value asks of a case's fields",
 			"NewHostPort":            "a maker of a host and port, which the adapter's Value asks of a case's fields",
 			"NewHostNoPort":          "a maker of a host and port, which the adapter's Value asks of a case's fields",
-			"StringValue":            "a maker of a variable of an expansion, whose write the reader asks as no write",
-			"ListValue":              "a maker of a variable of an expansion, whose write the reader asks as no write",
-			"PairsValue":             "a maker of a variable of an expansion, whose write the reader asks as no write",
+			"StringValue":            "a maker of a variable of an expansion, which the adapter's Value asks of a case's variables",
+			"ListValue":              "a maker of a variable of an expansion, which the adapter's Value asks of a case's variables",
+			"PairsValue":             "a maker of a variable of an expansion, which the adapter's Value asks of a case's variables",
 			"IDNABidiViolation":      "a check of a label by IDNA2008 alone, which no format of the suite is",
 			"IDNACharacterViolation": "a check of a label by IDNA2008 alone, which no format of the suite is",
 			"IDNAHasRightToLeft":     "a check of a label by IDNA2008 alone, which no format of the suite is",
@@ -1251,6 +1378,9 @@ func portAdapter() *Adapter {
 			"ErrZero":                "an error of a zero value, which no case states",
 		},
 		Refusal: refusal,
+		Wraps: map[reflect.Type][]reflect.Type{
+			typeOf[*internet.HostPortSyntaxError](): {typeOf[*internet.HostSyntaxError]()},
+		},
 		Declared: map[string]string{
 			capLone:       lone,
 			"NOT_UNICODE": lone,
@@ -1266,15 +1396,14 @@ func portAdapter() *Adapter {
 		}},
 		Sections: map[string]Section{
 			"What a refusal holds": {Why: "the rule of the contract's Judging a case, held of every refusal"},
-			"The formats":          {Why: "its table of the formats, read for their names and held to the listing"},
-			"A write":              {Why: "the writes of each format, asked through each case that writes"},
-			"The length of a text": {Why: "the options of a length, asked through each case that sets them"},
-			"The reasons":          {Why: "the reasons, read and held to the listing"},
-			"The options":          {Why: "its table of the options, read and held to the listing"},
-			"The choices":          {Why: "the choices, asked through their cases"},
-			"The Unicode version":  {Why: "the host's version of Unicode, which a case is asked on and no question asks of"},
-			"Disputed cases":       {Why: "no case is disputed, and the reader reads none"},
-			"The tools":            {Why: "the hub's tools, of which the shared tests run the plants"},
+			"A write": {Why: "the writes of each format, asked through each case that writes, but " +
+				"AddrText, the plain write of an address, which no question asks"},
+			"The length of a text": {Why: "the options of a length, asked through each case that sets them, " +
+				"and punycode's limit through its reads and its write"},
+			"The choices":         {Why: "the choices, asked through their cases"},
+			"The Unicode version": {Why: "the host's version of Unicode, Go's, which a case is asked on and no question asks of"},
+			"Disputed cases":      {Why: "no case is disputed, and the reader reads none"},
+			"The tools":           {Why: "the hub's tools, of which the shared tests run the plants"},
 		},
 	}
 }
@@ -1285,318 +1414,359 @@ var internetCounts = Counts{
 	Run:     8981,
 	Skipped: map[string]int{"CODE_POINT": 4, "NOT_UNICODE": 5, "lone_surrogates": 121},
 	Asked: map[string]int{
-		"Append(into a full slice)":                               3486,
-		"Append(into a full slice) again":                         638,
-		"Append(into room)":                                       3486,
-		"Append(into room) again":                                 638,
-		"AppendBits(into a full slice)":                           1714,
-		"AppendBits(into a full slice) again":                     318,
-		"AppendBits(into room)":                                   1714,
-		"AppendBits(into room) again":                             318,
-		"AppendIPv4Bits(into a full slice)":                       43,
-		"AppendIPv4Bits(into a full slice) again":                 10,
-		"AppendIPv4Bits(into room)":                               43,
-		"AppendIPv4Bits(into room) again":                         10,
-		"AppendIPv6Bits(into a full slice)":                       114,
-		"AppendIPv6Bits(into a full slice) again":                 12,
-		"AppendIPv6Bits(into room)":                               114,
-		"AppendIPv6Bits(into room) again":                         12,
-		"AppendString(into a full slice)":                         15851,
-		"AppendString(into room)":                                 15851,
-		"AppendUint64(into a full slice)":                         120,
-		"AppendUint64(into room)":                                 120,
-		"DecodePunycode(a string)":                                158,
-		"NewHostPortFormat":                                       6,
-		"NewHostPortFormat with the reader's refusals":            6,
-		"NewIPv4AddressFormat":                                    11,
-		"NewIPv4AddressFormat with the reader's refusals":         11,
-		"NewIPv4NetworkFormat":                                    16,
-		"NewIPv4NetworkFormat with the reader's refusals":         16,
-		"NewIPv6AddressFormat":                                    6,
-		"NewIPv6AddressFormat with the reader's refusals":         6,
-		"NewIPv6NetworkFormat":                                    12,
-		"NewIPv6NetworkFormat with the reader's refusals":         12,
-		"NewIRIFormat":                                            16,
-		"NewIRIFormat with the reader's refusals":                 16,
-		"NewMailboxFormat":                                        12,
-		"NewMailboxFormat with the reader's refusals":             12,
-		"NewURITemplateFormat":                                    10,
-		"NewURITemplateFormat with the reader's refusals":         10,
-		"Parse(a string)":                                         19916,
-		"ParseBytes(among octets of no UTF-8)":                    17255,
-		"ParseBytes(among what it reads)":                         17255,
-		"ParseBytes(cut at its end)":                              17255,
-		"ParseBytes(whole)":                                       17255,
-		"ParseBytes(with room past it)":                           17255,
-		"ParseEUIValue(a string)":                                 1380,
-		"ParseEUIValueBytes(among octets of no UTF-8)":            1380,
-		"ParseEUIValueBytes(among what it reads)":                 1380,
-		"ParseEUIValueBytes(cut at its end)":                      1380,
-		"ParseEUIValueBytes(whole)":                               1380,
-		"ParseEUIValueBytes(with room past it)":                   1380,
-		"ParseEUIValueRange(among no UTF-8)":                      1380,
-		"ParseEUIValueRange(among what it reads)":                 1380,
-		"ParseHostNameValue(a string)":                            3606,
-		"ParseHostNameValueBytes(among octets of no UTF-8)":       3606,
-		"ParseHostNameValueBytes(among what it reads)":            3606,
-		"ParseHostNameValueBytes(cut at its end)":                 3606,
-		"ParseHostNameValueBytes(whole)":                          3606,
-		"ParseHostNameValueBytes(with room past it)":              3606,
-		"ParseHostNameValueRange(among no UTF-8)":                 3606,
-		"ParseHostNameValueRange(among what it reads)":            3606,
-		"ParseHostPortValue(a string)":                            1381,
-		"ParseHostPortValueBytes(among octets of no UTF-8)":       1381,
-		"ParseHostPortValueBytes(among what it reads)":            1381,
-		"ParseHostPortValueBytes(cut at its end)":                 1381,
-		"ParseHostPortValueBytes(whole)":                          1381,
-		"ParseHostPortValueBytes(with room past it)":              1381,
-		"ParseHostPortValueRange(among no UTF-8)":                 1381,
-		"ParseHostPortValueRange(among what it reads)":            1381,
-		"ParseHostValue(a string)":                                831,
-		"ParseHostValueBytes(among octets of no UTF-8)":           831,
-		"ParseHostValueBytes(among what it reads)":                831,
-		"ParseHostValueBytes(cut at its end)":                     831,
-		"ParseHostValueBytes(whole)":                              831,
-		"ParseHostValueBytes(with room past it)":                  831,
-		"ParseHostValueRange(among no UTF-8)":                     831,
-		"ParseHostValueRange(among what it reads)":                831,
-		"ParseIPv4AddressValue(a string)":                         1114,
-		"ParseIPv4AddressValueBytes(among octets of no UTF-8)":    1114,
-		"ParseIPv4AddressValueBytes(among what it reads)":         1114,
-		"ParseIPv4AddressValueBytes(cut at its end)":              1114,
-		"ParseIPv4AddressValueBytes(whole)":                       1114,
-		"ParseIPv4AddressValueBytes(with room past it)":           1114,
-		"ParseIPv4AddressValueRange(among no UTF-8)":              1114,
-		"ParseIPv4AddressValueRange(among what it reads)":         1114,
-		"ParseIPv4Network(a string)":                              199,
-		"ParseIPv4NetworkValue(a string)":                         298,
-		"ParseIPv4NetworkValueBytes(among octets of no UTF-8)":    298,
-		"ParseIPv4NetworkValueBytes(among what it reads)":         298,
-		"ParseIPv4NetworkValueBytes(cut at its end)":              298,
-		"ParseIPv4NetworkValueBytes(whole)":                       298,
-		"ParseIPv4NetworkValueBytes(with room past it)":           298,
-		"ParseIPv4NetworkValueRange(among no UTF-8)":              298,
-		"ParseIPv4NetworkValueRange(among what it reads)":         298,
-		"ParseIPv6AddressValue(a string)":                         1171,
-		"ParseIPv6AddressValueBytes(among octets of no UTF-8)":    1171,
-		"ParseIPv6AddressValueBytes(among what it reads)":         1171,
-		"ParseIPv6AddressValueBytes(cut at its end)":              1171,
-		"ParseIPv6AddressValueBytes(whole)":                       1171,
-		"ParseIPv6AddressValueBytes(with room past it)":           1171,
-		"ParseIPv6AddressValueRange(among no UTF-8)":              1171,
-		"ParseIPv6AddressValueRange(among what it reads)":         1171,
-		"ParseIPv6Network(a string)":                              149,
-		"ParseIPv6NetworkValue(a string)":                         196,
-		"ParseIPv6NetworkValueBytes(among octets of no UTF-8)":    196,
-		"ParseIPv6NetworkValueBytes(among what it reads)":         196,
-		"ParseIPv6NetworkValueBytes(cut at its end)":              196,
-		"ParseIPv6NetworkValueBytes(whole)":                       196,
-		"ParseIPv6NetworkValueBytes(with room past it)":           196,
-		"ParseIPv6NetworkValueRange(among no UTF-8)":              196,
-		"ParseIPv6NetworkValueRange(among what it reads)":         196,
-		"ParseIRIValue(a string)":                                 5135,
-		"ParseIRIValueBytes(among octets of no UTF-8)":            5135,
-		"ParseIRIValueBytes(among what it reads)":                 5135,
-		"ParseIRIValueBytes(cut at its end)":                      5135,
-		"ParseIRIValueBytes(whole)":                               5135,
-		"ParseIRIValueBytes(with room past it)":                   5135,
-		"ParseIRIValueRange(among no UTF-8)":                      5135,
-		"ParseIRIValueRange(among what it reads)":                 5135,
-		"ParseMailboxValue(a string)":                             2143,
-		"ParseMailboxValueBytes(among octets of no UTF-8)":        2143,
-		"ParseMailboxValueBytes(among what it reads)":             2143,
-		"ParseMailboxValueBytes(cut at its end)":                  2143,
-		"ParseMailboxValueBytes(whole)":                           2143,
-		"ParseMailboxValueBytes(with room past it)":               2143,
-		"ParseMailboxValueRange(among no UTF-8)":                  2143,
-		"ParseMailboxValueRange(among what it reads)":             2143,
-		"ParseRange(among no UTF-8)":                              17255,
-		"ParseRange(among what it reads)":                         17255,
-		"ParseString(a string)":                                   19916,
-		"ParseStringBytes(among octets of no UTF-8)":              17255,
-		"ParseStringBytes(among what it reads)":                   17255,
-		"ParseStringBytes(cut at its end)":                        17255,
-		"ParseStringBytes(whole)":                                 17255,
-		"ParseStringBytes(with room past it)":                     17255,
-		"ParseStringRange(among no UTF-8)":                        17255,
-		"ParseStringRange(among what it reads)":                   17255,
-		"ParseURITemplateValue(a string)":                         2661,
-		"ParseURITemplateValueRange(among no UTF-8)":              2661,
-		"ParseURITemplateValueRange(among what it reads)":         2661,
-		"ParseUint64(a string)":                                   1380,
-		"ParseUint64Bytes(among octets of no UTF-8)":              1380,
-		"ParseUint64Bytes(among what it reads)":                   1380,
-		"ParseUint64Bytes(cut at its end)":                        1380,
-		"ParseUint64Bytes(whole)":                                 1380,
-		"ParseUint64Bytes(with room past it)":                     1380,
-		"ParseUint64Range(among no UTF-8)":                        1380,
-		"ParseUint64Range(among what it reads)":                   1380,
-		"TryParse(a string)":                                      19916,
-		"TryParseBytes(among octets of no UTF-8)":                 17255,
-		"TryParseBytes(among what it reads)":                      17255,
-		"TryParseBytes(cut at its end)":                           17255,
-		"TryParseBytes(whole)":                                    17255,
-		"TryParseBytes(with room past it)":                        17255,
-		"TryParseEUIValue(a string)":                              1380,
-		"TryParseEUIValueBytes(among octets of no UTF-8)":         1380,
-		"TryParseEUIValueBytes(among what it reads)":              1380,
-		"TryParseEUIValueBytes(cut at its end)":                   1380,
-		"TryParseEUIValueBytes(whole)":                            1380,
-		"TryParseEUIValueBytes(with room past it)":                1380,
-		"TryParseEUIValueRange(among no UTF-8)":                   1380,
-		"TryParseEUIValueRange(among what it reads)":              1380,
-		"TryParseHostNameValue(a string)":                         3606,
-		"TryParseHostNameValueBytes(among octets of no UTF-8)":    3606,
-		"TryParseHostNameValueBytes(among what it reads)":         3606,
-		"TryParseHostNameValueBytes(cut at its end)":              3606,
-		"TryParseHostNameValueBytes(whole)":                       3606,
-		"TryParseHostNameValueBytes(with room past it)":           3606,
-		"TryParseHostNameValueRange(among no UTF-8)":              3606,
-		"TryParseHostNameValueRange(among what it reads)":         3606,
-		"TryParseHostPortValue(a string)":                         1381,
-		"TryParseHostPortValueBytes(among octets of no UTF-8)":    1381,
-		"TryParseHostPortValueBytes(among what it reads)":         1381,
-		"TryParseHostPortValueBytes(cut at its end)":              1381,
-		"TryParseHostPortValueBytes(whole)":                       1381,
-		"TryParseHostPortValueBytes(with room past it)":           1381,
-		"TryParseHostPortValueRange(among no UTF-8)":              1381,
-		"TryParseHostPortValueRange(among what it reads)":         1381,
-		"TryParseHostValue(a string)":                             831,
-		"TryParseHostValueBytes(among octets of no UTF-8)":        831,
-		"TryParseHostValueBytes(among what it reads)":             831,
-		"TryParseHostValueBytes(cut at its end)":                  831,
-		"TryParseHostValueBytes(whole)":                           831,
-		"TryParseHostValueBytes(with room past it)":               831,
-		"TryParseHostValueRange(among no UTF-8)":                  831,
-		"TryParseHostValueRange(among what it reads)":             831,
-		"TryParseIPv4AddressValue(a string)":                      1114,
-		"TryParseIPv4AddressValueBytes(among octets of no UTF-8)": 1114,
-		"TryParseIPv4AddressValueBytes(among what it reads)":      1114,
-		"TryParseIPv4AddressValueBytes(cut at its end)":           1114,
-		"TryParseIPv4AddressValueBytes(whole)":                    1114,
-		"TryParseIPv4AddressValueBytes(with room past it)":        1114,
-		"TryParseIPv4AddressValueRange(among no UTF-8)":           1114,
-		"TryParseIPv4AddressValueRange(among what it reads)":      1114,
-		"TryParseIPv4NetworkValue(a string)":                      298,
-		"TryParseIPv4NetworkValueBytes(among octets of no UTF-8)": 298,
-		"TryParseIPv4NetworkValueBytes(among what it reads)":      298,
-		"TryParseIPv4NetworkValueBytes(cut at its end)":           298,
-		"TryParseIPv4NetworkValueBytes(whole)":                    298,
-		"TryParseIPv4NetworkValueBytes(with room past it)":        298,
-		"TryParseIPv4NetworkValueRange(among no UTF-8)":           298,
-		"TryParseIPv4NetworkValueRange(among what it reads)":      298,
-		"TryParseIPv6AddressValue(a string)":                      1171,
-		"TryParseIPv6AddressValueBytes(among octets of no UTF-8)": 1171,
-		"TryParseIPv6AddressValueBytes(among what it reads)":      1171,
-		"TryParseIPv6AddressValueBytes(cut at its end)":           1171,
-		"TryParseIPv6AddressValueBytes(whole)":                    1171,
-		"TryParseIPv6AddressValueBytes(with room past it)":        1171,
-		"TryParseIPv6AddressValueRange(among no UTF-8)":           1171,
-		"TryParseIPv6AddressValueRange(among what it reads)":      1171,
-		"TryParseIPv6NetworkValue(a string)":                      196,
-		"TryParseIPv6NetworkValueBytes(among octets of no UTF-8)": 196,
-		"TryParseIPv6NetworkValueBytes(among what it reads)":      196,
-		"TryParseIPv6NetworkValueBytes(cut at its end)":           196,
-		"TryParseIPv6NetworkValueBytes(whole)":                    196,
-		"TryParseIPv6NetworkValueBytes(with room past it)":        196,
-		"TryParseIPv6NetworkValueRange(among no UTF-8)":           196,
-		"TryParseIPv6NetworkValueRange(among what it reads)":      196,
-		"TryParseIRIValue(a string)":                              5135,
-		"TryParseIRIValueBytes(among octets of no UTF-8)":         5135,
-		"TryParseIRIValueBytes(among what it reads)":              5135,
-		"TryParseIRIValueBytes(cut at its end)":                   5135,
-		"TryParseIRIValueBytes(whole)":                            5135,
-		"TryParseIRIValueBytes(with room past it)":                5135,
-		"TryParseIRIValueRange(among no UTF-8)":                   5135,
-		"TryParseIRIValueRange(among what it reads)":              5135,
-		"TryParseMailboxValue(a string)":                          2143,
-		"TryParseMailboxValueBytes(among octets of no UTF-8)":     2143,
-		"TryParseMailboxValueBytes(among what it reads)":          2143,
-		"TryParseMailboxValueBytes(cut at its end)":               2143,
-		"TryParseMailboxValueBytes(whole)":                        2143,
-		"TryParseMailboxValueBytes(with room past it)":            2143,
-		"TryParseMailboxValueRange(among no UTF-8)":               2143,
-		"TryParseMailboxValueRange(among what it reads)":          2143,
-		"TryParseRange(among no UTF-8)":                           17255,
-		"TryParseRange(among what it reads)":                      17255,
-		"TryParseString(a string)":                                19916,
-		"TryParseStringBytes(among octets of no UTF-8)":           17255,
-		"TryParseStringBytes(among what it reads)":                17255,
-		"TryParseStringBytes(cut at its end)":                     17255,
-		"TryParseStringBytes(whole)":                              17255,
-		"TryParseStringBytes(with room past it)":                  17255,
-		"TryParseStringRange(among no UTF-8)":                     17255,
-		"TryParseStringRange(among what it reads)":                17255,
-		"TryParseURITemplateValue(a string)":                      2661,
-		"TryParseURITemplateValueRange(among no UTF-8)":           2661,
-		"TryParseURITemplateValueRange(among what it reads)":      2661,
-		"TryParseUint64(a string)":                                1380,
-		"TryParseUint64Bytes(among octets of no UTF-8)":           1380,
-		"TryParseUint64Bytes(among what it reads)":                1380,
-		"TryParseUint64Bytes(cut at its end)":                     1380,
-		"TryParseUint64Bytes(whole)":                              1380,
-		"TryParseUint64Bytes(with room past it)":                  1380,
-		"TryParseUint64Range(among no UTF-8)":                     1380,
-		"TryParseUint64Range(among what it reads)":                1380,
-		"Valid(a string)":                                         19916,
-		"ValidBytes(among octets of no UTF-8)":                    17255,
-		"ValidBytes(among what it reads)":                         17255,
-		"ValidBytes(cut at its end)":                              17255,
-		"ValidBytes(whole)":                                       17255,
-		"ValidBytes(with room past it)":                           17255,
-		"ValidIPv4Network(a string)":                              199,
-		"ValidIPv6Network(a string)":                              149,
-		"ValidRange(among no UTF-8)":                              17255,
-		"ValidRange(among what it reads)":                         17255,
-		"Writable":                                                3486,
-		"Writable again":                                          638,
-		"WritableBits":                                            1714,
-		"WritableBits again":                                      318,
-		"WritableIPv4Bits":                                        43,
-		"WritableIPv4Bits again":                                  10,
-		"WritableIPv6Bits":                                        114,
-		"WritableIPv6Bits again":                                  12,
-		"WritableString":                                          15851,
-		"WritableUint64":                                          120,
-		"by NewEUIFormat":                                         34449,
-		"by NewEUIFormat with the reader's refusals":              34449,
-		"by NewHostFormat":                                        16349,
-		"by NewHostFormat with the reader's refusals":             16349,
-		"by NewHostNameFormat":                                    71268,
-		"by NewHostNameFormat with the reader's refusals":         71268,
-		"by NewHostPortFormat":                                    31477,
-		"by NewHostPortFormat with the reader's refusals":         31477,
-		"by NewIPv4AddressFormat":                                 24879,
-		"by NewIPv4AddressFormat with the reader's refusals":      24879,
-		"by NewIPv4NetworkFormat":                                 8764,
-		"by NewIPv4NetworkFormat with the reader's refusals":      8764,
-		"by NewIPv6AddressFormat":                                 26496,
-		"by NewIPv6AddressFormat with the reader's refusals":      26496,
-		"by NewIPv6NetworkFormat":                                 5507,
-		"by NewIPv6NetworkFormat with the reader's refusals":      5507,
-		"by NewIRIFormat":                                         105386,
-		"by NewIRIFormat with the reader's refusals":              105386,
-		"by NewMailboxFormat":                                     54240,
-		"by NewMailboxFormat with the reader's refusals":          54240,
-		"by NewURITemplateFormat":                                 13102,
-		"by NewURITemplateFormat with the reader's refusals":      13102,
-		"by StandardEUI":                                          18816,
-		"by StandardEUI64":                                        15633,
-		"by StandardHost":                                         16349,
-		"by StandardHostName":                                     69960,
-		"by StandardHostPort":                                     19944,
-		"by StandardIPv4Address":                                  18458,
-		"by StandardIPv4Network":                                  2196,
-		"by StandardIPv6Address":                                  20939,
-		"by StandardIPv6Network":                                  1948,
-		"by StandardIRI":                                          50046,
-		"by StandardMailbox":                                      15797,
-		"by StandardURI":                                          39387,
-		"by StandardURITemplate":                                  11242,
-		"by the package":                                          854,
-		"read again":                                              337,
-		"read again, nothing read":                                18,
-		"read back":                                               858,
+		"Append(into a full slice)":                                     4848,
+		"Append(into a full slice) again":                               957,
+		"Append(into room)":                                             4848,
+		"Append(into room) again":                                       957,
+		"AppendBits(into a full slice)":                                 2422,
+		"AppendBits(into a full slice) again":                           477,
+		"AppendBits(into room)":                                         2422,
+		"AppendBits(into room) again":                                   477,
+		"AppendIPv4Bits(into a full slice)":                             61,
+		"AppendIPv4Bits(into a full slice) again":                       15,
+		"AppendIPv4Bits(into room)":                                     61,
+		"AppendIPv4Bits(into room) again":                               15,
+		"AppendIPv6Bits(into a full slice)":                             160,
+		"AppendIPv6Bits(into a full slice) again":                       18,
+		"AppendIPv6Bits(into room)":                                     160,
+		"AppendIPv6Bits(into room) again":                               18,
+		"AppendString(into a full slice)":                               21562,
+		"AppendString(into room)":                                       21562,
+		"AppendUint64(into a full slice)":                               160,
+		"AppendUint64(into room)":                                       160,
+		"DecodePunycode(a string)":                                      158,
+		"EncodePunycode":                                                141,
+		"ExpandMap":                                                     661,
+		"NetworkText":                                                   98,
+		"NewHostPortFormat":                                             6,
+		"NewHostPortFormat with the reader's read refusal alone":        6,
+		"NewHostPortFormat with the reader's refusals":                  6,
+		"NewHostPortFormat with the reader's write refusal alone":       6,
+		"NewIPv4AddressFormat":                                          11,
+		"NewIPv4AddressFormat with the reader's read refusal alone":     11,
+		"NewIPv4AddressFormat with the reader's refusals":               11,
+		"NewIPv4AddressFormat with the reader's write refusal alone":    11,
+		"NewIPv4NetworkFormat":                                          16,
+		"NewIPv4NetworkFormat with the reader's read refusal alone":     16,
+		"NewIPv4NetworkFormat with the reader's refusals":               16,
+		"NewIPv4NetworkFormat with the reader's write refusal alone":    16,
+		"NewIPv6AddressFormat":                                          6,
+		"NewIPv6AddressFormat with the reader's read refusal alone":     6,
+		"NewIPv6AddressFormat with the reader's refusals":               6,
+		"NewIPv6AddressFormat with the reader's write refusal alone":    6,
+		"NewIPv6NetworkFormat":                                          12,
+		"NewIPv6NetworkFormat with the reader's read refusal alone":     12,
+		"NewIPv6NetworkFormat with the reader's refusals":               12,
+		"NewIPv6NetworkFormat with the reader's write refusal alone":    12,
+		"NewIRIFormat":                                                  16,
+		"NewIRIFormat with the reader's read refusal alone":             16,
+		"NewIRIFormat with the reader's refusals":                       16,
+		"NewIRIFormat with the reader's write refusal alone":            16,
+		"NewMailboxFormat":                                              12,
+		"NewMailboxFormat with the reader's read refusal alone":         12,
+		"NewMailboxFormat with the reader's refusals":                   12,
+		"NewMailboxFormat with the reader's write refusal alone":        12,
+		"NewURITemplateFormat":                                          10,
+		"NewURITemplateFormat with the reader's read refusal alone":     10,
+		"NewURITemplateFormat with the reader's refusals":               10,
+		"NewURITemplateFormat with the reader's write refusal alone":    10,
+		"Parse(a string)":                                               27081,
+		"ParseBytes(among octets of no UTF-8)":                          23491,
+		"ParseBytes(among what it reads)":                               23491,
+		"ParseBytes(cut at its end)":                                    23491,
+		"ParseBytes(whole)":                                             23491,
+		"ParseBytes(with room past it)":                                 23491,
+		"ParseEUIValue(a string)":                                       1840,
+		"ParseEUIValueBytes(among octets of no UTF-8)":                  1840,
+		"ParseEUIValueBytes(among what it reads)":                       1840,
+		"ParseEUIValueBytes(cut at its end)":                            1840,
+		"ParseEUIValueBytes(whole)":                                     1840,
+		"ParseEUIValueBytes(with room past it)":                         1840,
+		"ParseEUIValueRange(among no UTF-8)":                            1840,
+		"ParseEUIValueRange(among what it reads)":                       1840,
+		"ParseHostNameValue(a string)":                                  4815,
+		"ParseHostNameValueBytes(among octets of no UTF-8)":             4815,
+		"ParseHostNameValueBytes(among what it reads)":                  4815,
+		"ParseHostNameValueBytes(cut at its end)":                       4815,
+		"ParseHostNameValueBytes(whole)":                                4815,
+		"ParseHostNameValueBytes(with room past it)":                    4815,
+		"ParseHostNameValueRange(among no UTF-8)":                       4815,
+		"ParseHostNameValueRange(among what it reads)":                  4815,
+		"ParseHostPortValue(a string)":                                  1902,
+		"ParseHostPortValueBytes(among octets of no UTF-8)":             1902,
+		"ParseHostPortValueBytes(among what it reads)":                  1902,
+		"ParseHostPortValueBytes(cut at its end)":                       1902,
+		"ParseHostPortValueBytes(whole)":                                1902,
+		"ParseHostPortValueBytes(with room past it)":                    1902,
+		"ParseHostPortValueRange(among no UTF-8)":                       1902,
+		"ParseHostPortValueRange(among what it reads)":                  1902,
+		"ParseHostValue(a string)":                                      1108,
+		"ParseHostValueBytes(among octets of no UTF-8)":                 1108,
+		"ParseHostValueBytes(among what it reads)":                      1108,
+		"ParseHostValueBytes(cut at its end)":                           1108,
+		"ParseHostValueBytes(whole)":                                    1108,
+		"ParseHostValueBytes(with room past it)":                        1108,
+		"ParseHostValueRange(among no UTF-8)":                           1108,
+		"ParseHostValueRange(among what it reads)":                      1108,
+		"ParseIPv4AddressValue(a string)":                               1516,
+		"ParseIPv4AddressValueBytes(among octets of no UTF-8)":          1516,
+		"ParseIPv4AddressValueBytes(among what it reads)":               1516,
+		"ParseIPv4AddressValueBytes(cut at its end)":                    1516,
+		"ParseIPv4AddressValueBytes(whole)":                             1516,
+		"ParseIPv4AddressValueBytes(with room past it)":                 1516,
+		"ParseIPv4AddressValueRange(among no UTF-8)":                    1516,
+		"ParseIPv4AddressValueRange(among what it reads)":               1516,
+		"ParseIPv4Network(a string)":                                    199,
+		"ParseIPv4NetworkValue(a string)":                               429,
+		"ParseIPv4NetworkValueBytes(among octets of no UTF-8)":          429,
+		"ParseIPv4NetworkValueBytes(among what it reads)":               429,
+		"ParseIPv4NetworkValueBytes(cut at its end)":                    429,
+		"ParseIPv4NetworkValueBytes(whole)":                             429,
+		"ParseIPv4NetworkValueBytes(with room past it)":                 429,
+		"ParseIPv4NetworkValueRange(among no UTF-8)":                    429,
+		"ParseIPv4NetworkValueRange(among what it reads)":               429,
+		"ParseIPv6AddressValue(a string)":                               1588,
+		"ParseIPv6AddressValueBytes(among octets of no UTF-8)":          1588,
+		"ParseIPv6AddressValueBytes(among what it reads)":               1588,
+		"ParseIPv6AddressValueBytes(cut at its end)":                    1588,
+		"ParseIPv6AddressValueBytes(whole)":                             1588,
+		"ParseIPv6AddressValueBytes(with room past it)":                 1588,
+		"ParseIPv6AddressValueRange(among no UTF-8)":                    1588,
+		"ParseIPv6AddressValueRange(among what it reads)":               1588,
+		"ParseIPv6Network(a string)":                                    149,
+		"ParseIPv6NetworkValue(a string)":                               278,
+		"ParseIPv6NetworkValueBytes(among octets of no UTF-8)":          278,
+		"ParseIPv6NetworkValueBytes(among what it reads)":               278,
+		"ParseIPv6NetworkValueBytes(cut at its end)":                    278,
+		"ParseIPv6NetworkValueBytes(whole)":                             278,
+		"ParseIPv6NetworkValueBytes(with room past it)":                 278,
+		"ParseIPv6NetworkValueRange(among no UTF-8)":                    278,
+		"ParseIPv6NetworkValueRange(among what it reads)":               278,
+		"ParseIRIValue(a string)":                                       6936,
+		"ParseIRIValueBytes(among octets of no UTF-8)":                  6936,
+		"ParseIRIValueBytes(among what it reads)":                       6936,
+		"ParseIRIValueBytes(cut at its end)":                            6936,
+		"ParseIRIValueBytes(whole)":                                     6936,
+		"ParseIRIValueBytes(with room past it)":                         6936,
+		"ParseIRIValueRange(among no UTF-8)":                            6936,
+		"ParseIRIValueRange(among what it reads)":                       6936,
+		"ParseMailboxValue(a string)":                                   3079,
+		"ParseMailboxValueBytes(among octets of no UTF-8)":              3079,
+		"ParseMailboxValueBytes(among what it reads)":                   3079,
+		"ParseMailboxValueBytes(cut at its end)":                        3079,
+		"ParseMailboxValueBytes(whole)":                                 3079,
+		"ParseMailboxValueBytes(with room past it)":                     3079,
+		"ParseMailboxValueRange(among no UTF-8)":                        3079,
+		"ParseMailboxValueRange(among what it reads)":                   3079,
+		"ParseRange(among no UTF-8)":                                    27081,
+		"ParseRange(among what it reads)":                               27081,
+		"ParseString(a string)":                                         27081,
+		"ParseStringBytes(among octets of no UTF-8)":                    23491,
+		"ParseStringBytes(among what it reads)":                         23491,
+		"ParseStringBytes(cut at its end)":                              23491,
+		"ParseStringBytes(whole)":                                       23491,
+		"ParseStringBytes(with room past it)":                           23491,
+		"ParseStringRange(among no UTF-8)":                              27081,
+		"ParseStringRange(among what it reads)":                         27081,
+		"ParseURITemplateValue(a string)":                               3590,
+		"ParseURITemplateValueRange(among no UTF-8)":                    3590,
+		"ParseURITemplateValueRange(among what it reads)":               3590,
+		"ParseUint64(a string)":                                         1840,
+		"ParseUint64Bytes(among octets of no UTF-8)":                    1840,
+		"ParseUint64Bytes(among what it reads)":                         1840,
+		"ParseUint64Bytes(cut at its end)":                              1840,
+		"ParseUint64Bytes(whole)":                                       1840,
+		"ParseUint64Bytes(with room past it)":                           1840,
+		"ParseUint64Range(among no UTF-8)":                              1840,
+		"ParseUint64Range(among what it reads)":                         1840,
+		"TryParse(a string)":                                            27081,
+		"TryParseBytes(among octets of no UTF-8)":                       23491,
+		"TryParseBytes(among what it reads)":                            23491,
+		"TryParseBytes(cut at its end)":                                 23491,
+		"TryParseBytes(whole)":                                          23491,
+		"TryParseBytes(with room past it)":                              23491,
+		"TryParseEUIValue(a string)":                                    1840,
+		"TryParseEUIValueBytes(among octets of no UTF-8)":               1840,
+		"TryParseEUIValueBytes(among what it reads)":                    1840,
+		"TryParseEUIValueBytes(cut at its end)":                         1840,
+		"TryParseEUIValueBytes(whole)":                                  1840,
+		"TryParseEUIValueBytes(with room past it)":                      1840,
+		"TryParseEUIValueRange(among no UTF-8)":                         1840,
+		"TryParseEUIValueRange(among what it reads)":                    1840,
+		"TryParseHostNameValue(a string)":                               4815,
+		"TryParseHostNameValueBytes(among octets of no UTF-8)":          4815,
+		"TryParseHostNameValueBytes(among what it reads)":               4815,
+		"TryParseHostNameValueBytes(cut at its end)":                    4815,
+		"TryParseHostNameValueBytes(whole)":                             4815,
+		"TryParseHostNameValueBytes(with room past it)":                 4815,
+		"TryParseHostNameValueRange(among no UTF-8)":                    4815,
+		"TryParseHostNameValueRange(among what it reads)":               4815,
+		"TryParseHostPortValue(a string)":                               1902,
+		"TryParseHostPortValueBytes(among octets of no UTF-8)":          1902,
+		"TryParseHostPortValueBytes(among what it reads)":               1902,
+		"TryParseHostPortValueBytes(cut at its end)":                    1902,
+		"TryParseHostPortValueBytes(whole)":                             1902,
+		"TryParseHostPortValueBytes(with room past it)":                 1902,
+		"TryParseHostPortValueRange(among no UTF-8)":                    1902,
+		"TryParseHostPortValueRange(among what it reads)":               1902,
+		"TryParseHostValue(a string)":                                   1108,
+		"TryParseHostValueBytes(among octets of no UTF-8)":              1108,
+		"TryParseHostValueBytes(among what it reads)":                   1108,
+		"TryParseHostValueBytes(cut at its end)":                        1108,
+		"TryParseHostValueBytes(whole)":                                 1108,
+		"TryParseHostValueBytes(with room past it)":                     1108,
+		"TryParseHostValueRange(among no UTF-8)":                        1108,
+		"TryParseHostValueRange(among what it reads)":                   1108,
+		"TryParseIPv4AddressValue(a string)":                            1516,
+		"TryParseIPv4AddressValueBytes(among octets of no UTF-8)":       1516,
+		"TryParseIPv4AddressValueBytes(among what it reads)":            1516,
+		"TryParseIPv4AddressValueBytes(cut at its end)":                 1516,
+		"TryParseIPv4AddressValueBytes(whole)":                          1516,
+		"TryParseIPv4AddressValueBytes(with room past it)":              1516,
+		"TryParseIPv4AddressValueRange(among no UTF-8)":                 1516,
+		"TryParseIPv4AddressValueRange(among what it reads)":            1516,
+		"TryParseIPv4NetworkValue(a string)":                            429,
+		"TryParseIPv4NetworkValueBytes(among octets of no UTF-8)":       429,
+		"TryParseIPv4NetworkValueBytes(among what it reads)":            429,
+		"TryParseIPv4NetworkValueBytes(cut at its end)":                 429,
+		"TryParseIPv4NetworkValueBytes(whole)":                          429,
+		"TryParseIPv4NetworkValueBytes(with room past it)":              429,
+		"TryParseIPv4NetworkValueRange(among no UTF-8)":                 429,
+		"TryParseIPv4NetworkValueRange(among what it reads)":            429,
+		"TryParseIPv6AddressValue(a string)":                            1588,
+		"TryParseIPv6AddressValueBytes(among octets of no UTF-8)":       1588,
+		"TryParseIPv6AddressValueBytes(among what it reads)":            1588,
+		"TryParseIPv6AddressValueBytes(cut at its end)":                 1588,
+		"TryParseIPv6AddressValueBytes(whole)":                          1588,
+		"TryParseIPv6AddressValueBytes(with room past it)":              1588,
+		"TryParseIPv6AddressValueRange(among no UTF-8)":                 1588,
+		"TryParseIPv6AddressValueRange(among what it reads)":            1588,
+		"TryParseIPv6NetworkValue(a string)":                            278,
+		"TryParseIPv6NetworkValueBytes(among octets of no UTF-8)":       278,
+		"TryParseIPv6NetworkValueBytes(among what it reads)":            278,
+		"TryParseIPv6NetworkValueBytes(cut at its end)":                 278,
+		"TryParseIPv6NetworkValueBytes(whole)":                          278,
+		"TryParseIPv6NetworkValueBytes(with room past it)":              278,
+		"TryParseIPv6NetworkValueRange(among no UTF-8)":                 278,
+		"TryParseIPv6NetworkValueRange(among what it reads)":            278,
+		"TryParseIRIValue(a string)":                                    6936,
+		"TryParseIRIValueBytes(among octets of no UTF-8)":               6936,
+		"TryParseIRIValueBytes(among what it reads)":                    6936,
+		"TryParseIRIValueBytes(cut at its end)":                         6936,
+		"TryParseIRIValueBytes(whole)":                                  6936,
+		"TryParseIRIValueBytes(with room past it)":                      6936,
+		"TryParseIRIValueRange(among no UTF-8)":                         6936,
+		"TryParseIRIValueRange(among what it reads)":                    6936,
+		"TryParseMailboxValue(a string)":                                3079,
+		"TryParseMailboxValueBytes(among octets of no UTF-8)":           3079,
+		"TryParseMailboxValueBytes(among what it reads)":                3079,
+		"TryParseMailboxValueBytes(cut at its end)":                     3079,
+		"TryParseMailboxValueBytes(whole)":                              3079,
+		"TryParseMailboxValueBytes(with room past it)":                  3079,
+		"TryParseMailboxValueRange(among no UTF-8)":                     3079,
+		"TryParseMailboxValueRange(among what it reads)":                3079,
+		"TryParseRange(among no UTF-8)":                                 27081,
+		"TryParseRange(among what it reads)":                            27081,
+		"TryParseString(a string)":                                      27081,
+		"TryParseStringBytes(among octets of no UTF-8)":                 23491,
+		"TryParseStringBytes(among what it reads)":                      23491,
+		"TryParseStringBytes(cut at its end)":                           23491,
+		"TryParseStringBytes(whole)":                                    23491,
+		"TryParseStringBytes(with room past it)":                        23491,
+		"TryParseStringRange(among no UTF-8)":                           27081,
+		"TryParseStringRange(among what it reads)":                      27081,
+		"TryParseURITemplateValue(a string)":                            3590,
+		"TryParseURITemplateValueRange(among no UTF-8)":                 3590,
+		"TryParseURITemplateValueRange(among what it reads)":            3590,
+		"TryParseUint64(a string)":                                      1840,
+		"TryParseUint64Bytes(among octets of no UTF-8)":                 1840,
+		"TryParseUint64Bytes(among what it reads)":                      1840,
+		"TryParseUint64Bytes(cut at its end)":                           1840,
+		"TryParseUint64Bytes(whole)":                                    1840,
+		"TryParseUint64Bytes(with room past it)":                        1840,
+		"TryParseUint64Range(among no UTF-8)":                           1840,
+		"TryParseUint64Range(among what it reads)":                      1840,
+		"Valid(a string)":                                               27081,
+		"ValidBytes(among octets of no UTF-8)":                          23491,
+		"ValidBytes(among what it reads)":                               23491,
+		"ValidBytes(cut at its end)":                                    23491,
+		"ValidBytes(whole)":                                             23491,
+		"ValidBytes(with room past it)":                                 23491,
+		"ValidIPv4Network(a string)":                                    199,
+		"ValidIPv6Network(a string)":                                    149,
+		"ValidRange(among no UTF-8)":                                    27081,
+		"ValidRange(among what it reads)":                               27081,
+		"Writable":                                                      4848,
+		"Writable again":                                                957,
+		"WritableBits":                                                  2422,
+		"WritableBits again":                                            477,
+		"WritableIPv4Bits":                                              61,
+		"WritableIPv4Bits again":                                        15,
+		"WritableIPv6Bits":                                              160,
+		"WritableIPv6Bits again":                                        18,
+		"WritableString":                                                21562,
+		"WritableUint64":                                                160,
+		"by NewEUIFormat":                                               34449,
+		"by NewEUIFormat with the reader's read refusal alone":          1329,
+		"by NewEUIFormat with the reader's refusals":                    34449,
+		"by NewEUIFormat with the reader's write refusal alone":         33120,
+		"by NewHostFormat":                                              16349,
+		"by NewHostFormat with the reader's read refusal alone":         837,
+		"by NewHostFormat with the reader's refusals":                   16349,
+		"by NewHostFormat with the reader's write refusal alone":        15512,
+		"by NewHostNameFormat":                                          71268,
+		"by NewHostNameFormat with the reader's read refusal alone":     3564,
+		"by NewHostNameFormat with the reader's refusals":               71268,
+		"by NewHostNameFormat with the reader's write refusal alone":    67704,
+		"by NewHostPortFormat":                                          31477,
+		"by NewHostPortFormat with the reader's read refusal alone":     2301,
+		"by NewHostPortFormat with the reader's refusals":               31477,
+		"by NewHostPortFormat with the reader's write refusal alone":    29176,
+		"by NewIPv4AddressFormat":                                       24879,
+		"by NewIPv4AddressFormat with the reader's read refusal alone":  2367,
+		"by NewIPv4AddressFormat with the reader's refusals":            24879,
+		"by NewIPv4AddressFormat with the reader's write refusal alone": 22512,
+		"by NewIPv4NetworkFormat":                                       8764,
+		"by NewIPv4NetworkFormat with the reader's read refusal alone":  1428,
+		"by NewIPv4NetworkFormat with the reader's refusals":            8764,
+		"by NewIPv4NetworkFormat with the reader's write refusal alone": 7336,
+		"by NewIPv6AddressFormat":                                       26496,
+		"by NewIPv6AddressFormat with the reader's read refusal alone":  3144,
+		"by NewIPv6AddressFormat with the reader's refusals":            26496,
+		"by NewIPv6AddressFormat with the reader's write refusal alone": 23352,
+		"by NewIPv6NetworkFormat":                                       5507,
+		"by NewIPv6NetworkFormat with the reader's read refusal alone":  915,
+		"by NewIPv6NetworkFormat with the reader's refusals":            5507,
+		"by NewIPv6NetworkFormat with the reader's write refusal alone": 4592,
+		"by NewIRIFormat":                                               105386,
+		"by NewIRIFormat with the reader's read refusal alone":          4530,
+		"by NewIRIFormat with the reader's refusals":                    105386,
+		"by NewIRIFormat with the reader's write refusal alone":         100856,
+		"by NewMailboxFormat":                                           54240,
+		"by NewMailboxFormat with the reader's read refusal alone":      1824,
+		"by NewMailboxFormat with the reader's refusals":                54240,
+		"by NewMailboxFormat with the reader's write refusal alone":     52416,
+		"by NewURITemplateFormat":                                       22392,
+		"by NewURITemplateFormat with the reader's read refusal alone":  2883,
+		"by NewURITemplateFormat with the reader's refusals":            22392,
+		"by NewURITemplateFormat with the reader's write refusal alone": 19509,
+		"by StandardEUI":                                                18816,
+		"by StandardEUI64":                                              15633,
+		"by StandardHost":                                               16349,
+		"by StandardHostName":                                           69960,
+		"by StandardHostPort":                                           19944,
+		"by StandardIPv4Address":                                        18458,
+		"by StandardIPv4Network":                                        2196,
+		"by StandardIPv6Address":                                        20939,
+		"by StandardIPv6Network":                                        1948,
+		"by StandardIRI":                                                50046,
+		"by StandardMailbox":                                            15797,
+		"by StandardURI":                                                39387,
+		"by StandardURITemplate":                                        19272,
+		"by the package":                                                1754,
+		"read again":                                                    337,
+		"read again, nothing read":                                      18,
+		"read back":                                                     1041,
 	},
 }
 

@@ -14,6 +14,7 @@ import (
 	"go/parser"
 	"go/token"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"runtime"
@@ -85,6 +86,21 @@ const (
 // Calls is what a value function the reader hands a read was handed, a slice a call.
 type Calls struct{ Of [][]any }
 
+// A Form is a form a read takes a text in: a string, a range of a string, or a range of a []byte.
+type Form int
+
+const (
+	FormString Form = iota
+	FormRange
+	FormBytes
+)
+
+// The forms by the names of the run's notes, and by the suffix a method of the form adds.
+var (
+	formNames    = [3]string{"a string", "a range of a string", "a range of octets"}
+	formSuffixes = [3]string{"", "Range", "Bytes"}
+)
+
 // A Read is one read of a format: a method of the format by its name, whose forms of a range of
 // a string and of a []byte add "Range" and "Bytes" to it; or a function of the package, given as
 // its forms, the format its first argument where the library has one.
@@ -102,8 +118,10 @@ type Read struct {
 	// The arguments after the text and the range, made for each call: a value function that
 	// records into the reader's Calls.
 	Extra func(calls *Calls) []any
-	// Whether the read has no form of a range.
-	Whole bool
+	// The forms of a method of the format, each stated by its own; all three where nil. A
+	// function's forms are those Func gives. A form the read has not is asked of no case, and the
+	// run's notes list it under NOT HELD by its name.
+	Forms []Form
 	// The read's answer as a case states it, given what the value function was handed; the
 	// format's Fields of it by default.
 	Answer func(v any, calls *Calls) (any, error)
@@ -111,13 +129,20 @@ type Read struct {
 	Expected func(accepted any, text string) any
 }
 
-// A Write is one write of a format, by the name of its method, and its check.
+// A Write is one write of a format, by the name of its method, and its check; or a function of
+// the package, or a method expression of the value's type, in Func.
 type Write struct {
 	Name string
 	// The arguments after dst, of the value as a case states it and as the port holds it; false
-	// where the write's type cannot hold the value exactly, which is then no question of it.
+	// where the write's type cannot hold the value exactly, which is then no question of it. Of a
+	// method expression, the receiver is the first.
 	Args  func(fields, held any) ([]any, bool)
 	Check string
+	// The function in place of a method of the format, called with the format first where the
+	// format has a factory, then Args, and no destination. Its first result is the text written,
+	// a string or a []byte, and its last an error. It takes no check; the holds of a destination
+	// are listed under NOT HELD by name.
+	Func any
 }
 
 // A WriteText is the write of a text as given, and its check.
@@ -200,6 +225,18 @@ type FormatAdapter struct {
 	// figure an option holds by default.
 	DigitRun      func(option, text string, options map[string]any) (int64, bool)
 	OptionDefault func(option string) (int64, bool)
+	// The port's value of an option's figure: of the option as the case sets it, or of its
+	// default where the case does not, as the library's refusal holds it and as a caller's
+	// refusal is handed it; false where the adapter states none. The bound of a refusal for an
+	// option on the value, and of a refusal for a reason of a digit bound, is held to it. Where it
+	// is nil or false, an integer option is held as the case sets it or as OptionDefault gives
+	// it, and any other is listed under NOT HELD.
+	Figure func(option string, c *Case) (any, bool)
+	// The parts of a case's input a refusal must not hold whatever their length: each, where the
+	// input holds it, is moved to other characters of its kind, the text read again, and where
+	// the refusal is the same, its words must be too. A run of three code points of the input is
+	// held without it; a shorter one of printable ASCII is held only by it.
+	HiddenParts func(c *Case) []string
 	// What else a case asks of the library, each difference a line, asked through the Asker;
 	// and the names of what it asks.
 	More         func(c *Case, ask *Asker) []string
@@ -232,6 +269,7 @@ type Counts struct {
 
 // A Section is what the adapter asks of a section of the README the reader does not read by its
 // heading: each question by its name with the times the suite asks it, or why it asks nothing.
+// The reader names apart a section whose tables of names it reads and holds to the listing.
 type Section struct {
 	Asks map[string]int
 	Why  string
@@ -265,8 +303,12 @@ type Adapter struct {
 	Untabled map[string]string
 	// Of each format, the reasons, constraints and limits no case of it states, each with why.
 	Uncased map[string]map[string]string
-	// Each section of the README outside the contract the reader does not read by its heading.
+	// Each section of the README outside the contract the reader does not read by its heading;
+	// one whose tables of names the reader reads may be left out.
 	Sections map[string]Section
+	// Of each type of the library's refusal, the types of its refusals it may hold inside it, which
+	// errors.Unwrap gives; each is held as the refusal is. Any other error inside one is a fault.
+	Wraps map[reflect.Type][]reflect.Type
 }
 
 // variable is the environment's name of a checkout of the hub to read in place of the fetch's.
@@ -503,6 +545,8 @@ type Hub struct {
 	tally    *tally
 	// What each interface's methods name their parameters, by the interface.
 	params map[reflect.Type]map[string][]string
+	// How the checkout was held to the pin (checkoutFaults), a note of the run.
+	pinHeld string
 }
 
 func (h *Hub) cases() []*Case {
@@ -553,13 +597,7 @@ func openHub(a *Adapter, root string) *Hub {
 	}
 	h := &Hub{adapter: a, root: root, formats: map[string]*format{}, tally: newTally(),
 		params: map[reflect.Type]map[string][]string{}}
-	pin, err := os.ReadFile(filepath.Join(root, "PIN"))
-	switch {
-	case err != nil:
-		h.faults = append(h.faults, fmt.Sprintf("the checkout at %s states no commit in PIN: fetch the suite", root))
-	case strings.TrimSpace(string(pin)) != a.Pin:
-		h.faults = append(h.faults, fmt.Sprintf("the checkout is at %s, not %s", strings.TrimSpace(string(pin)), a.Pin))
-	}
+	h.faults = append(h.faults, h.checkoutFaults()...)
 	dir := filepath.Join(root, "conformance", "cases")
 	data, err := os.ReadFile(filepath.Join(dir, "README.md"))
 	if err != nil {
@@ -589,6 +627,48 @@ func openHub(a *Adapter, root string) *Hub {
 	return h
 }
 
+// checkoutFaults holds the checkout to the adapter's pin. Its PIN must state the pin; and where it
+// is a git checkout, its HEAD must be the pin, and its conformance/ as that commit holds it, with
+// no file changed, added or taken away. A checkout that is no git checkout, as a copy is, is held
+// by its PIN alone, which the run's notes say; one with no PIN is a fault.
+func (h *Hub) checkoutFaults() []string {
+	var faults []string
+	root, pinned := h.root, h.adapter.Pin
+	pin, err := os.ReadFile(filepath.Join(root, "PIN"))
+	switch {
+	case err != nil:
+		return []string{fmt.Sprintf("the checkout at %s states no commit in PIN: fetch the suite", root)}
+	case strings.TrimSpace(string(pin)) != pinned:
+		faults = append(faults, fmt.Sprintf("the checkout is at %s, not %s", strings.TrimSpace(string(pin)), pinned))
+	}
+	if _, err := os.Stat(filepath.Join(root, ".git")); err != nil {
+		h.pinHeld = "NOT HELD: the checkout is no git checkout, and its PIN alone is held to the pin"
+		return faults
+	}
+	git := func(args ...string) (string, error) {
+		cmd := exec.Command("git", append([]string{"-C", root}, args...)...)
+		cmd.Env = append(os.Environ(), "GIT_OPTIONAL_LOCKS=0")
+		out, err := cmd.Output()
+		return strings.TrimSpace(string(out)), err
+	}
+	head, err := git("rev-parse", "--verify", "HEAD^{commit}")
+	if err != nil {
+		return append(faults, fmt.Sprintf("git reads no commit of the checkout at %s: %v", root, err))
+	}
+	if head != pinned {
+		faults = append(faults, fmt.Sprintf("the checkout's HEAD is %s, not %s", head, pinned))
+	}
+	status, err := git("status", "--porcelain", "--untracked-files=all", "--ignored=no", "--", "conformance")
+	switch {
+	case err != nil:
+		faults = append(faults, fmt.Sprintf("git reads no status of the checkout at %s: %v", root, err))
+	case status != "":
+		faults = append(faults, fmt.Sprintf("the checkout's conformance/ is not as its HEAD holds it: %d paths differ", len(strings.Split(status, "\n"))))
+	}
+	h.pinHeld = "HELD: the checkout's HEAD is the pin, and its conformance/ is as that commit holds it"
+	return faults
+}
+
 // adapterFaults is where the adapter departs from the library it states: an interface's
 // parameters the source does not name, an entry point the format has not, and the formats'
 // methods, asked or set aside, both ways (exportFaults holds the package's names).
@@ -614,10 +694,22 @@ func (h *Hub) adapterFaults() []string {
 		for _, r := range fa.Reads {
 			for i, fn := range r.Func {
 				n := funcName(fn)
-				want := r.Name + []string{"", "Range", "Bytes"}[i]
+				want := r.Name + formSuffixes[i]
 				if n != want && fn != nil {
 					faults = append(faults, fmt.Sprintf("the adapter's read %s of %s gives %s as its form %s", r.Name, name, n, want))
 				}
+			}
+			faults = append(faults, r.formsFaults(name)...)
+		}
+		for _, w := range fa.Writes {
+			if w.Func == nil {
+				continue
+			}
+			if n := funcName(w.Func); n != w.Name {
+				faults = append(faults, fmt.Sprintf("the adapter's write %s of %s is the function %q", w.Name, name, n))
+			}
+			if w.Check != "" {
+				faults = append(faults, fmt.Sprintf("the adapter's write %s of %s is a function, and states the check %s, which the reader asks only of a method", w.Name, name, w.Check))
 			}
 		}
 		if fa.Factory == nil {
@@ -626,8 +718,9 @@ func (h *Hub) adapterFaults() []string {
 					faults = append(faults, fmt.Sprintf("the adapter of %s, of no factory, asks %s of no format", name, r.Name))
 				}
 			}
-			if len(fa.Writes) > 0 || fa.WriteText != nil || fa.Refusals[0] != nil {
-				faults = append(faults, fmt.Sprintf("the adapter of %s, of no factory, states a write or a caller's refusal", name))
+			methods := slices.ContainsFunc(fa.Writes, func(w Write) bool { return w.Func == nil })
+			if methods || fa.WriteText != nil || fa.Refusals[0] != nil {
+				faults = append(faults, fmt.Sprintf("the adapter of %s, of no factory, states a write of a format or a caller's refusal", name))
 			}
 			continue
 		}
@@ -652,13 +745,16 @@ func (h *Hub) adapterFaults() []string {
 			if r.function() {
 				continue
 			}
-			need(r.Name)
-			if !r.Whole {
-				need(r.Name + "Range")
-				need(r.Name + "Bytes")
+			for form := range formSuffixes {
+				if r.hasForm(Form(form)) {
+					need(r.Name + formSuffixes[form])
+				}
 			}
 		}
 		for _, w := range fa.Writes {
+			if w.Func != nil {
+				continue
+			}
 			need(w.Name)
 			if w.Check != "" {
 				need(w.Check)
@@ -688,6 +784,53 @@ func (h *Hub) adapterFaults() []string {
 			}
 		}
 	}
+	return append(faults, h.wrapsFaults()...)
+}
+
+// formsFaults is where a read's forms are stated other than as one by one: of a function, which
+// Func states; none; a form twice; or no form of the three.
+func (r Read) formsFaults(format string) []string {
+	var faults []string
+	if r.Forms != nil && r.function() {
+		faults = append(faults, fmt.Sprintf("the adapter's read %s of %s is a function, and states Forms beside Func", r.Name, format))
+	}
+	if r.Forms != nil && len(r.Forms) == 0 {
+		faults = append(faults, fmt.Sprintf("the adapter's read %s of %s states no form", r.Name, format))
+	}
+	for i, f := range r.Forms {
+		switch {
+		case f < FormString || f > FormBytes:
+			faults = append(faults, fmt.Sprintf("the adapter's read %s of %s states a form %d, which is none", r.Name, format, f))
+		case slices.Contains(r.Forms[:i], f):
+			faults = append(faults, fmt.Sprintf("the adapter's read %s of %s states the form %s twice", r.Name, format, formNames[f]))
+		}
+	}
+	return faults
+}
+
+// wrapsFaults is where the adapter's statement of what a refusal holds inside it departs: a type
+// that is no refusal of a format, and a refusal said to hold none.
+func (h *Hub) wrapsFaults() []string {
+	var faults []string
+	stated := map[reflect.Type]bool{}
+	for _, fa := range h.adapter.Formats {
+		for _, t := range fa.RefusalTypes {
+			stated[t] = true
+		}
+	}
+	keys := make([]reflect.Type, 0, len(h.adapter.Wraps))
+	for t := range h.adapter.Wraps {
+		keys = append(keys, t)
+	}
+	slices.SortFunc(keys, func(a, b reflect.Type) int { return strings.Compare(a.String(), b.String()) })
+	for _, t := range keys {
+		switch {
+		case !stated[t]:
+			faults = append(faults, fmt.Sprintf("the adapter states what %s holds inside it, and it is no refusal of a format", t))
+		case len(h.adapter.Wraps[t]) == 0:
+			faults = append(faults, fmt.Sprintf("the adapter states that %s holds nothing inside it", t))
+		}
+	}
 	return faults
 }
 
@@ -710,7 +853,11 @@ func (h *Hub) makeFormat(fa *FormatAdapter, options map[string]any, callers *Cal
 	if fa.Factory == nil {
 		return nil, nil
 	}
-	given, err := fa.Options(options, callers)
+	var given any
+	var err error
+	if panicked := capture(func() { given, err = fa.Options(options, callers) }); panicked != nil {
+		err = fmt.Errorf("the adapter's Options %w", panicked)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("%w: %v", errNoOptions, err)
 	}
@@ -733,6 +880,16 @@ func (h *Hub) makeFormat(fa *FormatAdapter, options map[string]any, callers *Cal
 // readmeFaults is where the README's tables and the adapter's listing part, both ways.
 func readmeFaults(r *readme, a *Adapter, formats map[string]*format) []string {
 	var faults []string
+	for _, row := range r.lengthProse {
+		if row.option != "max_length" || (row.ceiling < 0 && row.def < 0) {
+			continue
+		}
+		if !slices.ContainsFunc(r.lengths, func(l lengthRow) bool {
+			return (row.def < 0 || l.def == row.def) && (row.ceiling < 0 || l.ceiling == row.ceiling)
+		}) {
+			faults = append(faults, fmt.Sprintf("its table of %s under %s gives the default %d and the bound %d, which no row of its lengths gives", row.option, row.heading, row.def, row.ceiling))
+		}
+	}
 	known := func(name, heading string) *format {
 		f := formats[name]
 		if f == nil {
@@ -924,7 +1081,7 @@ func sectionsFaults(r *readme, a *Adapter) []string {
 		}
 	}
 	for _, h := range own {
-		if _, ok := a.Sections[h]; !ok {
+		if _, ok := a.Sections[h]; !ok && len(r.tabledIn[h]) == 0 {
 			faults = append(faults, fmt.Sprintf("its section %s is neither read by the reader nor stated by the adapter", h))
 		}
 	}

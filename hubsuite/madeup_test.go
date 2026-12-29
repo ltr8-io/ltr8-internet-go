@@ -13,13 +13,18 @@ package hubsuite_test
 //   - code-points and code-points-more-than: functions of the package and of no format, which
 //     count a text's code points and judge them against a bound, and refuse nothing.
 //   - word: a run of ASCII lower-case letters, read and written as a string, and taking no
-//     caller's refusal.
+//     caller's refusal; its TryParse has no form of octets. word-text is the same format, whose
+//     value is its text as given, written by the write of the text alone.
+//   - pair: two words joined by "=", read by a function of the package and of no format, and
+//     written by a function and by a method of the value. Its refusal of a word holds the word's
+//     refusal inside it.
 //   - digit-name: reads no text, and names a digit.
 //
 // madeBugs names the faults planted in it, each a wrong answer of one kind, which a test turns on.
 
 import (
 	"bytes"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"strconv"
@@ -69,15 +74,12 @@ type CountSyntaxError struct {
 	Reason CountReason
 	Index  int
 	held   any
-	cause  error
 }
 
 func (e *CountSyntaxError) Error() string {
 	message := fmt.Sprintf("count: refused for %s at %d", e.Reason, e.Index)
 	return message + madeHidden[e]
 }
-
-func (e *CountSyntaxError) Unwrap() error { return e.cause }
 
 func (e *CountSyntaxError) GoString() string {
 	if madeBug("leak-gostring") {
@@ -114,7 +116,10 @@ func (e *CountLimitError) Error() string {
 	return fmt.Sprintf("count: past the limit %s of %d at %d", e.Limit, e.Bound, e.Index)
 }
 
-type CountTextError struct{ Reason CountTextReason }
+type CountTextError struct {
+	Reason CountTextReason
+	held   any
+}
 
 func (e *CountTextError) Error() string { return "count: no text for " + string(e.Reason) }
 
@@ -161,6 +166,9 @@ func NewCountFormat(o CountOptions) (*CountFormat, error) {
 		refuse = func(s string) error { return fmt.Errorf("count: %w", errors.New(s)) }
 	}
 	if f.maxLength < 1 || f.maxLength > countCeiling || f.minLength < 0 || f.minLength > f.maxLength {
+		if madeBug("factory-beside") {
+			return f, refuse("count: the lengths admit nothing")
+		}
 		return nil, refuse("count: the lengths admit nothing")
 	}
 	if o.MaxDigits != nil && *o.MaxDigits < 1 {
@@ -248,8 +256,6 @@ func (r *madeCountRead) syntax(reason CountReason, index int) error {
 	e := &CountSyntaxError{Reason: reason, Index: index}
 	shown := r.shown()
 	switch {
-	case madeBug("unwrap"):
-		e.cause = errors.New("count: the host")
 	case madeBug("leak-message"):
 		madeHidden[e] = ": " + shown
 	case madeBug("leak-char"):
@@ -288,6 +294,16 @@ func (r *madeCountRead) syntax(reason CountReason, index int) error {
 		e.held = r.octets
 	case madeBug("leak-octets-copy") && r.isBytes:
 		e.held = bytes.Clone(r.octets[r.from:r.to])
+	case madeBug("leak-run-bytes") && len(shown) >= 4:
+		e.held = []byte(shown[1:4])
+	case madeBug("leak-ints"):
+		var ints []int
+		for _, b := range []byte(shown) {
+			ints = append(ints, int(b))
+		}
+		e.held = ints
+	case madeBug("leak-map-value"):
+		e.held = map[string]string{"k": strings.Clone(shown)}
 	}
 	return e
 }
@@ -312,6 +328,9 @@ func (r *madeCountRead) length(constraint CountConstraint, count, bound int64) e
 func (r *madeCountRead) bound(constraint CountConstraint, bound int64) error {
 	if r.refusal != nil && !madeBug("caller-ignored") {
 		from, to := r.handedRange()
+		if madeBug("count-handed-bound") {
+			bound++
+		}
 		return r.refusal.Bound(r.handedText(), from, to, r.handedFormat(), constraint, bound)
 	}
 	return &CountConstraintError{Constraint: constraint, Count: -1, Bound: bound}
@@ -406,6 +425,9 @@ func (f *CountFormat) ofString(text string, from, to int, quiet bool) *madeCount
 	r := &madeCountRead{f: f, str: text, from: from, to: to}
 	if !quiet || madeBug("quiet-calls-refusal") {
 		r.refusal = f.o.ReadRefusal
+	}
+	if !quiet && r.refusal == nil && f.o.WriteRefusal != nil && madeBug("read-asks-write") {
+		r.refusal = madeWriteRead{f, f.o.WriteRefusal}
 	}
 	return r
 }
@@ -566,7 +588,7 @@ func (f *CountFormat) spell(n int64) (string, error) {
 		if w != nil {
 			return "", w.Unwritable(f.handedWriteFormat(), reason)
 		}
-		return "", &CountTextError{reason}
+		return "", &CountTextError{Reason: reason}
 	}
 	text := strconv.FormatInt(n, 10)
 	if madeBug("write-wrong") {
@@ -611,6 +633,9 @@ func (f *CountFormat) spell(n int64) (string, error) {
 func (f *CountFormat) appendCount(dst []byte, n int64) ([]byte, error) {
 	text, err := f.spell(n)
 	if err != nil {
+		if e, ok := err.(*CountTextError); ok && madeBug("write-holds-dst") {
+			e.held = dst[:cap(dst)]
+		}
 		return madeRefusedWrite(dst, err)
 	}
 	if madeBug("write-drops-dst") {
@@ -636,6 +661,18 @@ func (f *CountFormat) writable(n int64) bool {
 }
 
 func (f *CountFormat) Writable(c Count) bool { return f.writable(c.N) }
+
+// CountOctets is the text of a count as octets, a function of the package.
+func CountOctets(f *CountFormat, n int64) ([]byte, error) {
+	text, err := f.spell(n)
+	if err != nil {
+		return nil, err
+	}
+	if madeBug("count-octets-wrong") {
+		text = "+" + text
+	}
+	return []byte(text), nil
+}
 
 func (f *CountFormat) WritableInt(n int64) bool {
 	writable := f.writable(n)
@@ -672,6 +709,8 @@ func (f *CountFormat) AppendString(dst []byte, text string) ([]byte, error) {
 	r := &madeCountRead{f: f, str: text, from: 0, to: len(text)}
 	if f.o.WriteRefusal != nil {
 		r.refusal = madeWriteRead{f, f.o.WriteRefusal}
+	} else if madeBug("write-asks-read") {
+		r.refusal = f.o.ReadRefusal
 	}
 	if _, _, err := f.scan(r); err != nil {
 		if e, ok := err.(*CountSyntaxError); ok && madeBug("write-str-leak") {
@@ -692,6 +731,7 @@ func (f *CountFormat) WritableString(text string) bool {
 type WordSyntaxError struct {
 	Reason CountReason
 	Index  int
+	held   any
 }
 
 func (e *WordSyntaxError) Error() string {
@@ -708,11 +748,15 @@ var StandardWord = &WordFormat{}
 
 func (f *WordFormat) why(part string, from int) error {
 	if part == "" {
-		return &WordSyntaxError{CountEmpty, from}
+		return &WordSyntaxError{Reason: CountEmpty, Index: from}
 	}
 	for at := range len(part) {
 		if c := part[at]; c < 'a' || c > 'z' {
-			return &WordSyntaxError{CountCharacter, from + at}
+			e := &WordSyntaxError{Reason: CountCharacter, Index: from + at}
+			if madeBug("word-leak-one") {
+				e.held = strings.Clone(part[:1])
+			}
+			return e
 		}
 	}
 	return nil
@@ -736,6 +780,18 @@ func (f *WordFormat) ParseBytes(text []byte, from, to int) (string, error) {
 
 func (f *WordFormat) Valid(text string) bool { return f.why(text, 0) == nil }
 
+func (f *WordFormat) TryParse(text string) (string, bool) { return f.TryParseRange(text, 0, len(text)) }
+
+func (f *WordFormat) TryParseRange(text string, from, to int) (string, bool) {
+	if madeBug("word-try-range") {
+		from = 0
+	}
+	if f.why(text[from:to], from) != nil {
+		return "", false
+	}
+	return text[from:to], true
+}
+
 func (f *WordFormat) ValidRange(text string, from, to int) bool {
 	return f.why(text[from:to], from) == nil
 }
@@ -745,16 +801,118 @@ func (f *WordFormat) ValidBytes(text []byte, from, to int) bool {
 }
 
 func (f *WordFormat) Append(dst []byte, word string) ([]byte, error) {
-	if err := f.why(word, 0); err != nil {
+	if err := f.why(word, 0); err != nil && !madeBug("word-append-accepts") {
 		if madeBug("leak-value") {
 			madeHidden[err] = ": " + word
 		}
 		return dst, err
 	}
+	if madeBug("word-append-wrong") {
+		return append(append(dst, word...), 's'), nil
+	}
 	return append(dst, word...), nil
 }
 
 func (f *WordFormat) Writable(word string) bool { return f.why(word, 0) == nil }
+
+// ── the format pair ─────────────────────────────────────────────────────────────────────────
+
+type PairReason string
+
+const (
+	PairSeparator PairReason = "SEPARATOR"
+	PairWord      PairReason = "WORD"
+)
+
+// A Pair is a key and its value, each a word.
+type Pair struct{ Key, Value string }
+
+// PairSyntaxError is the refusal of a pair; of a word, it holds the word's refusal inside it.
+type PairSyntaxError struct {
+	Reason PairReason
+	Index  int
+	word   error
+	held   []byte
+}
+
+func (e *PairSyntaxError) Error() string {
+	return fmt.Sprintf("pair: refused for %s at %d", e.Reason, e.Index) + madeHidden[e]
+}
+
+func (e *PairSyntaxError) Unwrap() error { return e.word }
+
+// madeWord is the refusal of a pair's word at from of its text, holding the word's own.
+func madeWord(word string, from int) error {
+	err := (&WordFormat{}).why(word, from)
+	if err == nil {
+		return nil
+	}
+	if madeBug("pair-inner-leak") {
+		err.(*WordSyntaxError).held = strings.Clone(word)
+	}
+	var inner error = err
+	if madeBug("unwrap-foreign") {
+		inner = errors.New("pair: a word")
+	}
+	e := &PairSyntaxError{Reason: PairWord, Index: from, word: inner}
+	if madeBug("pair-message-three") && len(word) >= 3 {
+		madeHidden[e] = " in " + word[:3]
+	}
+	return e
+}
+
+// ParsePair reads a pair.
+func ParsePair(text string) (Pair, error) {
+	at := strings.IndexByte(text, '=')
+	if at < 0 {
+		return Pair{}, &PairSyntaxError{Reason: PairSeparator, Index: len(text)}
+	}
+	if err := madeWord(text[:at], 0); err != nil {
+		return Pair{}, err
+	}
+	if err := madeWord(text[at+1:], at+1); err != nil {
+		return Pair{}, err
+	}
+	return Pair{text[:at], text[at+1:]}, nil
+}
+
+// PairText is the text of a key and its value.
+func PairText(key, value string) (string, error) {
+	for at, word := range []string{key, value} {
+		if err := madeWord(word, at*(len(key)+1)); err != nil {
+			if madeBug("pair-write-octets") {
+				err.(*PairSyntaxError).held, _ = hex.DecodeString(key)
+			}
+			if madeBug("pair-write-octets-message") {
+				octets, _ := hex.DecodeString(key)
+				madeHidden[err] = ": " + string(octets)
+			}
+			if madeBug("pair-write-leak") {
+				madeHidden[err] = ": " + value
+			}
+			if w, ok := err.(*PairSyntaxError).word.(*WordSyntaxError); ok && madeBug("pair-write-memory") {
+				w.held = value
+			}
+			if madeBug("pair-write-beside") {
+				return key + "=", err
+			}
+			return "", err
+		}
+	}
+	if madeBug("pair-write-wrong") {
+		return key + ":" + value, nil
+	}
+	return key + "=" + value, nil
+}
+
+// Text is the pair's text.
+func (p Pair) Text() (string, error) {
+	text, err := PairText(p.Key, p.Value)
+	if err == nil && madeBug("pair-method-wrong") {
+		return p.Value + "=" + p.Key, nil
+	}
+	return text, err
+}
 
 // ── the functions of no format ──────────────────────────────────────────────────────────────
 

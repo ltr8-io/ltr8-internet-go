@@ -127,27 +127,33 @@ Each is easy to break silently; the test that holds it is named.
 - **Every case of the hub's suite runs and passes**, but the 121 of a lone surrogate
   (`TestTheSuitePasses`). The port declares that it lacks `lone_surrogates`, `NOT_UNICODE` and
   `CODE_POINT`: its text is bytes, and the 5 of the second and the 4 of the third fall within the
-  121. It has `octets`, and runs those 1,541. The suite is asked by the reader of case format
-  version 3 in `hubsuite/`, of package `hubsuite_test`, of tests alone, whose shared files are
-  copied byte for byte from ltr8-io/ltr8-datetime-go at `d3ce85e`. Its `adapter_test.go` is the
-  one file of it that names this library: it states the library as the reader asks it, and the
-  figures of the run at the pin, each entry point's questions exactly. Every other file of
-  `hubsuite/` is the same in every Go port of the family, and names no library
+  121, which are counted once. It has `octets`, and runs those 1,541. The suite is asked by the
+  reader of case format version 3 in `hubsuite/`, of package `hubsuite_test`, of tests alone, whose
+  shared files are copied byte for byte from ltr8-io/ltr8-datetime-go at `b51c928`. Its
+  `adapter_test.go` is the one file of it that names this library: it states the library as the
+  reader asks it, and the figures of the run at the pin, each entry point's questions exactly.
+  Every other file of `hubsuite/` is the same in every Go port of the family, and names no library
   (`TestTheSharedFilesNameNoLibrary`). Each case is asked of every read in each of its forms, a
   string, a range of one among octets of no UTF-8 and among characters the format reads, and octets
   whole, among others, with room past them and cut at their end; of the format of its options, of
-  the standard one where it has none, and of one made with the reader's caller refusals; of
-  `AppendString`; and an accepted value of every write, into a destination with room and into a
-  full one. The line states every figure (`TestTheLineStatesEveryFigure`). The figures are those a
-  count of the case files makes (`TestTheFiguresAreCountedFromTheCases`), and a run is held to them
-  exactly (`TestTheFiguresOfTheAdapterAreHeld`). The suite is at its pin, and a checkout at another
-  commit or of none is a fault, never a skip (`TestACheckoutAtAnotherCommitOrNoneIsAFault`,
+  the standard one where it has none, of one made with the reader's caller refusals, and of one
+  with each of them alone; of `AppendString`; and an accepted value of every write, into a
+  destination with room and into a full one, and of each write that is a function: `NetworkText`,
+  `EncodePunycode` and `URITemplate.ExpandMap`. A `*HostPortSyntaxError` holds the host's
+  `*HostSyntaxError` inside it, as the adapter states. The line states every figure
+  (`TestTheLineStatesEveryFigure`). The figures are those a count of the case files makes
+  (`TestTheFiguresAreCountedFromTheCases`), and a run is held to them exactly
+  (`TestTheFiguresOfTheAdapterAreHeld`). The suite is at its pin, and a checkout at another commit
+  or of none is a fault, never a skip; a git checkout is held by its HEAD and its status
+  (`TestACheckoutAtAnotherCommitOrNoneIsAFault`, `TestAGitCheckoutIsHeldByItsCommitAndItsStatus`,
   `TestTheEnvironmentNamesACheckoutHeldToThePin`, `TestTheScriptFetchesThePin`,
-  `TestNoTestIsSkipped`). An allowed difference is judged both ways
-  (`TestAnAllowedDifferenceIsJudgedBothWays`). The reader does not yet ask the plain writes
-  `AddrText` and `NetworkText`, `EncodePunycode` or an expansion, and holds a refusal that unwraps
-  to none, which a `*HostPortSyntaxError` of `HOST` and `HOST_TOO_LONG` does: those cases fail,
-  and the reader's draft holds them as faults of its own.
+  `TestNoTestIsSkipped`). The shared `TestMain` refuses a `-run` or a `-skip` that leaves out
+  `TestTheSuitePasses`, and `-short`, so that one test is run beside it, as
+  `go test -run 'TestTheSuitePasses|TestName' ./hubsuite/`
+  (`TestASelectionThatLeavesOutTheSuiteIsRefused`). An allowed difference is judged both ways
+  (`TestAnAllowedDifferenceIsJudgedBothWays`). The reader's draft fails 15 cases, and its own
+  holds of the README, of what it calls an index absent; these are faults of the shared files, held
+  open in its draft.
 - **The reader fails what is wrong.** Each plant of the hub's own tool, of an answer, of a layout
   and of a write, fails it by the hold its note names (`TestEachPlantOfTheHubFailsByItsHold`), and
   so does each table of the README it reads, planted (`TestEachTableOfTheReadmeIsHeldBothWays`).
@@ -155,14 +161,36 @@ Each is easy to break silently; the test that holds it is named.
   place of the reader's caller refusal (`TestEachEntryPlantedWrongFails`,
   `TestEachEntryLeftOutFails`, `TestALibraryRefusalInPlaceOfACallersFails`). The reader's own tests
   ask a made-up library of `hubsuite/madeup_test.go` through a made-up hub, and plant a fault of
-  each hold in it (`TestTheMadeUpSuitePasses`, `TestEachFaultOfTheLibraryFailsByItsHold`,
+  each hold in it: an answer, a refusal held whole, nothing of the input in a refusal of a read or a
+  write, a caller's refusal handed what the shape names, a spelling out of bounds and its read back,
+  ranges and octets as Go has them, checks that agree, and a difference
+  (`TestTheMadeUpSuitePasses`, `TestEachFaultOfTheLibraryFailsByItsHold`,
   `TestEveryPlantIsOfTheLibrary`, `TestAWritersReasonGivenAsALimitIsHeldByName`,
   `TestTheEntriesOfTheMadeUpLibraryAreHeld`, `TestTheMadeUpFiguresAreCountedFromTheCases`,
   `TestEachTableOfTheMadeUpReadmeIsHeldBothWays`, `TestTheListingIsHeldToTheReadmeBothWays`,
   `TestAMadeUpCheckoutAtAnotherCommitIsAFault`, `TestAMadeUpDifferenceIsHeldBothWays`,
   `TestEachExportIsAskedOrSetAside`, `TestWhatIsNotHeldIsListed`,
   `TestARefusalOfAnotherPackageIsAFault`, `TestTheSurroundingsOfARangeAreHeld`,
-  `TestAQuestionTheShapeDoesNotAskIsAFault`, `TestEachArgumentTheShapeNamesIsHanded`).
+  `TestAQuestionTheShapeDoesNotAskIsAFault`, `TestEachArgumentTheShapeNamesIsHanded`,
+  `TestAWriteThatIsAFunctionIsNamedForIt`, `TestARefusalThatWrapsIsHeldToWhatTheAdapterStates`,
+  `TestACaseSkippedByTwoDeclarationsIsCountedOnce`,
+  `TestAnAnswerPlantedOnASkippedCaseIsPlantedAgain`, `TestTheFormsOfAReadAreHeld`,
+  `TestABoundHandedIsHeldThoughTheAdapterReadsItNot`, `TestTheFigureOfAnOptionIsHeld`,
+  `TestContinuesAreHeldToCharactersTheFormatReads`, `TestAWriteWithNoSpellingIsListed`,
+  `TestAFigureOfNoNameAskedIsAFault`, `TestOctetsAreCountedByMaximalSubparts`,
+  `TestThePartsHiddenAreHeldOfAReadThatIsAFunction`, `TestAStringOfBase16IsReadAsOctets`,
+  `TestAWriteThatIsAFunctionAnswersAText`, `TestTheProseOfTheLengthsIsHeldOfMaxLengthAlone`,
+  `TestTheCountedFiguresHoldEachName`, `TestEachPartOfARefusalAndAValueIsHeld`,
+  `TestALengthRowWithAnOptionHoldsTheCasesThatSetIt`,
+  `TestALimitOfTwoEndsHoldsATextToTheEndItBreaks`, `TestTwoMapsOfJSONAreTheSameOnlyByEveryKey`,
+  `TestALengthOfNeitherEndIsBrokenByAnyOtherCount`,
+  `TestThePartnerOfACaseIsOfItsFormatOptionsAndBound`, `TestTheRefusalACaseAsksIsOfItsKind`,
+  `TestTheSmallRulesOfAPortsRefusal`, `TestTheWordsOfARefusalAreHeldInEachForm`,
+  `TestATextIsAlteredOnlyPastTheIndex`, `TestACapabilityIsKnownByEachThatNamesIt`,
+  `TestTheFigureOfABoundIsOfItsOptionAndItsRow`,
+  `TestARefusalInsideAnotherIsOfTheLibraryToADepth`). Each check of the suite's files and of its
+  README, and each statement of the adapter, planted wrong in the made-up hub, is found
+  (`TestEachFaultOfTheMadeUpSuiteIsFound`, `TestEachStatementOfTheMadeUpAdapterIsHeld`).
 - **A refusal is syntax, a constraint or a limit, and a family's kinds share an interface**
   (`TestRefusalsAreParserErrorsAndHaveBounds`, `TestPunycodeLimitIsALimitError`,
   `TestABoundOfZeroIsAFigure`).

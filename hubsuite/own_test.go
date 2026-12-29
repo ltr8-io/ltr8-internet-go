@@ -8,6 +8,8 @@ package hubsuite_test
 import (
 	"errors"
 	"fmt"
+	"math"
+	"math/big"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -83,6 +85,21 @@ var madeCases = []madeFamily{
 		{"id": "words.v.1", "format": "word", "value": map[string]any{"word": "hello"}, "written": "hello"},
 		{"id": "words.v.2", "format": "word", "value": map[string]any{"word": "Hidden"}, "refused": map[string]any{"reason": "CHARACTER"}},
 	}},
+	// The family sorts first, so that the hub's tool plants the reason of a value written on its
+	// case of a lone surrogate, which the port skips by two declarations.
+	{"choice-pairs", []map[string]any{
+		{"id": "choice-pairs.a.1", "format": "pair", "input": "key=val", "accepted": map[string]any{"key": "key", "value": "val"}, "written": "key=val"},
+		{"id": "choice-pairs.r.1", "format": "pair", "input": "keyval", "refused": map[string]any{"reason": "SEPARATOR", "index": n(6)}},
+		{"id": "choice-pairs.r.2", "format": "pair", "input": "key=vAl", "refused": map[string]any{"reason": "WORD", "index": n(4)}},
+		{"id": "choice-pairs.v.1", "format": "pair", "value": map[string]any{"key": "abc", "value": "def"}, "written": "abc=def"},
+		{"id": "choice-pairs.v.3", "format": "pair", "value": map[string]any{"key": Lone{0x61, 0x62, 0xD800}, "value": "def"}, "refused": map[string]any{"reason": "SURROGATE"}},
+		{"id": "choice-pairs.v.2", "format": "pair", "value": map[string]any{"key": "abcdef", "value": "Cde"}, "refused": map[string]any{"reason": "WORD"}},
+	}},
+	{"word-texts", []map[string]any{
+		{"id": "word-texts.a.1", "format": "word-text", "input": "abc", "accepted": "abc"},
+		{"id": "word-texts.r.1", "format": "word-text", "input": "abC", "refused": map[string]any{"reason": "CHARACTER", "index": n(2)}},
+		{"id": "word-texts.r.2", "format": "word-text", "input": "", "refused": map[string]any{"reason": "EMPTY", "index": n(0)}},
+	}},
 	{"digit-names", []map[string]any{
 		{"id": "digit-names.n.1", "format": "digit-name", "options": map[string]any{"digit": n(3)}, "input": "", "accepted": "three"},
 		{"id": "digit-names.n.2", "format": "digit-name", "options": map[string]any{"digit": n(10)}, "input": "", "refused": map[string]any{"reason": "RANGE"}},
@@ -109,9 +126,10 @@ func madeCaps(families []madeFamily) [][2]any {
 	}
 	return [][2]any{
 		{"octets", count(func(c map[string]any) bool { _, ok := c["octets"]; return ok })},
-		{"lone_surrogates", count(func(c map[string]any) bool { _, ok := c["input"].(Lone); return ok })},
+		{"lone_surrogates", count(func(c map[string]any) bool { _, ok := c["input"].(Lone); return ok || holdsLone(c["value"]) })},
 		{"NEGATIVE", count(func(c map[string]any) bool { return refusedFor(c, "NEGATIVE") })},
 		{"RANGE", count(func(c map[string]any) bool { return refusedFor(c, "RANGE") })},
+		{"SURROGATE", count(func(c map[string]any) bool { return refusedFor(c, "SURROGATE") })},
 		{"write_options", count(func(c map[string]any) bool {
 			_, v := c["value"]
 			o, _ := c["options"].(map[string]any)
@@ -151,6 +169,8 @@ The contract, which this made-up hub does not restate.
 | ` + "`code-points`" + ` | a text, and octets | an integer |
 | ` + "`code-points-more-than`" + ` | a text, and octets | ` + "`true` or `false`" + ` |
 | ` + "`digit-name`" + ` | no text | the name |
+| ` + "`pair`" + ` | two words and ` + "`=`" + ` | ` + "`key` and `value`" + ` |
+| ` + "`word-text`" + ` | ASCII lower-case letters | the text |
 
 ## The writer's reasons
 
@@ -158,6 +178,7 @@ The contract, which this made-up hub does not restate.
 |---|---|---|
 | ` + "`NEGATIVE`" + ` | ` + "`count`" + ` | a count below zero |
 | ` + "`RANGE`" + ` | ` + "`count`" + ` | a count past 2^31 - 1 |
+| ` + "`SURROGATE`" + ` | ` + "`pair`" + ` | a word of a lone surrogate |
 
 ## The writer's options
 
@@ -175,9 +196,11 @@ The contract, which this made-up hub does not restate.
 
 | Reason | Format | ` + "`index`" + ` |
 |---|---|---|
-| ` + "`CHARACTER`" + ` | ` + "`count`, `word`" + ` | that character |
-| ` + "`EMPTY`" + ` | ` + "`count`, `word`" + ` | the text's length |
+| ` + "`CHARACTER`" + ` | ` + "`count`, `word`, `word-text`" + ` | that character |
+| ` + "`EMPTY`" + ` | ` + "`count`, `word`, `word-text`" + ` | the text's length |
 | ` + "`RANGE`" + ` | ` + "`count`, `digit-name`" + ` | the first digit, or none |
+| ` + "`SEPARATOR`" + ` | ` + "`pair`" + ` | the text's length |
+| ` + "`WORD`" + ` | ` + "`pair`" + ` | the word's start |
 
 ## The options
 
@@ -188,6 +211,13 @@ The contract, which this made-up hub does not restate.
 | ` + "`max`" + ` | ` + "`count`, `code-points-more-than`" + ` | a count |
 | ` + "`allow_plus`" + ` | ` + "`count`" + ` | a ` + "`+`" + ` |
 | ` + "`digit`" + ` | ` + "`digit-name`" + ` | a digit |
+
+## The length of a text
+
+| Option | Admits | Where a case does not set it |
+|---|---|---|
+| ` + "`min_length`" + ` | a text of at least this length, 0 or more | any length |
+| ` + "`max_length`" + ` | a text of at most this length, 1 to 64 | 8 |
 
 ## The names of digits
 
@@ -294,7 +324,8 @@ func madeCountOptions(options map[string]any, callers *Callers) (any, error) {
 		}
 	}
 	if callers != nil {
-		o.ReadRefusal, o.WriteRefusal = callers.Read.(CountReadRefusal), callers.Write.(CountWriteRefusal)
+		o.ReadRefusal, _ = callers.Read.(CountReadRefusal)
+		o.WriteRefusal, _ = callers.Write.(CountWriteRefusal)
 	}
 	return o, nil
 }
@@ -336,6 +367,8 @@ func madeRefusal(err error) (PortRefusal, bool) {
 	case *CountTextError:
 		return PortRefusal{Kind: KindUnwritable, Name: string(e.Reason), Index: -1, Count: -1}, true
 	case *WordSyntaxError:
+		return PortRefusal{Kind: KindSyntax, Name: string(e.Reason), Index: e.Index, Count: -1}, true
+	case *PairSyntaxError:
 		return PortRefusal{Kind: KindSyntax, Name: string(e.Reason), Index: e.Index, Count: -1}, true
 	case *strconv.NumError:
 		index, _ := strconv.Atoi(e.Num)
@@ -420,8 +453,9 @@ func madeCountFormat() *FormatAdapter {
 				Kind: Raising, Extra: madeValueFunction, Answer: madeThrough},
 		},
 		Writes: []Write{
-			{"Append", func(_, held any) ([]any, bool) { return []any{held}, true }, "Writable"},
-			{"AppendInt", func(fields, _ any) ([]any, bool) { return []any{fields.(map[string]any)["n"]}, true }, "WritableInt"},
+			{"Append", func(_, held any) ([]any, bool) { return []any{held}, true }, "Writable", nil},
+			{"AppendInt", func(fields, _ any) ([]any, bool) { return []any{fields.(map[string]any)["n"]}, true }, "WritableInt", nil},
+			{Name: "CountOctets", Func: CountOctets, Args: func(fields, _ any) ([]any, bool) { return []any{fields.(map[string]any)["n"]}, true }},
 		},
 		WriteText: &WriteText{"AppendString", "WritableString"},
 		Refusals:  [2]reflect.Type{reflect.TypeFor[CountReadRefusal](), reflect.TypeFor[CountWriteRefusal]()},
@@ -456,13 +490,14 @@ func madeWordFormat() *FormatAdapter {
 		return ok && len(m) == 1 && madeIsText(m["word"])
 	}
 	return &FormatAdapter{
-		Listing:        Listing{Options: map[string]Shape{}, Reasons: map[string]bool{"CHARACTER": true, "EMPTY": true}, Value: isWord, Writes: true, WritesValue: true},
-		Factory:        NewWordFormat,
-		Options:        func(map[string]any, *Callers) (any, error) { return WordOptions{}, nil },
-		StandardName:   "StandardWord",
-		Standard:       StandardWord,
-		Reads:          []Read{{Name: "Parse", Kind: Raising}, {Name: "Valid", Kind: Whether}},
-		Writes:         []Write{{"Append", func(_, held any) ([]any, bool) { return []any{held}, true }, "Writable"}},
+		Listing:      Listing{Options: map[string]Shape{}, Reasons: map[string]bool{"CHARACTER": true, "EMPTY": true}, Value: isWord, Writes: true, WritesValue: true},
+		Factory:      NewWordFormat,
+		Options:      func(map[string]any, *Callers) (any, error) { return WordOptions{}, nil },
+		StandardName: "StandardWord",
+		Standard:     StandardWord,
+		Reads: []Read{{Name: "Parse", Kind: Raising}, {Name: "Valid", Kind: Whether},
+			{Name: "TryParse", Kind: Quiet, Forms: []Form{FormString, FormRange}}},
+		Writes:         []Write{{"Append", func(_, held any) ([]any, bool) { return []any{held}, true }, "Writable", nil}},
 		RefusalTypes:   map[Kind]reflect.Type{KindSyntax: reflect.TypeFor[*WordSyntaxError]()},
 		OptionsRefusal: reflect.TypeOf(errors.New("")),
 		Value:          func(fields any) (any, error) { return fields.(map[string]any)["word"], nil },
@@ -471,6 +506,64 @@ func madeWordFormat() *FormatAdapter {
 				return map[string]any{"word": s}, nil
 			}
 			return nil, fmt.Errorf("a %T, not a string", v)
+		},
+		Around:       madeAround.strings,
+		AroundOctets: madeAround.octets,
+		Continues:    [2]string{"a", "c"},
+		HiddenParts:  madeFirstTwo,
+	}
+}
+
+// madeFirstTwo is the first two code points of a case's input.
+func madeFirstTwo(c *Case) []string { return []string{string(c.Input[:min(2, len(c.Input))])} }
+
+// madeWordTextFormat is the format word whose value is its text as given, written by the write of
+// the text alone.
+func madeWordTextFormat() *FormatAdapter {
+	fa := madeWordFormat()
+	fa.Listing = Listing{Options: map[string]Shape{}, Reasons: map[string]bool{"CHARACTER": true, "EMPTY": true},
+		Value: madeIsText, Writes: true, WritesByText: true}
+	fa.Value, fa.Fields = nil, nil
+	return fa
+}
+
+func madePairFormat() *FormatAdapter {
+	isWord := func(v any) bool {
+		_, lone := v.(Lone)
+		return madeIsText(v) || lone
+	}
+	return &FormatAdapter{
+		Listing: Listing{Options: map[string]Shape{}, Reasons: map[string]bool{"SEPARATOR": true, "WORD": true},
+			Value: func(v any) bool {
+				m, ok := v.(map[string]any)
+				return ok && len(m) == 2 && isWord(m["key"]) && isWord(m["value"])
+			}, Writes: true, WritesValue: true, WriterReasons: []string{"SURROGATE"}},
+		Reads: []Read{{Name: "ParsePair", Func: [3]any{ParsePair}, Kind: Raising}},
+		Writes: []Write{
+			{Name: "PairText", Func: PairText, Args: func(fields, _ any) ([]any, bool) {
+				m := fields.(map[string]any)
+				key, isKey := m["key"].(string)
+				value, isValue := m["value"].(string)
+				return []any{key, value}, isKey && isValue
+			}},
+			{Name: "Text", Func: Pair.Text, Args: func(_, held any) ([]any, bool) { return []any{held}, true }},
+		},
+		RefusalTypes: map[Kind]reflect.Type{KindSyntax: reflect.TypeFor[*PairSyntaxError]()},
+		Value: func(fields any) (any, error) {
+			m := fields.(map[string]any)
+			key, isKey := m["key"].(string)
+			value, isValue := m["value"].(string)
+			if !isKey || !isValue {
+				return nil, errors.New("a word of a lone surrogate")
+			}
+			return Pair{key, value}, nil
+		},
+		Fields: func(v any) (any, error) {
+			p, ok := v.(Pair)
+			if !ok {
+				return nil, fmt.Errorf("a %T, not a Pair", v)
+			}
+			return map[string]any{"key": p.Key, "value": p.Value}, nil
 		},
 		Around:       madeAround.strings,
 		AroundOctets: madeAround.octets,
@@ -507,8 +600,10 @@ func madeAdapter() *Adapter {
 	return &Adapter{
 		Hub: "ltr8-made-up", Pin: madePin, Source: "madeup_test.go",
 		Formats: map[string]*FormatAdapter{
-			"count": madeCountFormat(),
-			"word":  madeWordFormat(),
+			"count":     madeCountFormat(),
+			"word":      madeWordFormat(),
+			"word-text": madeWordTextFormat(),
+			"pair":      madePairFormat(),
 			"code-points": madeFunctionFormat(Read{Name: "CodePoints", Func: [3]any{CodePoints, nil, CodePointsBytes},
 				BytesAlone: true, Kind: Plain, Answer: func(v any, _ *Calls) (any, error) { return v, nil }},
 				map[string]Shape{}, madeIsInt),
@@ -526,7 +621,9 @@ func madeAdapter() *Adapter {
 		Counts:   madeCounts,
 		SetAside: map[string]string{},
 		Refusal:  madeRefusal,
-		Declared: map[string]string{capLone: "a Go string is of bytes, and holds no lone surrogate"},
+		Declared: map[string]string{capLone: "a Go string is of bytes, and holds no lone surrogate",
+			"SURROGATE": "a Go string holds no lone surrogate, which a word of the reason holds"},
+		Wraps: map[reflect.Type][]reflect.Type{reflect.TypeFor[*PairSyntaxError](): {reflect.TypeFor[*WordSyntaxError]()}},
 		Own: map[string]func(*Case) bool{
 			"code_points": func(c *Case) bool { return strings.HasPrefix(c.Format, "code-points") },
 		},
@@ -535,85 +632,91 @@ func madeAdapter() *Adapter {
 				Gives: map[string]any{"accepted": map[string]any{"n": int64(7)}, "written": "7"}},
 		},
 		Sections: map[string]Section{
-			"The formats":         {Why: "its table of the formats, read for their names"},
-			"The reasons":         {Why: "its table of the reasons, read and held to the listing"},
-			"The options":         {Why: "its table of the options, read and held to the listing"},
 			"The names of digits": {Asks: map[string]int{"DigitName": 2}},
 		},
 	}
 }
 
-var madeCounts = Counts{Run: 45, Skipped: map[string]int{capLone: 1}, Asked: map[string]int{
-	"Append(into a full slice)":                      43,
-	"Append(into a full slice) again":                4,
-	"Append(into room)":                              43,
-	"Append(into room) again":                        4,
-	"AppendInt(into a full slice)":                   37,
-	"AppendInt(into a full slice) again":             4,
-	"AppendInt(into room)":                           37,
-	"AppendInt(into room) again":                     4,
-	"AppendString(into a full slice)":                55,
-	"AppendString(into room)":                        55,
-	"CodePoints(a string)":                           3,
-	"CodePointsBytes(whole)":                         3,
-	"CodePointsMoreThan(a string)":                   3,
-	"CodePointsMoreThanBytes(whole)":                 3,
-	"DigitName":                                      2,
-	"NewCountFormat":                                 2,
-	"NewCountFormat with the reader's refusals":      2,
-	"Parse(a string)":                                69,
-	"ParseBytes(among octets of no UTF-8)":           69,
-	"ParseBytes(among what it reads)":                69,
-	"ParseBytes(cut at its end)":                     69,
-	"ParseBytes(whole)":                              69,
-	"ParseBytes(with room past it)":                  69,
-	"ParseCountValue(a string)":                      61,
-	"ParseCountValueBytes(among octets of no UTF-8)": 61,
-	"ParseCountValueBytes(among what it reads)":      61,
-	"ParseCountValueBytes(cut at its end)":           61,
-	"ParseCountValueBytes(whole)":                    61,
-	"ParseCountValueBytes(with room past it)":        61,
-	"ParseCountValueRange(among no UTF-8)":           61,
-	"ParseCountValueRange(among what it reads)":      61,
-	"ParseRange(among no UTF-8)":                     69,
-	"ParseRange(among what it reads)":                69,
-	"ParseString(a string)":                          61,
-	"ParseStringBytes(among octets of no UTF-8)":     61,
-	"ParseStringBytes(among what it reads)":          61,
-	"ParseStringBytes(cut at its end)":               61,
-	"ParseStringBytes(whole)":                        61,
-	"ParseStringBytes(with room past it)":            61,
-	"ParseStringRange(among no UTF-8)":               61,
-	"ParseStringRange(among what it reads)":          61,
-	"TryParse(a string)":                             61,
-	"TryParseBytes(among octets of no UTF-8)":        61,
-	"TryParseBytes(among what it reads)":             61,
-	"TryParseBytes(cut at its end)":                  61,
-	"TryParseBytes(whole)":                           61,
-	"TryParseBytes(with room past it)":               61,
-	"TryParseRange(among no UTF-8)":                  61,
-	"TryParseRange(among what it reads)":             61,
-	"Valid(a string)":                                69,
-	"ValidBytes(among octets of no UTF-8)":           69,
-	"ValidBytes(among what it reads)":                69,
-	"ValidBytes(cut at its end)":                     69,
-	"ValidBytes(whole)":                              69,
-	"ValidBytes(with room past it)":                  69,
-	"ValidRange(among no UTF-8)":                     69,
-	"ValidRange(among what it reads)":                69,
-	"Writable":                                       43,
-	"Writable again":                                 4,
-	"WritableInt":                                    37,
-	"WritableInt again":                              4,
-	"WritableString":                                 55,
-	"by NewCountFormat":                              1128,
-	"by NewCountFormat with the reader's refusals":   1128,
-	"by StandardCount":                               595,
-	"by the package":                                 12,
-	"read again":                                     2,
-	"read back":                                      9,
-	"by NewWordFormat":                               73,
-	"by StandardWord":                                73,
+var madeCounts = Counts{Run: 53, Skipped: map[string]int{capLone: 2, "SURROGATE": 1}, Asked: map[string]int{
+	"Append(into a full slice)":                               64,
+	"Append(into a full slice) again":                         6,
+	"Append(into room)":                                       64,
+	"Append(into room) again":                                 6,
+	"AppendInt(into a full slice)":                            52,
+	"AppendInt(into a full slice) again":                      6,
+	"AppendInt(into room)":                                    52,
+	"AppendInt(into room) again":                              6,
+	"AppendString(into a full slice)":                         77,
+	"AppendString(into room)":                                 77,
+	"CodePoints(a string)":                                    3,
+	"CodePointsBytes(whole)":                                  3,
+	"CodePointsMoreThan(a string)":                            3,
+	"CodePointsMoreThanBytes(whole)":                          3,
+	"DigitName":                                               2,
+	"NewCountFormat":                                          2,
+	"NewCountFormat with the reader's refusals":               2,
+	"Parse(a string)":                                         99,
+	"ParseBytes(among octets of no UTF-8)":                    99,
+	"ParseBytes(among what it reads)":                         99,
+	"ParseBytes(cut at its end)":                              99,
+	"ParseBytes(whole)":                                       99,
+	"ParseBytes(with room past it)":                           99,
+	"ParseCountValue(a string)":                               85,
+	"ParseCountValueBytes(among octets of no UTF-8)":          85,
+	"ParseCountValueBytes(among what it reads)":               85,
+	"ParseCountValueBytes(cut at its end)":                    85,
+	"ParseCountValueBytes(whole)":                             85,
+	"ParseCountValueBytes(with room past it)":                 85,
+	"ParseCountValueRange(among no UTF-8)":                    85,
+	"ParseCountValueRange(among what it reads)":               85,
+	"ParseRange(among no UTF-8)":                              99,
+	"ParseRange(among what it reads)":                         99,
+	"ParseString(a string)":                                   85,
+	"ParseStringBytes(among octets of no UTF-8)":              85,
+	"ParseStringBytes(among what it reads)":                   85,
+	"ParseStringBytes(cut at its end)":                        85,
+	"ParseStringBytes(whole)":                                 85,
+	"ParseStringBytes(with room past it)":                     85,
+	"ParseStringRange(among no UTF-8)":                        85,
+	"ParseStringRange(among what it reads)":                   85,
+	"TryParse(a string)":                                      99,
+	"TryParseBytes(among octets of no UTF-8)":                 85,
+	"TryParseBytes(among what it reads)":                      85,
+	"TryParseBytes(cut at its end)":                           85,
+	"TryParseBytes(whole)":                                    85,
+	"TryParseBytes(with room past it)":                        85,
+	"TryParseRange(among no UTF-8)":                           99,
+	"TryParseRange(among what it reads)":                      99,
+	"Valid(a string)":                                         99,
+	"ValidBytes(among octets of no UTF-8)":                    99,
+	"ValidBytes(among what it reads)":                         99,
+	"ValidBytes(cut at its end)":                              99,
+	"ValidBytes(whole)":                                       99,
+	"ValidBytes(with room past it)":                           99,
+	"ValidRange(among no UTF-8)":                              99,
+	"ValidRange(among what it reads)":                         99,
+	"Writable":                                                64,
+	"Writable again":                                          6,
+	"WritableInt":                                             52,
+	"WritableInt again":                                       6,
+	"WritableString":                                          77,
+	"by NewCountFormat":                                       1145,
+	"by NewCountFormat with the reader's refusals":            1145,
+	"by StandardCount":                                        602,
+	"by the package":                                          21,
+	"read again":                                              2,
+	"read back":                                               10,
+	"by NewWordFormat":                                        151,
+	"by StandardWord":                                         151,
+	"NewCountFormat with the reader's read refusal alone":     2,
+	"NewCountFormat with the reader's write refusal alone":    2,
+	"by NewCountFormat with the reader's read refusal alone":  185,
+	"by NewCountFormat with the reader's write refusal alone": 960,
+	"CountOctets":                                             52,
+	"CountOctets again":                                       6,
+	"PairText":                                                3,
+	"ParsePair(a string)":                                     3,
+	"Text":                                                    3,
 }}
 
 // madeHub is the made-up hub written under a directory of the test's, opened by the adapter.
@@ -679,7 +782,6 @@ var madePlants = []struct{ hold, bug, words string }{
 	{"a refusal held whole", "limit-bound", "the bound 2147483648, expected limit RANGE at 0"},
 	{"a refusal held whole", "subclass", "refused with a *hubsuite_test.OtherSyntaxError, no refusal the adapter states"},
 	{"a refusal held whole", "foreign", "refused with a *errors.errorString, no refusal the adapter states"},
-	{"a refusal held whole", "unwrap", "the refusal *hubsuite_test.CountSyntaxError holds an error inside it"},
 	{"a refusal held whole", "options-type", "NewCountFormat refused with a *fmt.wrapError, expected a *errors.errorString"},
 	{"a refusal held whole", "write-range-as-limit", "refused with limit RANGE: another kind or name, expected unwritable RANGE"},
 	{"nothing of the input", "leak-message", "Parse(a string)'s refusal Error() holds the whole text"},
@@ -694,6 +796,13 @@ var madePlants = []struct{ hold, bug, words string }{
 	{"nothing of the input", "leak-deep", "the error.held.in.in.in.in.in is the text read itself"},
 	{"nothing of the input", "leak-slice", "ParseBytes(among octets of no UTF-8)'s refusal the error.held is the octets read itself, the caller's own memory"},
 	{"nothing of the input", "leak-octets-copy", "ParseBytes(whole)'s refusal the error.held holds octets of the input"},
+	{"nothing of the input", "leak-octets-copy", "count-reads.octets.2: NewCountFormat.ParseBytes(whole)'s refusal the error.held holds octets of the input"},
+	{"nothing of the input", "write-holds-dst", "count-writes.w.2: NewCountFormat.Append(into room)'s refusal the error.held is dst itself, the caller's own memory"},
+	{"nothing of the input", "pair-write-memory", "choice-pairs.v.2: the package.PairText's refusal the error.word.held is a part of the value written itself, the caller's own memory"},
+	{"nothing of the input", "pair-write-octets-message", "choice-pairs.v.2: the package.PairText's refusal Error() holds the octets the caller gave"},
+	{"nothing of the input", "leak-run-bytes", "count-reads.r.5: NewCountFormat.Parse(a string)'s refusal the error.held holds octets of the input"},
+	{"nothing of the input", "leak-ints", "count-reads.octets.1: NewCountFormat.ParseBytes(whole)'s refusal the error.held holds a run of the input's octets as integers"},
+	{"nothing of the input", "leak-map-value", "the error.held[value] holds the whole text"},
 	{"nothing of the input", "write-leak", "Append(into room)'s refusal Error() holds the text the write would write"},
 	{"nothing of the input", "leak-value", "Append(into room)'s refusal Error() holds a string of the value"},
 	{"nothing of the input", "write-str-leak", "AppendString(into room)'s refusal Error() holds the whole text"},
@@ -719,6 +828,23 @@ var madePlants = []struct{ hold, bug, words string }{
 	{"checks agree", "writable-lies", "Writable answered true, expected false"},
 	{"checks agree", "check-calls-refusal", "WritableInt called the caller's refusal"},
 	{"an allowed difference", "no-difference", "count-reads.differs.1: listed as a difference, and the port answers as the hub does"},
+	{"a run of three code points", "pair-message-three", "choice-pairs.r.2: the package.ParsePair(a string)'s refusal Error() holds a run of three code points of the whole text"},
+	{"a part the adapter names", "word-leak-one", "words.r.1: NewWordFormat.Parse(a string)'s refusal changes with a part of the input the adapter names"},
+	{"a bound handed", "count-handed-bound", "count-options.again.1: NewCountFormat with the reader's refusals.Parse(a string) refused with constraint MAX: the caller refusal was handed the bound 42"},
+	{"the octets of a value", "pair-write-octets", "choice-pairs.v.2: the package.PairText's refusal the error.held holds octets of the input"},
+	{"a factory's answer", "factory-beside", "count-options.bad.1: NewCountFormat: the factory answered a format beside its error"},
+	{"a write that is a function", "pair-write-wrong", `the package.PairText wrote "abc:def", expected "abc=def"`},
+	{"a write that is a function", "pair-method-wrong", `the package.Text wrote "def=abc", expected "abc=def"`},
+	{"a write that is a function", "pair-write-beside", `the package.PairText refused, and answered "abcdef=" beside its refusal`},
+	{"a write that is a function", "pair-write-leak", "the package.PairText's refusal Error() holds a string of the value"},
+	{"a write that is a function", "count-octets-wrong", `NewCountFormat.CountOctets wrote "+5", expected "5"`},
+	{"a refusal that wraps", "unwrap-foreign", "the refusal *hubsuite_test.PairSyntaxError holds an error inside it, a *errors.errorString, which the adapter does not state it may"},
+	{"a refusal that wraps", "pair-inner-leak", "ParsePair(a string)'s refusal the error.word.held"},
+	{"one caller refusal alone", "write-asks-read", "NewCountFormat with the reader's read refusal alone.AppendString(into room) refused with syntax CHARACTER: the reader's caller refusal, and not the library's"},
+	{"one caller refusal alone", "read-asks-write", "NewCountFormat with the reader's write refusal alone.Parse(a string) refused with syntax CHARACTER: the reader's caller refusal, and not the library's"},
+	{"the forms a read has", "word-try-range", "NewWordFormat.TryParseRange(among no UTF-8) refused, expected accepted"},
+	{"a value of its text", "word-append-wrong", `word-texts.a.1: NewWordFormat.Append(into room) wrote "abcs", expected "abc"`},
+	{"a value of its text", "word-append-accepts", `word-texts.r.1: NewWordFormat.Append(into room) wrote "abC", expected syntax CHARACTER`},
 }
 
 // Each fault planted in the made-up library fails the made-up suite by the hold that names it.
@@ -808,6 +934,13 @@ func TestEachTableOfTheMadeUpReadmeIsHeldBothWays(t *testing.T) {
 	if len(plants) < 8 || renamed < 2 {
 		t.Fatalf("%d plants of the README, %d of a table of one row", len(plants), renamed)
 	}
+	// The default and the bound of max_length each moved, and the index of a reason.
+	of := func(words string) int {
+		return len(slices.DeleteFunc(slices.Clone(plants), func(p readmePlant) bool { return !holding(p.words, words) }))
+	}
+	if n, m := of("its table of max_length under The length of a text"), of("the README's table gives the reason "); n != 2 || m != 1 {
+		t.Fatalf("%d plants of the length's table, %d of a reason's index", n, m)
+	}
 	if departs := readmeDeparts(t, h, plants, madeAdapter); len(departs) > 0 {
 		t.Fatal(departs)
 	}
@@ -884,11 +1017,43 @@ func TestEachExportIsAskedOrSetAside(t *testing.T) {
 // adapter says asks nothing, with why.
 func TestWhatIsNotHeldIsListed(t *testing.T) {
 	l := madeHub(t).run(true, true, nil)
-	for _, want := range []string{"NOT HELD: the section The formats: its table of the formats, read for their names",
-		"the section The names of digits is asked through DigitName 2 times"} {
-		if !slices.Contains(l.notes, want) {
+	for _, want := range []string{
+		"HELD: the section The formats: its tables of each format are read and held to the adapter's listing both ways",
+		"NOT HELD: the checkout is no git checkout, and its PIN alone is held to the pin",
+		"NOT HELD: pair: the read ParsePair has no form of a range of a string, and no case is asked in it",
+		"NOT HELD: pair: the write PairText is a function, which takes no destination",
+		"NOT HELD: pair: the adapter names no part of the input a refusal must not hold whatever its length",
+		"NOT HELD: word: the parts of the input a refusal must not hold whatever their length are the adapter's, madeFirstTwo",
+		"the section The names of digits is asked through DigitName 2 times",
+		"NOT HELD: code-points: the read CodePoints of octets takes no range, and no case is asked of octets in a range",
+	} {
+		if !holding(l.notes, want) {
 			t.Errorf("no note %q in %v", want, l.notes)
 		}
+	}
+	// A section whose tables the reader reads, which the adapter says why it asks no more of, is
+	// listed apart from the tables it holds.
+	l = madeHub(t, func(a *Adapter) {
+		a.Sections["The formats"] = Section{Why: "its prose"}
+		a.Sections["The names of digits"] = Section{Why: "made up"}
+	}).run(true, true, nil)
+	for _, want := range []string{"NOT HELD: the section The formats, beside its tables: its prose",
+		"HELD: the section The formats: its tables", "NOT HELD: the section The names of digits: made up"} {
+		if !holding(l.notes, want) {
+			t.Errorf("no note %q in %v", want, l.notes)
+		}
+	}
+	// A format of a ranged read that no accepted text was read of with Continues is listed.
+	h := madeHub(t)
+	l = h.run(true, true, nil)
+	delete(h.tally.continued, "word")
+	if notes := h.notes(l); !holding(notes, "NOT HELD: word: no accepted text was read with the adapter's Continues beside it") || holding(notes, "NOT HELD: count: no accepted text") {
+		t.Error(notes)
+	}
+	// A writer's reason the README says has no case is listed with why.
+	p := madeSuitePlant{readmeFile, "| `NEGATIVE` | `count` | a count below zero |", "| `NEGATIVE` | `count` | no case: made up |", ""}
+	if l := openHub(madeAdapter(), madeSuitePlanted(t, p)).run(true, true, nil); !holding(l.notes, "the writer's reason NEGATIVE has no case: made up") {
+		t.Error(l.notes)
 	}
 }
 
@@ -955,5 +1120,865 @@ func TestEachArgumentTheShapeNamesIsHanded(t *testing.T) {
 	faults := madeFaults(h.run(false, true, nil))
 	if !slices.ContainsFunc(faults, func(f string) bool { return strings.Contains(f, "the caller refusal Syntax was handed no text") }) {
 		t.Fatal(faults[:min(len(faults), 6)])
+	}
+}
+
+// ── the holds of a format's shape, proved ───────────────────────────────────────────────────
+
+// madeLineFaults is every fault and failure of a run of the made-up hub with the adapter changed
+// and the library planted.
+func madeLineFaults(t *testing.T, change func(a *Adapter), bugs ...string) (*Line, []string) {
+	t.Helper()
+	planted(t, bugs...)
+	h := madeHub(t, change)
+	l := h.run(true, true, nil)
+	return l, append(slices.Clone(h.faults), madeFaults(l)...)
+}
+
+func holding(faults []string, words string) bool {
+	return slices.ContainsFunc(faults, func(f string) bool { return strings.Contains(f, words) })
+}
+
+// A write that is a function is named for it and takes no Check.
+func TestAWriteThatIsAFunctionIsNamedForIt(t *testing.T) {
+	for words, change := range map[string]func(a *Adapter){
+		`the adapter's write PairWrong of pair is the function "PairText"`: func(a *Adapter) { a.Formats["pair"].Writes[0].Name = "PairWrong" },
+		"is a function, and states the check Writable":                     func(a *Adapter) { a.Formats["pair"].Writes[0].Check = "Writable" },
+	} {
+		if faults := madeHub(t, change).faults; !holding(faults, words) {
+			t.Errorf("%s: %v", words, faults)
+		}
+	}
+}
+
+type madeWithIs struct{}
+
+func (*madeWithIs) Error() string { return "is" }
+func (*madeWithIs) Is(error) bool { return true }
+
+type madeWithAs struct{}
+
+func (*madeWithAs) Error() string { return "as" }
+func (*madeWithAs) As(any) bool   { return true }
+
+type madeWithUnwraps struct{}
+
+func (*madeWithUnwraps) Error() string   { return "unwraps" }
+func (*madeWithUnwraps) Unwrap() []error { return nil }
+
+// A refusal holds inside it only what the adapter states it may, and has no method by which
+// errors.Is and errors.As see into it but the Unwrap of what it may hold; and each statement of
+// what it may hold is of a refusal the format raises, and is seen in a whole run.
+func TestARefusalThatWrapsIsHeldToWhatTheAdapterStates(t *testing.T) {
+	_, faults := madeLineFaults(t, func(a *Adapter) { a.Wraps = nil })
+	for _, words := range []string{"holds an error inside it, a *hubsuite_test.WordSyntaxError, which the adapter does not state it may",
+		"the refusal *hubsuite_test.PairSyntaxError has a method Unwrap"} {
+		if !holding(faults, words) {
+			t.Errorf("no fault of %q", words)
+		}
+	}
+	_, faults = madeLineFaults(t, func(a *Adapter) {
+		pair := reflect.TypeFor[*PairSyntaxError]()
+		a.Wraps[pair] = append(a.Wraps[pair], reflect.TypeFor[*CountSyntaxError]())
+	})
+	if !holding(faults, "may hold a *hubsuite_test.CountSyntaxError inside it, and no refusal of the run does") {
+		t.Error("a wrap stated and unseen, and no fault")
+	}
+	for words, change := range map[string]func(a *Adapter){
+		"holds inside it, and it is no refusal of a format": func(a *Adapter) {
+			a.Wraps[reflect.TypeFor[*madeWithIs]()] = []reflect.Type{reflect.TypeFor[*WordSyntaxError]()}
+		},
+		"PairSyntaxError holds nothing inside it": func(a *Adapter) { a.Wraps[reflect.TypeFor[*PairSyntaxError]()] = nil },
+	} {
+		if faults := madeHub(t, change).faults; !holding(faults, words) {
+			t.Errorf("%s: %v", words, faults)
+		}
+	}
+	h := madeHub(t)
+	for _, each := range []struct {
+		t     reflect.Type
+		fault bool
+	}{{reflect.TypeFor[*madeWithIs](), true}, {reflect.TypeFor[*madeWithAs](), true},
+		{reflect.TypeFor[*madeWithUnwraps](), true}, {reflect.TypeFor[*PairSyntaxError](), false},
+		{reflect.TypeFor[*WordSyntaxError](), false}} {
+		if faults := h.methodFaults(each.t); (len(faults) > 0) != each.fault {
+			t.Errorf("%s: %v", each.t, faults)
+		}
+	}
+}
+
+// A case two declarations skip is counted once, and the line's figures sum to its cases.
+func TestACaseSkippedByTwoDeclarationsIsCountedOnce(t *testing.T) {
+	l := madeHub(t).run(true, true, nil)
+	sum := 0
+	for _, n := range l.skipped {
+		sum += n
+	}
+	if l.skippedCases != 2 || sum != 3 || len(lineDeparts(l)) > 0 {
+		t.Fatalf("%d skipped of %d by declaration: %v", l.skippedCases, sum, lineDeparts(l))
+	}
+	twice := *l
+	twice.skippedCases = sum
+	if len(lineDeparts(&twice)) == 0 {
+		t.Fatal("a case counted twice, and the line departs from nothing")
+	}
+}
+
+// An answer the hub's tool plants on a case the port skips is planted again on the cases the
+// port runs, and each plant then fails by its hold.
+func TestAnAnswerPlantedOnASkippedCaseIsPlantedAgain(t *testing.T) {
+	departs, skipped, again := hubPlantDeparts(t, madeHub(t), "answer", portHub().root, madeAdapter)
+	if !slices.Contains(skipped, "choice-pairs.v.3") || len(again) == 0 || len(departs) > 0 {
+		t.Fatalf("skipped %v, planted again %v: %v", skipped, again, departs)
+	}
+}
+
+// The forms a read states are each a form, once, of a read of the format's methods.
+func TestTheFormsOfAReadAreHeld(t *testing.T) {
+	read := func(a *Adapter) *Read { return &a.Formats["word"].Reads[2] }
+	for words, change := range map[string]func(a *Adapter){
+		"states no form":                  func(a *Adapter) { read(a).Forms = []Form{} },
+		"states the form a string twice":  func(a *Adapter) { read(a).Forms = []Form{FormString, FormString} },
+		"states a form 7, which is none":  func(a *Adapter) { read(a).Forms = []Form{Form(7)} },
+		"is a function, and states Forms": func(a *Adapter) { a.Formats["pair"].Reads[0].Forms = []Form{FormString} },
+	} {
+		if faults := madeHub(t, change).faults; !holding(faults, words) {
+			t.Errorf("%s: %v", words, faults)
+		}
+	}
+}
+
+// A bound a caller's refusal is handed is held though the adapter reads it not.
+func TestABoundHandedIsHeldThoughTheAdapterReadsItNot(t *testing.T) {
+	_, faults := madeLineFaults(t, func(a *Adapter) {
+		handed := a.Formats["count"].Handed
+		a.Formats["count"].Handed = func(method string, h map[string]any) PortRefusal {
+			p := handed(method, h)
+			p.Bound = nil
+			return p
+		}
+	}, "count-handed-bound")
+	if !holding(faults, "the caller refusal was handed the bound 42") {
+		t.Fatal(faults[:min(len(faults), 4)])
+	}
+}
+
+// An option's figure is held as the adapter states it: a float beside an integer option as its
+// value, a wrong figure as a fault, and one stated of no figure listed under NOT HELD.
+func TestTheFigureOfAnOptionIsHeld(t *testing.T) {
+	figure := func(by func(int64) any) func(a *Adapter) {
+		return func(a *Adapter) {
+			a.Formats["count"].Figure = func(option string, c *Case) (any, bool) {
+				n, ok := c.Options[option].(int64)
+				return by(n), ok && option == "max"
+			}
+		}
+	}
+	if l, faults := madeLineFaults(t, figure(func(n int64) any { return float64(n) })); !l.ok() {
+		t.Errorf("a float figure of an integer: %v", faults[:min(len(faults), 4)])
+	}
+	if _, faults := madeLineFaults(t, figure(func(n int64) any { return n + 1 })); !holding(faults, "refused with constraint MAX: the bound 41") {
+		t.Errorf("a wrong figure: %v", faults[:min(len(faults), 4)])
+	}
+	h := madeHub(t)
+	for _, c := range []*Case{{Format: "count", Options: map[string]any{"max": "41"}}, {Format: "count"}} {
+		if _, ok := h.figureOf(c, "max"); ok {
+			t.Errorf("a figure of %v", c.Options)
+		}
+	}
+	notes := h.notes(&Line{})
+	for _, words := range []string{"NOT HELD: count: 1 refusals for max, as a case sets it, whose figure the adapter states no value of",
+		"NOT HELD: count: 1 refusals for max, which the case does not set, whose default the adapter states no figure of"} {
+		if !holding(notes, words) {
+			t.Errorf("no note %q", words)
+		}
+	}
+}
+
+// Continues are characters the format reads: each is in a text of it a case accepts, and an
+// accepted text read again whole with them beside it gives another answer, on each side.
+func TestContinuesAreHeldToCharactersTheFormatReads(t *testing.T) {
+	_, faults := madeLineFaults(t, func(a *Adapter) { a.Formats["count"].Continues = [2]string{"x", "1"} })
+	if !holding(faults, `the adapter's Continues of count, "x", is in no text of it a case accepts`) || holding(faults, `count, "1"`) {
+		t.Errorf("one side: %v", faults)
+	}
+	h := madeHub(t)
+	h.run(true, true, nil)
+	// The first text read with each side changes its answer, and no more is read.
+	if seen := h.tally.continued["count"]; seen == nil || *seen != [3]int{1, 1, 1} {
+		t.Fatalf("the texts read with Continues: %v", seen)
+	}
+	h.tally.continued = map[string]*[3]int{"count": {4, 0, 1}}
+	if faults := h.continuesUnseen(); len(faults) != 1 || !strings.Contains(faults[0], `"1" before a text, changes the answer of none of the 4`) {
+		t.Fatal(faults)
+	}
+}
+
+func madeLastTwo(c *Case) []string { return []string{string(c.Input[max(0, len(c.Input)-2):])} }
+
+// The parts of the input a refusal must not hold are held of a read that is a function.
+func TestThePartsHiddenAreHeldOfAReadThatIsAFunction(t *testing.T) {
+	l, faults := madeLineFaults(t, func(a *Adapter) { a.Formats["pair"].HiddenParts = madeLastTwo })
+	if len(faults) > 0 || holding(l.notes, "pair: the adapter names no part") {
+		t.Fatal(faults, l.notes)
+	}
+	if holding(l.notes, "could not be moved") || holding(l.notes, "changes where they are moved") {
+		t.Fatal(l.notes)
+	}
+	// A part no character of which moves is listed, and not held.
+	l, _ = madeLineFaults(t, func(a *Adapter) {
+		a.Formats["pair"].HiddenParts = func(*Case) []string { return []string{"=", "", "nowhere"} }
+	})
+	if !holding(l.notes, "pair: the parts of the input the adapter names, in ") || !holding(l.notes, "reads whose refusal holds them, could not be moved") {
+		t.Fatal(l.notes)
+	}
+	if got := movedPart("9zZa1\u00e9-Y"); got != "0aAb2\u00e9-Z" {
+		t.Errorf("moved: %q", got)
+	}
+	_, faults = madeLineFaults(t, func(a *Adapter) { a.Formats["pair"].HiddenParts = madeLastTwo }, "pair-message-three")
+	if !holding(faults, "choice-pairs.r.2: the package.ParsePair(a string)'s refusal changes with a part of the input the adapter names") {
+		t.Fatal(faults)
+	}
+}
+
+// A string of a value is octets of base16 where it is an even count of six digits or more, of
+// one case.
+func TestAStringOfBase16IsReadAsOctets(t *testing.T) {
+	for text, want := range map[string]string{"abcdef": "\xab\xcd\xef", "ABCDEF": "\xab\xcd\xef", "abcd": "", "abcde": "", "aBcdef": "", "abcdeg": ""} {
+		got, ok := base16Octets(text)
+		if ok != (want != "") || ok && string(got) != want {
+			t.Errorf("%s: %q %v", text, got, ok)
+		}
+	}
+}
+
+// A write that is a function answers a text, a string or a []byte, and none beside a refusal.
+func TestAWriteThatIsAFunctionAnswersAText(t *testing.T) {
+	for _, each := range []struct {
+		o       outcome
+		refused bool
+		text    string
+		fault   string
+	}{{outcome{results: []any{"12", nil}}, false, "12", ""}, {outcome{results: []any{[]byte("12"), nil}}, false, "12", ""},
+		{outcome{results: []any{42, nil}}, false, "", "f answered a int, and no text"},
+		{outcome{results: []any{42, errors.New("x")}}, true, "", ""},
+		{outcome{results: []any{"12", errors.New("x")}}, true, "", `f refused, and answered "12" beside its refusal`}} {
+		text, fault := funcWritten("f", each.o, each.refused)
+		if text != each.text || fault != each.fault {
+			t.Errorf("%v: %q %q", each.o.results, text, fault)
+		}
+	}
+}
+
+// The README's prose table of the lengths is held to its ceilings of max_length alone.
+func TestTheProseOfTheLengthsIsHeldOfMaxLengthAlone(t *testing.T) {
+	r := &readme{lengthProse: []lengthProseRow{{"min_length", "H", 64, 8}, {"max_length", "H", -1, -1}}}
+	if faults := readmeFaults(r, &Adapter{}, map[string]*format{}); holding(faults, "its table of") {
+		t.Error(faults)
+	}
+	r.lengthProse = append(r.lengthProse, lengthProseRow{"max_length", "H", 64, 8})
+	if faults := readmeFaults(r, &Adapter{}, map[string]*format{}); !holding(faults, "its table of max_length under H gives the default 8 and the bound 64") {
+		t.Error(faults)
+	}
+}
+
+// The figures counted from the cases hold the adapter's skipped cases by name, and a format of
+// the reader's write refusal alone, asked no write, passes no count.
+func TestTheCountedFiguresHoldEachName(t *testing.T) {
+	h := madeHub(t, func(a *Adapter) { a.Counts.Skipped = map[string]int{capLone: 3, "SURROGATE": 1} })
+	if departs := countedDeparts(t, h); !holding(departs, "the cases of lone_surrogates skipped: the adapter states 3, and the cases count 2") {
+		t.Error(departs)
+	}
+	alone := "by count with the reader's write refusal alone"
+	if faults := byFaults(map[string]int{alone: 2}, map[string]int{}); !holding(faults, alone+", asked no write, passes its count by 2") {
+		t.Error(faults)
+	}
+}
+
+// A caller's refusal of a write handed a text, where the adapter states no Spelling, is listed.
+func TestAWriteWithNoSpellingIsListed(t *testing.T) {
+	l := madeHub(t, func(a *Adapter) { a.Formats["count"].Spelling = nil }).run(true, true, nil)
+	if !holding(l.notes, "count: ") || !holding(l.notes, "caller refusals of a write of a value were handed a text, which the adapter states no Spelling of") {
+		t.Fatal(l.notes)
+	}
+}
+
+// A figure of the adapter's that the run never asks, stated as 0, is a fault.
+func TestAFigureOfNoNameAskedIsAFault(t *testing.T) {
+	counts := Counts{Run: 1, Asked: map[string]int{"Nothing": 0}, Skipped: map[string]int{"none": 0}}
+	faults := figureFaults(counts, &Line{run: 1})
+	for _, name := range []string{"Nothing", "none"} {
+		if !holding(faults, "the adapter states "+name+" 0 times") {
+			t.Errorf("%s: %v", name, faults)
+		}
+	}
+}
+
+// Octets are counted as the contract counts them, each maximal subpart of an ill-formed
+// sequence one (Unicode section 3.9).
+func TestOctetsAreCountedByMaximalSubparts(t *testing.T) {
+	for octets, n := range map[string]int64{"": 0, "a": 1, "\xe2\x82": 1, "\xe2\x82a": 2, "\xf0\x90\x80": 1,
+		"\xed\xa0\x80": 3, "\xc0\x80": 2, "\xff": 1, "\xe2\x82\xac": 1, "\xf4\x90\x80\x80": 4, "\xe0\x80": 2,
+		"\xf1\x80\x80\xe2\x82": 2, "\U0001F40D\xff": 2, "\xe0\xa0": 1, "\xf4\x8f\xbf": 1, "\xed\x9f": 1} {
+		if got := codePointsOfOctets([]byte(octets)); got != n {
+			t.Errorf("% x: %d, and the contract counts %d", octets, got, n)
+		}
+	}
+}
+
+// ── each check of the suite and its README, planted ─────────────────────────────────────────
+
+// A madeSuitePlant is a change to one file of the made-up hub, and the words of the fault the
+// reader must find. A new that is "" takes the old away; a file that is a directory's name, or
+// that is taken away whole, is said by the plant's kind.
+type madeSuitePlant struct {
+	file, old, new, words string
+}
+
+const (
+	madeDelete  = "\x00delete"
+	madeDirOf   = "\x00dir"
+	readmeFile  = "README.md"
+	madeAddedJS = "added.json"
+)
+
+var deep = strings.Repeat("[", 70) + strings.Repeat("]", 70)
+
+var madeSuitePlants = []madeSuitePlant{
+	{"count-reads.json", `"id": "count-reads.a.1", "format": "count",`, `"id": "count-reads.a.1", "format": "count", "format": "count",`, `holds the key "format" twice`},
+	{"count-reads.json", "]}\n", "]} 0\n", "something follows the value"},
+	{"count-reads.json", `"input": "1x", "refused": {"reason": "CHARACTER", "index": 1}}`, `"input": "1x", "refused": {"reason": "CHARACTER", "index": 1.0}}`, "is no integer"},
+	{"count-reads.json", `"accepted": {"n": 12}`, `"accepted": {"n": 9007199254740992}`, "past 2^53 - 1"},
+	{"count-reads.json", `"accepted": {"n": 12}`, `"accepted": {"n": ` + deep + `}`, "nested past what the reader reads"},
+	{"count-reads.json", `"input": "12", "accepted"`, `"input": "1\ud8002", "accepted"`, "a string holds a lone surrogate"},
+	{"count-reads.json", `"input": "12", "accepted"`, "\"input\": \"1\n2\", \"accepted\"", "a control character in a string"},
+	{"digit-names.json", `"input": "", "accepted": "three"}`, `"input": "", "accepted": "\ud800"}`, "a string holds a lone surrogate, in accepted"},
+	{"count-reads.json", `"input": "12", "accepted"`, `"input": [55296, 1114112], "accepted"`, "holds what is no code point"},
+	{"count-reads.json", `"input": "12", "accepted"`, `"input": [49, 55357, 56832], "accepted"`, "holds a surrogate pair"},
+	{"count-reads.json", `{"family": "count-reads",`, `{"family": "count-readz",`, "the family is"},
+	{"count-reads.json", `"about": "The made-up count-reads."`, `"about": "The made-up count-reads"`, "about is no sentence"},
+	{"count-reads.json", `"written": "12"}`, `"written": "12", "zzz": 1}`, "keys the contract does not name"},
+	{"count-reads.json", `"id": "count-reads.a.1"`, `"id": "count-readz.a.1"`, "is not of its family"},
+	{"count-reads.json", `"id": "count-reads.a.1"`, `"id": "count-reads.a!1"`, "is not of its family"},
+	{"count-reads.json", `"options": {"max_length": 10}`, `"options": {"max_length": "10"}`, "the option max_length is"},
+	{"count-reads.json", `"input": "12", "accepted"`, `"input": "12", "octets": "3132", "accepted"`, `it holds ["input" "octets"]`},
+	{"code-points.json", `"input": "", "accepted": 0}`, `"value": 0, "written": ""}`, "its format writes no value"},
+	{"count-writes.json", `"value": {"n": 5}, "written": "5"}`, `"value": {"m": 5}, "written": "5"}`, "the value is"},
+	{"digit-names.json", `"input": "", "accepted": "three"}`, `"input": "x", "accepted": "three"}`, "holds a text that is not empty"},
+	{"count-reads.json", `"octets": "31ff32"`, `"octets": "3132"`, "its octets are UTF-8"},
+	{"count-reads.json", `"accepted": {"n": 12}`, `"accepted": {"m": 12}`, "accepted is"},
+	{"count-reads.json", `"options": {"max_length": 10}`, `"options": {"max_length": 65}`, "past its ceiling of 64, beside a subject"},
+	{"count-options.json", `"options": {"max_length": 65}, "refused": {"options": true}}`, `"options": {"max_length": 65}, "refused": {"options": true, "reason": "EMPTY"}}`, "a refusal of options holds"},
+	{"count-options.json", `"options": {"max_length": 65}, "refused": {"options": true}}`, `"options": {"max_length": 65}, "input": "1", "refused": {"options": true}}`, "it refuses its options, and asks something"},
+	{"count-options.json", `"input": "42", "refused": {"constraint": "max"}}`, `"input": "42", "refused": {"constraint": "min"}}`, `the format has no constraint "min"`},
+	{"count-options.json", `"options": {"min_length": 3}, "input": "12", "refused"`, `"input": "12", "refused"`, "min_length is not in force"},
+	{"count-options.json", `"refused": {"constraint": "min_length", "count": 2}}`, `"refused": {"constraint": "min_length", "count": -2}}`, "the count is"},
+	{"count-writes.json", `"refused": {"reason": "NEGATIVE"}}`, `"refused": {"reason": "NEGATIVE", "index": 0}}`, "a value's refusal holds an index"},
+	{"count-reads.json", `"input": "1x", "refused": {"reason": "CHARACTER", "index": 1}}`, `"input": "1x", "refused": {"reason": "CHARACTER"}}`, "its index is missing, or its reason names no position"},
+	{"count-reads.json", `"input": "1x", "refused": {"reason": "CHARACTER", "index": 1}}`, `"input": "1x", "refused": {"reason": "CHARACTER", "index": -1}}`, "the index is"},
+	{madeAddedJS, "", madeDirOf, "added.json is no regular file"},
+	{"words.json", "", madeDelete, "the README's family words has no file"},
+	{readmeFile, "The cases are written to version 3 of the case format.\n", "The cases are written to version 3 of the case format.\nThe cases are written to version 3 of the case format.\n", "states 2 versions"},
+	{readmeFile, "\n## The formats", "\r\n## The formats", "carriage return"},
+	{readmeFile, "## The names of digits\n", "## The names of digits\n\n## The names of digits\n", "is given 2 times"},
+	{readmeFile, "## The limits\n", "## The limitz\n", "it has no section The limits"},
+	{readmeFile, "| `max_digits` | `count` | `CHARACTER` |", "| `max_digits` | `count` | `CHARACTER`, `EMPTY` |", "names no one reason"},
+	{readmeFile, "| `write_reasons` |", "| `write_reasons` | 0 | made up |\n| `write_reasons` |", "its capability write_reasons has two rows"},
+	{readmeFile, "(count-reads.json)", "(count-readz.json)", "links to"},
+	{readmeFile, "## The capabilities\n", "## The capabilitiez\n", "it has no section The capabilities"},
+	{readmeFile, madeCapRow("count"), "", "its capabilities have no row of count"},
+	{readmeFile, "## The writer's options\n\n", "## The writer's options\n\nNo option of this library is a writer's.\n\n", "says none, and lists some"},
+	{readmeFile, "| Option | Of |\n|---|---|\n| `allow_plus` | `count` |\n", "No table.\n", "has no table of Option"},
+	{readmeFile, "## The reasons\n", "## The bounds of a text's exact value\n\n| Option | Of |\n|---|---|\n\n## The reasons\n", "has a table of no row"},
+	{readmeFile, "## The reasons\n", "## The bounds of a text's exact value\n\n| Option | Of |\n|---|---|\n| `max` | `count` |\n| `max` | `count` |\n\n## The reasons\n", "its max has two rows under"},
+	{readmeFile, "## The reasons\n", "## The bounds of a text's exact value\n\n| Option | Of |\n|---|---|\n| `max` | `count`, `count` |\n\n## The reasons\n", "its count is named twice in the row of max"},
+	{readmeFile, "| `allow_plus` | `count` |\n", "| `allow_plus` | none |\n", "is of no format"},
+	{readmeFile, "## The writer's options\n\n| Option | Of |\n|---|---|\n| `allow_plus` | `count` |\n\n", "", "it has no section The writer's options"},
+	{readmeFile, "| `count` | 8 | 64 |", "| `count` | 8 | 64 |\n| `count` | 8 | 64 |", "has two rows of the ceilings"},
+	{readmeFile, "| a count | 2^31 - 1 |", "| a count | 2^31 - 1 to -2^31 |", "its limit RANGE has the bound"},
+	{readmeFile, "| `allow_plus` | `count` |\n", "| `allow_plus` | `count` |\n| `max` | `nope` |\n", "names the format nope, which the adapter lacks"},
+	{readmeFile, "| `allow_plus` | `count` |\n", "| `allow_plus` | `count` |\n| `max` | `word` |\n", "names max, no option of word"},
+	{readmeFile, "| `max_digits` | `count` | `CHARACTER` |", "| `max_digits` | `count` | `CHARACTER` |\n| `max_digits` | `word` | `CHARACTER` |", "its bound of a run of digits max_digits is no option of word"},
+	{readmeFile, "| `max_digits` | `count` | `CHARACTER` |", "| `max_digits` | `count` | `WORD` |", "its reason of a run of digits WORD is no reason of count"},
+	{readmeFile, "## The reasons\n", "## The constraints no write breaks\n\n| Constraint | Of | Why |\n|---|---|---|\n| `min_length` | `word` | made up |\n\n## The reasons\n", "its constraint no write breaks min_length is no constraint of word"},
+	{readmeFile, "| `RANGE` | `count` | a count | 2^31 - 1 |", "| `RANGE` | `count`, `word` | a count | 2^31 - 1 |", "its limit RANGE is neither a reason nor a constraint of word"},
+	{readmeFile, "| `RANGE` | `count` | a count | 2^31 - 1 |", "| `RANGE` | `count` | a count | 2^31 - 1 |\n| `NEGATIVE` | `count` | a count | 2^31 - 1 |", "its limit NEGATIVE is a writer's reason of count alone"},
+	{readmeFile, "| `count` | 8 | 64 |", "| `count` | 8 | 64 |\n| `word` | 8 | 64 |", "its format word has no max_length, and a row of its ceiling"},
+	{readmeFile, "| `count` | 8 | 64 |", "| `count`, with `nope` | 8 | 64 |", "goes on with nope, no option of it"},
+	{readmeFile, "| `count` | 8 | 64 |\n", "", "its ceilings of max_length have no row of count"},
+	{readmeFile, "## The names of digits\n", "## The extra\n\nProse alone.\n\n## The names of digits\n", "its section The extra is neither read by the reader nor stated by the adapter"},
+	{readmeFile, "| `WORD` | `pair` | the word's start |", "| `WORD` | `pair` | the word's start |\n| `NOPE` | `count` | made up |", "its tables state the reason NOPE, which the adapter's listing lacks"},
+	{readmeFile, "| the first digit, or none |", "| the first digit |", "digit-names.n.2: the README's table gives the reason RANGE an index, the first digit, and the case states none"},
+	{readmeFile, "| `WORD` | `pair` | the word's start |", "| `WORD` | `pair` | the word's start |\n| `EMPTY` | all two | made up |", "gives it to all 2, of"},
+}
+
+// madeCapRow is the row of the made-up README's table of capabilities of one.
+func madeCapRow(name string) string {
+	for _, c := range madeCaps(madeCases) {
+		if c[0] == name {
+			return fmt.Sprintf("| `%s` | %d | made up |\n", c[0], c[1])
+		}
+	}
+	return ""
+}
+
+// madeSuitePlanted is the made-up hub, under a directory of the test's, with the plant made.
+func madeSuitePlanted(t *testing.T, p madeSuitePlant) string {
+	t.Helper()
+	root := writeMadeHub(t, t.TempDir(), madeCases, madePin)
+	path := filepath.Join(root, "conformance", "cases", p.file)
+	switch p.new {
+	case madeDelete:
+		if err := os.Remove(path); err != nil {
+			t.Fatal(err)
+		}
+		return root
+	case madeDirOf:
+		if err := os.Mkdir(path, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		return root
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	text, news := string(data), strings.Split(p.new, "\x01")
+	for at, old := range strings.Split(p.old, "\x01") {
+		if n := strings.Count(text, old); n != 1 {
+			t.Fatalf("%s holds %q %d times", p.file, old, n)
+		}
+		text = strings.Replace(text, old, news[at], 1)
+	}
+	if err := os.WriteFile(path, []byte(text), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return root
+}
+
+// Each check of the suite's files and of its README, planted in the made-up hub, finds its fault.
+func TestEachFaultOfTheMadeUpSuiteIsFound(t *testing.T) {
+	for _, p := range madeSuitePlants {
+		t.Run(p.words, func(t *testing.T) {
+			l := openHub(madeAdapter(), madeSuitePlanted(t, p)).run(true, true, nil)
+			if p.words == "" {
+				// A plant the reader reads as the README means it: the run passes.
+				if !l.ok() {
+					t.Fatalf("%s: %v %v", p.file, l.faults, l.failed)
+				}
+				return
+			}
+			if !holding(l.faults, p.words) {
+				t.Fatalf("%s: no fault of %q in %d:\n%s", p.file, p.words, len(l.faults), strings.Join(l.faults[:min(len(l.faults), 6)], "\n"))
+			}
+		})
+	}
+	// A bound of a limit from a negative end passes.
+	p := madeSuitePlant{readmeFile, "| a count | 2^31 - 1 |", "| a count | -2^31 to 2^31 - 1 |", ""}
+	if l := openHub(madeAdapter(), madeSuitePlanted(t, p)).run(true, true, nil); slices.ContainsFunc(l.faults, func(f string) bool { return strings.Contains(f, "RANGE") }) {
+		t.Fatal(l.faults)
+	}
+	// A row of the constraints no write breaks, of a format that writes no value.
+	p = madeSuitePlant{readmeFile, "## The reasons\n", "## The constraints no write breaks\n\n| Constraint | Of | Why |\n|---|---|---|\n| `max` | `count` | made up |\n\n## The reasons\n", ""}
+	noValue := madeAdapter()
+	noValue.Formats["count"].Listing.WritesValue = false
+	if faults := openHub(noValue, madeSuitePlanted(t, p)).faults; !holding(faults, "its format count writes no value, and has a row of The constraints no write breaks") {
+		t.Error(faults)
+	}
+	// A suite of files that hold no case.
+	var none []madeFamily
+	for _, f := range madeCases {
+		none = append(none, madeFamily{f.name, nil})
+	}
+	if faults := openHub(madeAdapter(), writeMadeHub(t, t.TempDir(), none, madePin)).faults; !holding(faults, "the suite's files hold no case") {
+		t.Fatal(faults)
+	}
+}
+
+// Each statement of the adapter, made wrong, is a fault of the made-up hub.
+func TestEachStatementOfTheMadeUpAdapterIsHeld(t *testing.T) {
+	word := func(a *Adapter) *FormatAdapter { return a.Formats["word"] }
+	for words, change := range map[string]func(a *Adapter){
+		"states the caller's refusals in part":      func(a *Adapter) { a.Formats["count"].Callers = nil },
+		"gives CodePointsMoreThanBytes as its form": func(a *Adapter) { a.Formats["code-points"].Reads[0].Func[2] = CodePointsMoreThanBytes },
+		"of no factory, asks Parse of no format": func(a *Adapter) {
+			a.Formats["pair"].Reads = append(a.Formats["pair"].Reads, Read{Name: "Parse", Kind: Raising})
+		},
+		"of no factory, states a write of a format": func(a *Adapter) {
+			a.Formats["pair"].Writes = append(a.Formats["pair"].Writes, Write{Name: "Append", Args: a.Formats["pair"].Writes[1].Args})
+		},
+		"of no option is no format": func(a *Adapter) {
+			a.Formats["count"].Options = func(map[string]any, *Callers) (any, error) { return CountOptions{MaxLength: ptrTo(int64(0))}, nil }
+		},
+		"asks word.Nope, which the format has not":       func(a *Adapter) { word(a).Reads = append(word(a).Reads, Read{Name: "Nope", Kind: Raising}) },
+		"has the method Valid, which no question asks":   func(a *Adapter) { word(a).Reads = slices.Delete(slices.Clone(word(a).Reads), 1, 2) },
+		"sets aside word.Nope, which the format has not": func(a *Adapter) { word(a).Unasked = map[string]string{"Nope": "made up"} },
+		"sets aside word.Parse, which a question asks":   func(a *Adapter) { word(a).Unasked = map[string]string{"Parse": "made up"} },
+		"sets aside word.Valid, and not why": func(a *Adapter) {
+			word(a).Reads = slices.Delete(slices.Clone(word(a).Reads), 1, 2)
+			word(a).Unasked = map[string]string{"Valid": ""}
+		},
+		"gives CHARACTER of count by a limit, and it is no writer's reason": func(a *Adapter) { a.Formats["count"].WriterLimits = map[string]string{"CHARACTER": "RANGE"} },
+		"by the limit NOPE, which count has not":                            func(a *Adapter) { a.Formats["count"].WriterLimits = map[string]string{"NEGATIVE": "NOPE"} },
+		"states the section Nope, which the README has not":                 func(a *Adapter) { a.Sections["Nope"] = Section{Why: "made up"} },
+		"and not why it asks nothing":                                       func(a *Adapter) { a.Sections["The names of digits"] = Section{} },
+		"with no question":                                                  func(a *Adapter) { a.Sections["The names of digits"] = Section{Asks: map[string]int{}} },
+		"places the option zzz under The names of digits, which names it not": func(a *Adapter) {
+			a.Formats["count"].Listing.Options["zzz"] = madeIsInt
+			a.Untabled = map[string]string{"option zzz": "The names of digits"}
+		},
+		"places option yyy under The names of digits, and its listing has no such name": func(a *Adapter) { a.Untabled = map[string]string{"option yyy": "The names of digits"} },
+		"places option max under The options, and a table states it":                    func(a *Adapter) { a.Untabled = map[string]string{"option max": "The options"} },
+		"lists the reason WORD of count, which no row gives it":                         func(a *Adapter) { a.Formats["count"].Listing.Reasons["WORD"] = true },
+		"the port declares NOPE, which marks no case":                                   func(a *Adapter) { a.Declared["NOPE"] = "made up" },
+		"the adapter lists the constraint NOPE, which no table of the README states": func(a *Adapter) {
+			a.Formats["count"].Listing.Constraints = append(slices.Clone(a.Formats["count"].Listing.Constraints), "NOPE")
+		},
+		"the listing gives count NOPE, which no case of it states": func(a *Adapter) {
+			a.Formats["count"].Listing.Constraints = append(slices.Clone(a.Formats["count"].Listing.Constraints), "NOPE")
+		},
+		"says no case of count states CHARACTER, and one does": func(a *Adapter) { a.Uncased = map[string]map[string]string{"count": {"CHARACTER": "made up"}} },
+		"says why no case of count states NOPE, no name of it": func(a *Adapter) { a.Uncased = map[string]map[string]string{"count": {"NOPE": "made up"}} },
+	} {
+		h := madeHub(t, change)
+		faults := slices.Clone(h.faults)
+		if len(faults) == 0 {
+			faults = h.run(true, true, nil).faults
+		}
+		if !holding(faults, words) {
+			t.Errorf("%s: %v", words, faults[:min(len(faults), 4)])
+		}
+	}
+}
+
+// A row of the ceilings of max_length that goes on with an option holds a case that sets it.
+func TestALengthRowWithAnOptionHoldsTheCasesThatSetIt(t *testing.T) {
+	r := &readme{lengths: []lengthRow{{formats: []string{"count"}, needs: []string{"allow_plus"}, def: 8, ceiling: 64}}}
+	if _, ok := r.lengthBound("count", map[string]any{}, "max_length"); ok {
+		t.Error("a case that sets no allow_plus is held to the row's default")
+	}
+	if _, ok := r.lengthCeiling("count", map[string]any{}); ok {
+		t.Error("a case that sets no allow_plus is held to the row's ceiling")
+	}
+	plus := map[string]any{"allow_plus": true}
+	if n, ok := r.lengthBound("count", plus, "max_length"); !ok || n != 8 {
+		t.Error(n, ok)
+	}
+	if n, ok := r.lengthCeiling("count", plus); !ok || n != 64 {
+		t.Error(n, ok)
+	}
+}
+
+// A limit of two ends holds a text of a minus sign to its low end, and every other to its high.
+func TestALimitOfTwoEndsHoldsATextToTheEndItBreaks(t *testing.T) {
+	h := &Hub{adapter: &Adapter{}, readme: &readme{limits: []limitRow{{"RANGE", []string{"count"}, big.NewInt(-9), big.NewInt(9)}}}}
+	for text, want := range map[string]int64{"-10": -9, "10": 9} {
+		c := &Case{Format: "count", Input: []rune(text), HasInput: true}
+		if got := h.limitFigures(c, "RANGE"); len(got) != 1 || got[0].(*big.Int).Int64() != want {
+			t.Errorf("%s: %v, expected %d", text, got, want)
+		}
+	}
+	octets := &Case{Format: "count", Octets: []byte("-10"), HasOctets: true}
+	if got := h.limitFigures(octets, "RANGE"); len(got) != 1 || got[0].(*big.Int).Int64() != -9 {
+		t.Errorf("octets: %v", got)
+	}
+}
+
+// Two values of JSON are the same only where each key of either is in both.
+func TestTwoMapsOfJSONAreTheSameOnlyByEveryKey(t *testing.T) {
+	small, large := map[string]any{"a": int64(1)}, map[string]any{"a": int64(1), "b": int64(2)}
+	if sameJSON(small, large) || sameJSON(large, small) {
+		t.Error("a map is the same as one of a key more")
+	}
+	if !sameJSON(large, map[string]any{"b": int64(2), "a": int64(1)}) {
+		t.Error("a map is not the same as itself")
+	}
+}
+
+// A length that is neither a least nor a most is broken by any other count.
+func TestALengthOfNeitherEndIsBrokenByAnyOtherCount(t *testing.T) {
+	for _, each := range []struct {
+		length       string
+		bound, count int64
+		want         bool
+	}{{"length", 3, 3, false}, {"length", 3, 2, true}, {"length", 3, 4, true},
+		{"min_length", 3, 2, true}, {"min_length", 3, 4, false}, {"max_length", 3, 4, true}, {"max_length", 3, 3, false}} {
+		if got := breaks(each.length, each.bound, each.count); got != each.want {
+			t.Errorf("%+v: %v", each, got)
+		}
+	}
+}
+
+// The partner of a case, for a bound of a text's exact value, is another case of its format and
+// options, whose input is its written, refused for that bound.
+func TestThePartnerOfACaseIsOfItsFormatOptionsAndBound(t *testing.T) {
+	max5, max7 := map[string]any{"max": int64(5)}, map[string]any{"max": int64(7)}
+	text := []rune("6")
+	refused := func(id, format string, options map[string]any, constraint string) *Case {
+		return &Case{ID: id, Format: format, Options: options, HasInput: true, Input: text, Refused: map[string]any{"constraint": constraint}}
+	}
+	self := refused("self", "count", max5, "max")
+	self.HasWritten, self.Written = true, text
+	partner := refused("partner", "count", max5, "max")
+	h := &Hub{readme: &readme{exactBounds: []ofRow{{"max", []string{"count", "word"}}, {"min", []string{"count", "word"}}}},
+		families: []*family{{cases: []*Case{self, refused("other options", "count", max7, "max"), refused("other format", "word", max5, "max"),
+			refused("other bound", "count", max5, "min")}}}}
+	h.findPartners()
+	if got := h.partnerOf(self, "max"); got != nil {
+		t.Errorf("a partner where none is but the case itself: %s", got.ID)
+	}
+	if got := h.partnerOf(self, "min"); got == nil || got.ID != "other bound" {
+		t.Errorf("the partner for min: %v", got)
+	}
+	h.families[0].cases = append(h.families[0].cases, partner)
+	h.findPartners()
+	if got := h.partnerOf(self, "max"); got != partner {
+		t.Errorf("the partner for max: %v", got)
+	}
+	none := &Case{ID: "none", Format: "count", Options: max5}
+	if got := h.partnerOf(none, "max"); got != nil {
+		t.Errorf("a case of no written has the partner %s", got.ID)
+	}
+}
+
+// The refusal a case asks of a read and of a write: a limit by its kind wherever it is named, a
+// count absent but where the case states one, and the index of a writer's limit none.
+func TestTheRefusalACaseAsksIsOfItsKind(t *testing.T) {
+	h := &Hub{tally: newTally(), readme: &readme{}, formats: map[string]*format{"count": {name: "count", limits: []string{"RANGE", "SIZE"}, writerReasons: []string{"NEGATIVE"}}},
+		adapter: &Adapter{Declared: map[string]string{}, Formats: map[string]*FormatAdapter{"count": {WriterLimits: map[string]string{"NEGATIVE": "RANGE"}}}}}
+	c := &Case{ID: "c", Format: "count"}
+	for what, each := range map[string]struct {
+		got  expected
+		want expected
+	}{
+		"a read refused for a limit that is a constraint": {h.readExpected(c, map[string]any{"constraint": "SIZE"}),
+			expected{kind: KindLimit, name: "SIZE", index: noIndex, count: countAbsent, boundRequired: true}},
+		"a write refused for a writer's reason given by a limit": {h.writeExpected(c, map[string]any{"reason": "NEGATIVE"}, countFree),
+			expected{kind: KindLimit, name: "RANGE", index: noIndex, count: countAbsent, boundRequired: true}},
+		"a write refused for a limit that is a reason": {h.writeExpected(c, map[string]any{"reason": "SIZE"}, countFree),
+			expected{kind: KindLimit, name: "SIZE", index: unjudged, count: countAbsent}},
+		"a write refused for a limit that is a constraint": {h.writeExpected(c, map[string]any{"constraint": "SIZE"}, countFree),
+			expected{kind: KindLimit, name: "SIZE", index: unjudged, count: countFree, boundRequired: true}},
+	} {
+		each.got.bounds = nil
+		if !reflect.DeepEqual(each.got, each.want) {
+			t.Errorf("%s: %+v, expected %+v", what, each.got, each.want)
+		}
+	}
+	if got := countRuleOf(map[string]any{}); got != countAbsent {
+		t.Errorf("a refusal of no count: %+v", got)
+	}
+	if got := countRuleOf(map[string]any{"count": int64(4)}); got != (countRule{kind: "is", is: 4}) {
+		t.Errorf("a refusal of a count: %+v", got)
+	}
+}
+
+// What the reader holds of a refusal: a fault of a caller refusal as it, a figure of any integer
+// kind, the keys each caller refusal is handed, and a count that breaks the bound it names.
+func TestTheSmallRulesOfAPortsRefusal(t *testing.T) {
+	if _, faults := (&Hub{}).portRefusal(&FormatAdapter{}, &CallerRefused{fault: "the fault"}); !slices.Equal(faults, []string{"the fault"}) {
+		t.Errorf("a caller refusal's fault: %v", faults)
+	}
+	for _, v := range []any{uint8(200), uint64(1 << 63), int8(-5)} {
+		if n, ok := asBig(v); !ok || n.String() != fmt.Sprint(v) {
+			t.Errorf("%T %v: %v", v, v, n)
+		}
+	}
+	for want, got := range map[string][]string{
+		"text from to f": requiredHanded("read", "Syntax"),
+		"text f":         requiredHanded("write", "Syntax"),
+		"f":              requiredHanded("write", "Length"),
+	} {
+		if strings.Join(got, " ") != want {
+			t.Errorf("%s: %v", want, got)
+		}
+	}
+	e := expected{kind: KindConstraint, name: "max_length", index: noIndex, count: countRule{kind: "breaks", length: "max_length", bound: 3}}
+	for count, want := range map[int64]string{4: "", 3: "the count 3, which breaks no max_length of 3", -1: "the count -1, which breaks no max_length of 3"} {
+		if got := refusalDiffers(&PortRefusal{Kind: KindConstraint, Name: "max_length", Index: -1, Count: count}, e, "", nil, nil); got != want {
+			t.Errorf("the count %d: %q", count, got)
+		}
+	}
+}
+
+// The words of a refusal hold no character outside printable ASCII in any form Go quotes it in,
+// no octets the caller gave as a quotation writes them, and no whole text of the options but
+// where the words do not change with it.
+func TestTheWordsOfARefusalAreHeldInEachForm(t *testing.T) {
+	if got := wordsFaults("w", `refused at "1\t"`, input{characters: []rune{'\t'}}, false); len(got) != 1 {
+		t.Errorf("a tab as Go quotes it: %v", got)
+	}
+	if got := wordsFaults("w", `refused at "\u00e9"`, input{characters: []rune{'é'}}, false); len(got) != 1 {
+		t.Errorf("an e acute as Go quotes it: %v", got)
+	}
+	octets := input{octets: map[string]bool{"\xc3\xa9\xff": true}}
+	if got := wordsFaults("w", "refused at "+strconv.Quote("\xc3\xa9\xff"), octets, false); !holding(got, "holds the octets the caller gave") {
+		t.Errorf("octets of no UTF-8 quoted: %v", got)
+	}
+	stated := input{wholes: [][2]string{{"abcd", "the whole text"}}, stated: `{"key": "abcd"}`}
+	if got := wordsFaults("w", "refused for abcd", stated, false); !holding(got, "holds the whole text") {
+		t.Errorf("a text of the options, in words that change with it: %v", got)
+	}
+	if got := wordsFaults("w", "refused for abcd", stated, true); len(got) != 0 {
+		t.Errorf("a text of the options, in words that do not change: %v", got)
+	}
+}
+
+// A text is altered at its last code point only past the index a refusal names.
+func TestATextIsAlteredOnlyPastTheIndex(t *testing.T) {
+	for _, each := range []struct {
+		text  string
+		index int
+		want  string
+	}{{"12", 0, "13"}, {"12", 1, ""}, {"12", 5, ""}, {"12", -1, "13"}, {"az", 0, "aa"}, {"a!", 0, ""}} {
+		got, ok := alteredText([]rune(each.text), each.index)
+		if (each.want == "") == ok || string(got) != each.want {
+			t.Errorf("%+v: %q %v", each, string(got), ok)
+		}
+	}
+}
+
+// A capability the README tables is known where the contract, the adapter's own or its
+// declarations, or a writer's reason of a format names it.
+func TestACapabilityIsKnownByEachThatNamesIt(t *testing.T) {
+	h := &Hub{adapter: &Adapter{Own: map[string]func(*Case) bool{"own": nil}, Declared: map[string]string{"declared": "made up"}},
+		formats: map[string]*format{"count": {writerReasons: []string{"NEGATIVE"}}}}
+	for name, want := range map[string]bool{capOctets: true, capCount: true, "own": true, "declared": true, "NEGATIVE": true, "NOPE": false} {
+		if h.knownCapability(name) != want {
+			t.Errorf("%s: %v", name, !want)
+		}
+	}
+}
+
+// The figure of a bound is the adapter's, an integer option's as set, or the default of one
+// unset; a digit bound is of its reason and format alone; and no README is no figure.
+func TestTheFigureOfABoundIsOfItsOptionAndItsRow(t *testing.T) {
+	fa := &FormatAdapter{}
+	h := &Hub{tally: newTally(), adapter: &Adapter{Formats: map[string]*FormatAdapter{"count": fa}},
+		readme: &readme{digitBounds: []digitRow{{"max_digits", []string{"count"}, "CHARACTER"}}}}
+	unset, set := &Case{Format: "count"}, &Case{Format: "count", Options: map[string]any{"max_digits": int64(3)}}
+	figure := func(got []any) string { return fmt.Sprint(got) }
+	if got := figure(h.digitBounds(set, "CHARACTER")); got != "[3]" {
+		t.Errorf("set: %s", got)
+	}
+	if got := h.digitBounds(set, "EMPTY"); got != nil {
+		t.Errorf("another reason: %v", got)
+	}
+	if got := h.digitBounds(&Case{Format: "word", Options: set.Options}, "CHARACTER"); got != nil {
+		t.Errorf("another format: %v", got)
+	}
+	if got := h.digitBounds(unset, "CHARACTER"); got != nil || len(h.tally.unheld) != 0 {
+		t.Errorf("unset, of no figure: %v %v", got, h.tally.unheld)
+	}
+	fa.OptionDefault = func(string) (int64, bool) { return 5, true }
+	if got := figure(h.digitBounds(unset, "CHARACTER")); got != "[5]" {
+		t.Errorf("unset, of a default: %s", got)
+	}
+	if got, ok := h.figureOf(unset, "max"); !ok || fmt.Sprint(got) != "5" {
+		t.Errorf("the figure of an option unset, of a default: %v", got)
+	}
+	fa.Figure = func(string, *Case) (any, bool) { return 7, true }
+	if got := figure(h.digitBounds(unset, "CHARACTER")); got != "[7]" {
+		t.Errorf("unset, of a figure: %s", got)
+	}
+	h.readme = nil
+	if h.digitBounds(set, "CHARACTER") != nil || h.limitFigures(set, "RANGE") != nil {
+		t.Error("a figure of no README")
+	}
+	if sameFigure(big.NewFloat(math.Inf(1)), int64(5)) || !sameFigure(big.NewFloat(2.5), big.NewRat(5, 2)) || sameFigure((*big.Float)(nil), 0) {
+		t.Error("a float compared by its value")
+	}
+}
+
+type madeChain struct{ inner error }
+
+func (*madeChain) Error() string   { return "chain" }
+func (e *madeChain) Unwrap() error { return e.inner }
+
+// A refusal held inside another is held to a depth, and to the library's package.
+func TestARefusalInsideAnotherIsOfTheLibraryToADepth(t *testing.T) {
+	h := madeHub(t)
+	chain := reflect.TypeFor[*madeChain]()
+	h.adapter.Wraps = map[reflect.Type][]reflect.Type{chain: {chain, reflect.TypeFor[*strconv.NumError]()}}
+	var deep error = &madeChain{}
+	for range 12 {
+		deep = &madeChain{deep}
+	}
+	if faults := h.wrappedFaults(deep, 0); !holding(faults, "holds refusals inside it deeper than 8") {
+		t.Errorf("a chain of 12: %v", faults)
+	}
+	if faults := h.wrappedFaults(&madeChain{&strconv.NumError{Func: "f", Num: "1", Err: strconv.ErrSyntax}}, 0); !holding(faults, "is of strconv, no package of the library") {
+		t.Errorf("a refusal of strconv inside: %v", faults)
+	}
+	h.adapter.Wraps[chain] = append(h.adapter.Wraps[chain], reflect.TypeFor[*madeWithIs]())
+	if faults := h.wrappedFaults(&madeChain{&madeWithIs{}}, 0); !holding(faults, "the adapter reads no refusal of its type *hubsuite_test.madeWithIs, which a *hubsuite_test.madeChain holds inside it") {
+		t.Errorf("a refusal the adapter reads not, inside: %v", faults)
+	}
+}
+
+func ptrTo[T any](v T) *T { return &v }
+
+// A value read with a field more than the case states is a fault, and so is a refusal whose
+// count, index or kind departs from what the contract asks.
+func TestEachPartOfARefusalAndAValueIsHeld(t *testing.T) {
+	for words, change := range map[string]func(a *Adapter){
+		"choice-pairs.a.1: the package.ParsePair(a string) read": func(a *Adapter) {
+			fields := a.Formats["pair"].Fields
+			a.Formats["pair"].Fields = func(v any) (any, error) {
+				m, err := fields(v)
+				if m, ok := m.(map[string]any); ok {
+					m["extra"] = "x"
+				}
+				return m, err
+			}
+		},
+		"choice-pairs.a.1: the package.ParsePair(a string) read {\"key\": \"key\"}": func(a *Adapter) {
+			fields := a.Formats["pair"].Fields
+			a.Formats["pair"].Fields = func(v any) (any, error) {
+				m, err := fields(v)
+				if m, ok := m.(map[string]any); ok {
+					delete(m, "value")
+				}
+				return m, err
+			}
+		},
+		"a count, where the refusal holds none": func(a *Adapter) { a.Refusal = madeRefusalWith(func(p *PortRefusal) { p.Count = 3 }) },
+		"an index, where the refusal names no position": func(a *Adapter) {
+			a.Refusal = madeRefusalWith(func(p *PortRefusal) {
+				if p.Kind == KindConstraint {
+					p.Index = 0
+				}
+			})
+		},
+		"no index": func(a *Adapter) {
+			a.Refusal = madeRefusalWith(func(p *PortRefusal) {
+				if p.Kind == KindSyntax {
+					p.Index = -1
+				}
+			})
+		},
+		"the adapter reads a *hubsuite_test.WordSyntaxError as constraint": func(a *Adapter) {
+			a.Refusal = madeRefusalWith(func(p *PortRefusal) {
+				if p.Name == "EMPTY" {
+					p.Kind = KindConstraint
+				}
+			})
+		},
+	} {
+		_, faults := madeLineFaults(t, change)
+		if !holding(faults, words) {
+			t.Errorf("%s: %v", words, faults[:min(len(faults), 4)])
+		}
+	}
+}
+
+// madeRefusalWith is the made-up adapter's Refusal, each refusal it reads changed.
+func madeRefusalWith(change func(p *PortRefusal)) func(error) (PortRefusal, bool) {
+	return func(err error) (PortRefusal, bool) {
+		p, ok := madeRefusal(err)
+		if ok {
+			change(&p)
+		}
+		return p, ok
 	}
 }

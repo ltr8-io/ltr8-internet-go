@@ -5,13 +5,16 @@ package hubsuite_test
 
 import (
 	"bytes"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"math/big"
 	"reflect"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 	"unsafe"
 )
@@ -28,11 +31,25 @@ type tally struct {
 	// Where a walk of a refusal stopped at its depth.
 	deep   map[string]int
 	called []string
+	// Each refusal's type with the type of one it held inside it, as the adapter allows.
+	wrapped map[string]int
+	// What no hold judged, by its words under NOT HELD, with {n} for its count.
+	unheld map[string]int
+	// Of each format, the accepted texts read again with the adapter's Continues beside them,
+	// and how many of each side changed the answer (continuesHeld).
+	continued map[string]*[3]int
+}
+
+func (t *tally) unjudged(words string) {
+	if t.on {
+		t.unheld[words]++
+	}
 }
 
 func newTally() *tally {
 	return &tally{cased: map[string]bool{}, run: map[string]int{}, on: true,
-		declined: map[string]int{}, cut: map[string]int{}, deep: map[string]int{}}
+		declined: map[string]int{}, cut: map[string]int{}, deep: map[string]int{}, wrapped: map[string]int{},
+		unheld: map[string]int{}, continued: map[string]*[3]int{}}
 }
 
 func (t *tally) note(name string) {
@@ -285,16 +302,69 @@ func (h *Hub) limitFigures(c *Case, limit string) []any {
 	return nil
 }
 
-func (h *Hub) valueBounds(c *Case, name string) []any {
+// figureOf is the port's value of an option's figure, as the case sets it or by default: the
+// adapter's Figure, or an integer option as set, or OptionDefault of one unset; false where none
+// is stated, which is counted under NOT HELD.
+func (h *Hub) figureOf(c *Case, name string) (any, bool) {
+	fa := h.adapter.Formats[c.Format]
+	if fa.Figure != nil {
+		if f, ok := fa.Figure(name, c); ok {
+			return f, true
+		}
+	}
 	set, ok := c.Options[name]
 	if n, isInt := set.(int64); ok && isInt {
-		return []any{big.NewInt(n)}
+		return big.NewInt(n), true
 	}
-	if !ok {
-		if f := h.adapter.Formats[c.Format].OptionDefault; f != nil {
-			if d, ok := f(name); ok {
-				return []any{big.NewInt(d)}
+	if !ok && fa.OptionDefault != nil {
+		if d, ok := fa.OptionDefault(name); ok {
+			return big.NewInt(d), true
+		}
+	}
+	if ok {
+		h.tally.unjudged(fmt.Sprintf("%s: {n} refusals for %s, as a case sets it, whose figure the adapter states no value of, so that no bound they hold or are handed is held", c.Format, name))
+	} else {
+		h.tally.unjudged(fmt.Sprintf("%s: {n} refusals for %s, which the case does not set, whose default the adapter states no figure of, so that no bound they hold or are handed is held", c.Format, name))
+	}
+	return nil, false
+}
+
+func (h *Hub) valueBounds(c *Case, name string) []any {
+	if f, ok := h.figureOf(c, name); ok {
+		return []any{f}
+	}
+	return nil
+}
+
+// digitBounds is the figure of the digit bound whose reason a syntax refusal names, where the
+// README's table of digit bounds gives the format one by that reason.
+func (h *Hub) digitBounds(c *Case, reason string) []any {
+	if h.readme == nil {
+		return nil
+	}
+	for _, row := range h.readme.digitBounds {
+		if row.reason != reason || !slices.Contains(row.formats, c.Format) {
+			continue
+		}
+		fa := h.adapter.Formats[c.Format]
+		if _, set := c.Options[row.option]; !set {
+			// A digit bound may have no default, and a refusal for its reason may be of another
+			// fault: one unset is held where the adapter states its figure, and is no fault
+			// where it does not.
+			if fa.Figure != nil {
+				if f, ok := fa.Figure(row.option, c); ok {
+					return []any{f}
+				}
 			}
+			if fa.OptionDefault != nil {
+				if d, ok := fa.OptionDefault(row.option); ok {
+					return []any{big.NewInt(d)}
+				}
+			}
+			continue
+		}
+		if f, ok := h.figureOf(c, row.option); ok {
+			return []any{f}
 		}
 	}
 	return nil
@@ -329,7 +399,7 @@ func (h *Hub) readExpected(c *Case, refused map[string]any) expected {
 			return expected{kind: KindLimit, name: reason, index: at, count: countAbsent,
 				bounds: h.limitFigures(c, reason), boundRequired: true}
 		}
-		return expected{kind: KindSyntax, name: reason, index: at, count: countAbsent}
+		return expected{kind: KindSyntax, name: reason, index: at, count: countAbsent, bounds: h.digitBounds(c, reason)}
 	}
 	name := refused["constraint"].(string)
 	count := countRuleOf(refused)
@@ -427,7 +497,8 @@ func (h *Hub) libraryPath() string {
 
 // portRefusal is what an error is as the reader holds it, and what in it departs from the
 // library's own: the reader's caller refusal, read by the reader; or the library's, of the type
-// the adapter states for its kind and format, of the library's package, with no error inside it.
+// the adapter states for its kind and format, of the library's package, holding inside it no
+// error but a refusal the adapter states it may (wrappedFaults).
 func (h *Hub) portRefusal(fa *FormatAdapter, err error) (*PortRefusal, []string) {
 	if c, ok := err.(*CallerRefused); ok {
 		if c.fault != "" {
@@ -457,28 +528,116 @@ func (h *Hub) portRefusal(fa *FormatAdapter, err error) (*PortRefusal, []string)
 	if p.Kind != kind {
 		faults = append(faults, fmt.Sprintf("the adapter reads a %T as %s, and the adapter states it of %s", err, p.Kind, kind))
 	}
-	if errors.Unwrap(err) != nil {
-		faults = append(faults, fmt.Sprintf("the refusal %T holds an error inside it", err))
-	}
-	t := reflect.TypeOf(err)
-	for t.Kind() == reflect.Pointer {
-		t = t.Elem()
-	}
-	if t.PkgPath() != h.libraryPath() {
-		faults = append(faults, fmt.Sprintf("the refusal %T is of %s, no package of the library", err, t.PkgPath()))
+	faults = append(faults, h.methodFaults(reflect.TypeOf(err))...)
+	faults = append(faults, h.wrappedFaults(err, 0)...)
+	if path := pkgPath(err); path != h.libraryPath() {
+		faults = append(faults, fmt.Sprintf("the refusal %T is of %s, no package of the library", err, path))
 	}
 	p.Kind = kind
 	return &p, faults
 }
 
-// sameFigure says whether a figure a refusal holds is one the contract allows: an integer of
-// any Go type, compared exactly, or another value by equality.
+func pkgPath(v any) string {
+	t := reflect.TypeOf(v)
+	for t.Kind() == reflect.Pointer {
+		t = t.Elem()
+	}
+	return t.PkgPath()
+}
+
+// unwrapped is the errors an error holds inside it, by an Unwrap of one or of several.
+func unwrapped(err error) []error {
+	var out []error
+	switch e := err.(type) {
+	case interface{ Unwrap() []error }:
+		out = e.Unwrap()
+	case interface{ Unwrap() error }:
+		out = []error{e.Unwrap()}
+	}
+	return slices.DeleteFunc(out, func(e error) bool { return e == nil })
+}
+
+// seeThrough is the methods by which errors.Is, errors.As and errors.Unwrap see into an error.
+var seeThrough = []string{"Unwrap", "Is", "As"}
+
+// methodFaults is each method of a refusal's type by which errors.Is, errors.As or errors.Unwrap
+// see into it or match another error, by reflection: an Unwrap of either form where the adapter
+// does not state (Wraps) what the type may hold, and an Is or an As always.
+func (h *Hub) methodFaults(t reflect.Type) []string {
+	var faults []string
+	for _, name := range seeThrough {
+		if _, ok := t.MethodByName(name); !ok || (name == "Unwrap" && len(h.adapter.Wraps[t]) > 0) {
+			continue
+		}
+		faults = append(faults, fmt.Sprintf("the refusal %s has a method %s, by which errors.Is and errors.As see into it, and the adapter does not state what it may hold", t, name))
+	}
+	return faults
+}
+
+// The depth of refusals inside refusals the reader follows.
+const wrapDepth = 8
+
+// wrappedFaults holds each error a library's refusal holds inside it: of a type the adapter states
+// the refusal's type may hold, of the library's package, read by the adapter's Refusal, and holding
+// in turn only what the adapter states. Any other error inside it is a fault. What each holds of
+// the input is held of the whole refusal, which the walk of leakFaults reads through.
+func (h *Hub) wrappedFaults(err error, depth int) []string {
+	var faults []string
+	for _, inner := range unwrapped(err) {
+		outer, it := reflect.TypeOf(err), reflect.TypeOf(inner)
+		switch {
+		case !slices.Contains(h.adapter.Wraps[outer], it):
+			faults = append(faults, fmt.Sprintf("the refusal %T holds an error inside it, a %T, which the adapter does not state it may", err, inner))
+			continue
+		case depth >= wrapDepth:
+			faults = append(faults, fmt.Sprintf("the refusal %T holds refusals inside it deeper than %d", err, wrapDepth))
+			continue
+		}
+		h.tally.wrapped[outer.String()+" holds a "+it.String()]++
+		faults = append(faults, h.methodFaults(it)...)
+		if path := pkgPath(inner); path != h.libraryPath() {
+			faults = append(faults, fmt.Sprintf("the refusal %T inside a %T is of %s, no package of the library", inner, err, path))
+		}
+		if _, ok := h.adapter.Refusal(inner); !ok {
+			faults = append(faults, fmt.Sprintf("the adapter reads no refusal of its type %T, which a %T holds inside it", inner, err))
+		}
+		faults = append(faults, h.wrappedFaults(inner, depth+1)...)
+	}
+	return faults
+}
+
+// sameFigure says whether a figure a refusal holds is one the contract allows: a number of any
+// Go type, an integer or a float, compared exactly by its value, or another value by equality.
 func sameFigure(held, want any) bool {
-	if a, ok := asBig(held); ok {
-		b, ok := asBig(want)
+	if a, ok := asRat(held); ok {
+		b, ok := asRat(want)
 		return ok && a.Cmp(b) == 0
 	}
 	return reflect.DeepEqual(held, want)
+}
+
+// asRat is a number's exact value: of an integer, a finite float, a *big.Int, *big.Float or
+// *big.Rat; false of anything else.
+func asRat(v any) (*big.Rat, bool) {
+	if n, ok := asBig(v); ok {
+		return new(big.Rat).SetInt(n), true
+	}
+	switch x := v.(type) {
+	case *big.Rat:
+		return x, x != nil
+	case *big.Float:
+		if x == nil || x.IsInf() {
+			return nil, false
+		}
+		r, _ := x.Rat(nil)
+		return r, true
+	}
+	r := reflect.ValueOf(v)
+	if r.Kind() == reflect.Float32 || r.Kind() == reflect.Float64 {
+		q := new(big.Rat).SetFloat64(r.Float())
+		return q, q != nil
+	}
+	return nil, false
 }
 
 func asBig(v any) (*big.Int, bool) {
@@ -542,6 +701,9 @@ func refusalDiffers(p *PortRefusal, e expected, caller string, index func(int) (
 			return "the library's refusal, and not the reader's caller refusal"
 		}
 		return fmt.Sprintf("the reader's caller refusal of a %s, and not of a %s", p.Caller, caller)
+	}
+	if b, ok := p.Handed["bound"]; ok && p.Caller != "" && e.bounds != nil && !slices.ContainsFunc(e.bounds, func(w any) bool { return sameFigure(b, w) }) {
+		return fmt.Sprintf("the caller refusal was handed the bound %v", answerText(b))
 	}
 	if handed != nil && p.Caller != "" {
 		for _, key := range requiredHanded(p.Caller, p.Method) {
@@ -636,14 +798,17 @@ func memoryOfBytes(b []byte, what string) memory {
 }
 
 // input is what a refusal must not hold: the characters outside printable ASCII of each text,
-// each whole text of three code points or more, the figures it may write whole, each run of
-// three octets of what the caller gave and of three code points of each text, and the caller's
-// memory.
+// each whole text of three code points or more, and each run of three code points of each text,
+// in any string; each run of three octets of what the caller gave, in octets or integers; and the
+// caller's memory. The figures it may write whole, the bound and the count and the options set,
+// are taken out of a string before its runs are looked for.
 type input struct {
 	wholes     [][2]string
 	characters []rune
 	stated     string
 	figures    map[string]bool
+	exempt     []string
+	windows    [][2]string
 	runs       map[string]bool
 	octets     map[string]bool
 	codePoints map[string]bool
@@ -721,9 +886,36 @@ func (h *Hub) inputOf(c *Case, p *PortRefusal, src source) input {
 	}
 	for _, t := range src.texts {
 		for _, w := range windows([]rune(t[0]), 3) {
+			if !in.codePoints[string(w)] {
+				in.windows = append(in.windows, [2]string{string(w), t[1]})
+			}
 			in.codePoints[string(w)] = true
 		}
 	}
+	exempt := map[string]bool{}
+	for f := range in.figures {
+		exempt[f] = true
+	}
+	if p.Bound != nil {
+		exempt[fmt.Sprint(p.Bound)] = true
+	}
+	for _, n := range []int64{int64(p.Index), p.Count} {
+		if n >= 0 {
+			exempt[strconv.FormatInt(n, 10)] = true
+		}
+	}
+	for _, v := range c.Options {
+		switch x := v.(type) {
+		case string:
+			exempt[x] = true
+		case int64:
+			exempt[strconv.FormatInt(x, 10)] = true
+		}
+	}
+	delete(exempt, "")
+	in.exempt = sortedKeys(exempt)
+	// The longest first, so that a figure is not cut by one it holds.
+	slices.SortStableFunc(in.exempt, func(a, b string) int { return len(b) - len(a) })
 	return in
 }
 
@@ -739,6 +931,8 @@ func escapes(r rune) []string {
 	}
 	return out
 }
+
+var pointerText = regexp.MustCompile(`0x[0-9a-f]+`)
 
 func wordsFaults(what, words string, given input, invariant bool) []string {
 	var faults []string
@@ -763,6 +957,17 @@ func wordsFaults(what, words string, given input, invariant bool) []string {
 		}
 		faults = append(faults, what+" holds "+w[1])
 	}
+	// An address fmt writes of a pointer is of no input, and may spell a run of base16 digits.
+	rest := pointerText.ReplaceAllString(words, "\x00")
+	for _, f := range given.exempt {
+		rest = strings.ReplaceAll(rest, f, "\x00")
+	}
+	for _, w := range given.windows {
+		if strings.Contains(rest, w[0]) {
+			faults = append(faults, what+" holds a run of three code points of "+w[1])
+			break
+		}
+	}
 	for _, o := range sortedKeys(given.octets) {
 		if utf8.ValidString(o) || len(o) < 3 {
 			continue
@@ -783,9 +988,9 @@ func (m memory) holds(p uintptr, n int) bool {
 }
 
 // heldFaults is what every value a refusal holds holds of the input, found by reflection to a
-// depth of eight, unexported fields among them: a string or a []byte that is the caller's own
+// depth of walkDepth, unexported fields among them: a string or a []byte that is the caller's own
 // memory; octets that are, or hold a run of three of, what the caller gave; a slice of integers
-// that spells such a run, as octets or as code points; and of a string, its words.
+// that spells such a run, as octets or as code points; and of a string, its words (wordsFaults).
 func (h *Hub) heldFaults(what string, root reflect.Value, given input, invariant bool) []string {
 	var faults []string
 	seen := map[uintptr]bool{}
@@ -940,6 +1145,159 @@ func (h *Hub) leakFaults(fa *FormatAdapter, c *Case, name string, err error, p *
 		said(f)
 	}
 	return slices.Compact(faults)
+}
+
+// readText is a read of another text, whole, as the read r of the form g by the format a reads
+// the case, untallied.
+func (h *Hub) readText(r Read, g given, a asked, c *Case, text string) *outcome {
+	h.tally.on = false
+	defer func() { h.tally.on = true }()
+	member, fn := r.member(g)
+	args := r.args(given{str: text, from: -1, to: -1}, &Calls{}, c.Options)
+	var o outcome
+	if fn != nil && a.f == nil {
+		o = invoke(reflect.ValueOf(fn), args)
+	} else if fn != nil {
+		o = invoke(reflect.ValueOf(fn), append([]any{a.f}, args...))
+	} else {
+		o = h.quietly(a.f, member, args...)
+	}
+	return &o
+}
+
+// continuesHeld reads an accepted text again whole with the adapter's Continues before it and
+// after it, each alone, and counts each side whose answer changes, a refusal or another value:
+// a format whose reads no such text changes on a side does not read the characters, and they
+// cannot show a read that strays past its range (continuesUnseen). Once both sides have changed
+// an answer, no more is read.
+func (h *Hub) continuesHeld(fa *FormatAdapter, c *Case, r Read, g given, a asked, value any) {
+	if g.kind != formString || a.name != factoryName(fa) || c.HasOctets || !r.hasForm(FormRange) || !h.tally.on {
+		return
+	}
+	seen := h.tally.continued[c.Format]
+	if seen == nil {
+		seen = &[3]int{}
+		h.tally.continued[c.Format] = seen
+	}
+	if seen[1] > 0 && seen[2] > 0 {
+		return
+	}
+	seen[0]++
+	for side, text := range []string{fa.Continues[0] + string(c.Input), string(c.Input) + fa.Continues[1]} {
+		o := h.readText(r, g, a, c, text)
+		if o.failed() || o.err() != nil || !reflect.DeepEqual(o.first(), value) {
+			seen[side+1]++
+		}
+	}
+}
+
+// movedPart is a part with each ASCII digit and letter moved to the next of its kind, and the rest
+// kept, as alteredText moves one.
+func movedPart(part string) string {
+	var b strings.Builder
+	for _, r := range part {
+		switch {
+		case r == '9':
+			r = '0'
+		case r == 'z':
+			r = 'a'
+		case r == 'Z':
+			r = 'A'
+		case r < 0x80 && (unicode.IsDigit(r) || unicode.IsLetter(r)):
+			r++
+		}
+		b.WriteRune(r)
+	}
+	return b.String()
+}
+
+// hiddenFaults holds a refusal to the parts of the input the adapter names (HiddenParts): the
+// text read again with each part moved (movedPart) must, where its refusal is the same of kind,
+// name, index, count and bound, give the same words, in Error(), in fmt's %v and %+v and in each
+// string the refusal holds, since they may hold nothing else of the input. Where the refusal is
+// another, or no part can be moved, nothing is held, and the read is counted under NOT HELD.
+func (h *Hub) hiddenFaults(fa *FormatAdapter, c *Case, name string, err error, p *PortRefusal, reread func(string) *outcome) []string {
+	text := string(c.Input)
+	var parts []string
+	for _, part := range fa.HiddenParts(c) {
+		if part != "" && strings.Contains(text, part) && !slices.Contains(parts, part) {
+			parts = append(parts, part)
+		}
+	}
+	if len(parts) == 0 {
+		return nil
+	}
+	slices.SortStableFunc(parts, func(a, b string) int { return len(b) - len(a) })
+	altered := text
+	for _, part := range parts {
+		altered = strings.ReplaceAll(altered, part, movedPart(part))
+	}
+	if altered == text {
+		h.tally.unjudged(fmt.Sprintf("%s: the parts of the input the adapter names, in {n} reads whose refusal holds them, could not be moved, and are not held", c.Format))
+		return nil
+	}
+	other := reread(altered).err()
+	var op *PortRefusal
+	if other != nil {
+		op, _ = h.portRefusal(fa, other)
+	}
+	if op == nil || op.Kind != p.Kind || op.Name != p.Name || op.Index != p.Index || op.Count != p.Count || !reflect.DeepEqual(op.Bound, p.Bound) {
+		h.tally.unjudged(fmt.Sprintf("%s: the parts of the input the adapter names, in {n} reads whose refusal changes where they are moved, are not held", c.Format))
+		return nil
+	}
+	if !slices.Equal(wordsOfRefusal(err), wordsOfRefusal(other)) {
+		return []string{name + "'s refusal changes with a part of the input the adapter names"}
+	}
+	return nil
+}
+
+// wordsOfRefusal is a refusal's words: Error(), fmt's %v and %+v, and each string it holds, found
+// by reflection as heldFaults finds them.
+func wordsOfRefusal(err error) []string {
+	words := []string{err.Error(), fmt.Sprintf("%v", err), fmt.Sprintf("%+v", err)}
+	seen := map[uintptr]bool{}
+	var walk func(v reflect.Value, depth int)
+	walk = func(v reflect.Value, depth int) {
+		if !v.IsValid() || depth > walkDepth {
+			return
+		}
+		switch v.Kind() {
+		case reflect.Interface:
+			walk(v.Elem(), depth)
+		case reflect.Pointer:
+			if !v.IsNil() && !seen[v.Pointer()] {
+				seen[v.Pointer()] = true
+				walk(v.Elem(), depth+1)
+			}
+		case reflect.String:
+			words = append(words, v.String())
+		case reflect.Struct:
+			for i := range v.NumField() {
+				walk(v.Field(i), depth+1)
+			}
+		case reflect.Slice, reflect.Array:
+			for i := range min(v.Len(), walkBound) {
+				walk(v.Index(i), depth+1)
+			}
+		case reflect.Map:
+			for _, k := range v.MapKeys() {
+				walk(k, depth+1)
+				walk(v.MapIndex(k), depth+1)
+			}
+		}
+	}
+	walk(reflect.ValueOf(err), 0)
+	return words
+}
+
+// base16Octets is the octets a string of a value spells in base16, as a case writes octets: an
+// even count of base16 digits, at least six, of one case.
+func base16Octets(s string) ([]byte, bool) {
+	if len(s) < 6 || len(s)%2 != 0 || (strings.ToLower(s) != s && strings.ToUpper(s) != s) {
+		return nil, false
+	}
+	o, err := hex.DecodeString(s)
+	return o, err == nil
 }
 
 // alteredText is text with its last code point, past index, an ASCII digit or letter, moved to
@@ -1187,6 +1545,15 @@ func (h *Hub) aroundFaults() []string {
 		cb, ca := fa.Continues[0], fa.Continues[1]
 		if cb == "" || ca == "" || strings.ContainsFunc(cb+ca, func(r rune) bool { return r < 0x20 || r > 0x7E }) {
 			faults = append(faults, fmt.Sprintf("the adapter's Continues of %s is not printable ASCII on each side", name))
+		} else if ranged := slices.ContainsFunc(fa.Reads, func(r Read) bool { return r.hasForm(FormRange) }); ranged {
+			// Each is a character the format reads: one an accepted text of it holds.
+			for _, side := range []string{cb, ca} {
+				if !slices.ContainsFunc(h.cases(), func(c *Case) bool {
+					return c.Format == name && c.Refused == nil && !c.HasValue && !c.HasOctets && strings.Contains(string(c.Input), side)
+				}) {
+					faults = append(faults, fmt.Sprintf("the adapter's Continues of %s, %q, is in no text of it a case accepts, and is no character it reads", name, side))
+				}
+			}
 		}
 		runs := map[string]bool{}
 		for _, side := range [][]byte{low, high, []byte(before), []byte(after)} {
@@ -1216,37 +1583,63 @@ func (h *Hub) aroundFaults() []string {
 
 // ── judging a case ──────────────────────────────────────────────────────────────────────────
 
-// An asked is a format a case is asked of: the name a difference states, the format, and
-// whether it was made with the reader's caller refusals.
+// An asked is a format a case is asked of: the name a difference states, the format, whether it
+// was made with the reader's caller refusals, and what it is asked: its reads, its writes, or
+// both. A format made with one of the reader's caller refusals alone is asked what the other
+// refuses, and gives the library's refusal there; whether it is one, alone.
 type asked struct {
-	name   string
-	f      any
-	caller bool
+	name          string
+	f             any
+	caller        bool
+	reads, writes bool
+	alone         bool
 }
 
 func callersName(fa *FormatAdapter) string {
 	return factoryName(fa) + " with the reader's refusals"
 }
 
+// The names of the formats made with one of the reader's caller refusals alone: the read's, whose
+// writes are asked, and the write's, whose reads are.
+func readAloneName(fa *FormatAdapter) string {
+	return factoryName(fa) + " with the reader's read refusal alone"
+}
+
+func writeAloneName(fa *FormatAdapter) string {
+	return factoryName(fa) + " with the reader's write refusal alone"
+}
+
 // make is the format of the options, with the library's refusals or the reader's.
 func (h *Hub) make(fa *FormatAdapter, options map[string]any, caller bool) (any, error) {
+	return h.makeWith(fa, options, caller, caller)
+}
+
+// makeWith is the format of the options with the reader's caller refusal of a read, of a write,
+// of both or of neither.
+func (h *Hub) makeWith(fa *FormatAdapter, options map[string]any, read, write bool) (any, error) {
 	var callers *Callers
-	if caller && fa.Refusals[0] != nil && !h.plant.callerAsLibrary {
-		read := &Caller{side: "read", iface: fa.Refusals[0], params: h.params[fa.Refusals[0]], called: &h.tally.called}
-		write := &Caller{side: "write", iface: fa.Refusals[1], params: h.params[fa.Refusals[1]], called: &h.tally.called}
-		r, w := fa.Callers(read, write)
+	if (read || write) && fa.Refusals[0] != nil && !h.plant.callerAsLibrary {
+		r, w := fa.Callers(&Caller{side: "read", iface: fa.Refusals[0], params: h.params[fa.Refusals[0]], called: &h.tally.called},
+			&Caller{side: "write", iface: fa.Refusals[1], params: h.params[fa.Refusals[1]], called: &h.tally.called})
 		for i, v := range []any{r, w} {
 			if v == nil || !reflect.TypeOf(v).Implements(fa.Refusals[i]) {
 				return nil, fmt.Errorf("the adapter's caller refusal %T is no %s", v, fa.Refusals[i])
 			}
 		}
-		callers = &Callers{Read: r, Write: w}
+		callers = &Callers{}
+		if read {
+			callers.Read = r
+		}
+		if write {
+			callers.Write = w
+		}
 	}
 	return h.makeFormat(fa, options, callers)
 }
 
 // askedFormats is the formats a question is asked of: the one the options make, the standard
-// where they set none, and the one made with the reader's caller refusals.
+// where they set none, the one made with the reader's caller refusals, and the two made with one
+// of them alone.
 func (h *Hub) askedFormats(fa *FormatAdapter, options map[string]any, out *[]string, standard bool) []asked {
 	factory := factoryName(fa)
 	made, err := h.make(fa, options, false)
@@ -1254,9 +1647,9 @@ func (h *Hub) askedFormats(fa *FormatAdapter, options map[string]any, out *[]str
 		*out = append(*out, fmt.Sprintf("%s refused the options (%v), and the case makes a format", factory, err))
 		return nil
 	}
-	list := []asked{{factory, made, false}}
+	list := []asked{{name: factory, f: made, reads: true, writes: true}}
 	if standard && options == nil && fa.StandardName != "" && !h.plant.skip["standard"] {
-		list = append(list, asked{fa.StandardName, fa.Standard, false})
+		list = append(list, asked{name: fa.StandardName, f: fa.Standard, reads: true, writes: true})
 	}
 	if fa.Refusals[0] == nil || h.plant.skip["callers"] {
 		return list
@@ -1266,41 +1659,60 @@ func (h *Hub) askedFormats(fa *FormatAdapter, options map[string]any, out *[]str
 		*out = append(*out, fmt.Sprintf("%s: %v", callersName(fa), err))
 		return list
 	}
-	return append(list, asked{callersName(fa), caller, true})
+	list = append(list, asked{name: callersName(fa), f: caller, caller: true, reads: true, writes: true})
+	if h.plant.skip["one caller"] {
+		return list
+	}
+	for _, side := range []struct {
+		name        string
+		read, write bool
+	}{{readAloneName(fa), true, false}, {writeAloneName(fa), false, true}} {
+		f, err := h.makeWith(fa, options, side.read, side.write)
+		if err != nil {
+			*out = append(*out, fmt.Sprintf("%s: %v", side.name, err))
+			continue
+		}
+		list = append(list, asked{name: side.name, f: f, reads: side.write, writes: side.read, alone: true})
+	}
+	return list
 }
 
-// readMember is the method or function a read is asked by in a form.
-func (r Read) member(g given) (string, any) {
-	at := 0
+// formOf is the form a given is of.
+func formOf(g given) Form {
 	switch {
 	case g.isOctets:
-		at = 2
+		return FormBytes
 	case g.ranged():
-		at = 1
+		return FormRange
 	}
-	suffix := []string{"", "Range", "Bytes"}[at]
+	return FormString
+}
+
+// member is the method or function a read is asked by in a form.
+func (r Read) member(g given) (string, any) {
+	at := formOf(g)
 	if r.function() {
-		return r.Name + suffix, r.Func[at]
+		return r.Name + formSuffixes[at], r.Func[at]
 	}
-	return r.Name + suffix, nil
+	return r.Name + formSuffixes[at], nil
 }
 
 // function says whether a read is a function of the package, and no method.
 func (r Read) function() bool { return r.Func[0] != nil || r.Func[1] != nil || r.Func[2] != nil }
 
-// asks says whether a read is asked of a form: a method of every form but where it is whole, a
-// function of each form it has, and of its octets alone where it takes no range of them.
+// hasForm says whether a read has a form: a function where Func gives it, and a method where its
+// Forms state it, or state none.
+func (r Read) hasForm(f Form) bool {
+	if r.function() {
+		return r.Func[f] != nil
+	}
+	return r.Forms == nil || slices.Contains(r.Forms, f)
+}
+
+// asks says whether a read is asked of a given: of each form it has, and of its octets alone
+// where it takes no range of them.
 func (r Read) asks(g given) bool {
-	if !r.function() {
-		return !r.Whole || (!g.ranged() && !g.isOctets)
-	}
-	switch {
-	case g.isOctets:
-		return r.Func[2] != nil && (!r.BytesAlone || g.kind == formBytes)
-	case g.ranged():
-		return r.Func[1] != nil && !r.Whole
-	}
-	return r.Func[0] != nil
+	return r.hasForm(formOf(g)) && (!g.isOctets || !r.BytesAlone || g.kind == formBytes)
 }
 
 func (r Read) args(g given, calls *Calls, options map[string]any) []any {
@@ -1327,7 +1739,7 @@ func (r Read) args(g given, calls *Calls, options map[string]any) []any {
 // judgeRead holds one read of one form, by one format, to the case.
 func (h *Hub) judgeRead(fa *FormatAdapter, c *Case, r Read, g given, a asked, out *[]string) {
 	member, fn := r.member(g)
-	if h.plant.drop[r.Name] || !r.asks(g) {
+	if h.plant.drop[r.Name] || !r.asks(g) || !a.reads {
 		return
 	}
 	tallied := member + "(" + g.kind + ")"
@@ -1365,6 +1777,7 @@ func (h *Hub) judgeRead(fa *FormatAdapter, c *Case, r Read, g given, a asked, ou
 				*out = append(*out, fmt.Sprintf("%s %s, expected accepted", name, described(o)))
 			} else {
 				h.accepted(fa, c, r, g, name, o.first(), calls, out)
+				h.continuesHeld(fa, c, r, g, a, o.first())
 			}
 			return
 		}
@@ -1476,32 +1889,25 @@ func (h *Hub) refusedWith(fa *FormatAdapter, c *Case, r Read, g given, a asked, 
 	if d := refusalDiffers(p, e, caller, g.index, want); d != "" {
 		*out = append(*out, fmt.Sprintf("%s refused with %s %s: %s, expected %s", name, p.Kind, p.Name, d, e.text()))
 	}
-	if p.Caller != "" || a.caller || h.plant.skip["leaks"] {
+	if p.Caller != "" || a.caller || a.alone || h.plant.skip["leaks"] {
 		return
 	}
 	var again func() *outcome
+	var reread func(text string) *outcome
 	at := noIndex
 	if n, ok := c.Refused["index"].(int64); ok {
 		at = int(n)
 	}
-	if altered, ok := alteredText(c.Input, at); ok && g.kind == formString && a.name == factoryName(fa) && !c.HasOctets {
-		again = func() *outcome {
-			h.tally.on = false
-			defer func() { h.tally.on = true }()
-			member, fn := r.member(g)
-			args := r.args(given{str: string(altered), from: -1, to: -1}, &Calls{}, c.Options)
-			var o outcome
-			if fn != nil && a.f == nil {
-				o = invoke(reflect.ValueOf(fn), args)
-			} else if fn != nil {
-				o = invoke(reflect.ValueOf(fn), append([]any{a.f}, args...))
-			} else {
-				o = h.quietly(a.f, member, args...)
-			}
-			return &o
+	if g.kind == formString && a.name == factoryName(fa) && !c.HasOctets {
+		reread = func(text string) *outcome { return h.readText(r, g, a, c, text) }
+		if altered, ok := alteredText(c.Input, at); ok {
+			again = func() *outcome { return reread(string(altered)) }
 		}
 	}
 	*out = append(*out, h.leakFaults(fa, c, name, err, p, sourceOf(g), again)...)
+	if reread != nil && fa.HiddenParts != nil {
+		*out = append(*out, h.hiddenFaults(fa, c, name, err, p, reread)...)
+	}
 	if g.array != nil && !h.plant.skip["overwrite"] {
 		message := err.Error()
 		for i := range g.array[:cap(g.array)] {
@@ -1598,9 +2004,21 @@ func (h *Hub) judgeWrites(fa *FormatAdapter, c *Case, writers []asked, fields, h
 		}
 	}
 	for _, a := range writers {
+		if !a.writes {
+			continue
+		}
 		for _, w := range fa.Writes {
 			args, ok := w.Args(fields, held)
 			if !ok {
+				continue
+			}
+			if w.Func != nil {
+				if !h.plant.drop[w.Name] {
+					tallied := w.Name + suffix
+					h.tally.note("by " + a.name)
+					o := h.callEntry(a.f, w.Func, w.Name, args, tallied)
+					h.judgeWrite(fa, c, a, a.name+"."+tallied, o, nil, args, fields, want, e, verdictAlone, out)
+				}
 				continue
 			}
 			if !h.plant.drop[w.Name] {
@@ -1627,13 +2045,38 @@ func (h *Hub) judgeWrites(fa *FormatAdapter, c *Case, writers []asked, fields, h
 	}
 }
 
+// funcWritten is the text a write that is a function answered, a string or a []byte; of a
+// refusal, none beside it.
+func funcWritten(name string, o outcome, refused bool) (string, string) {
+	var text string
+	switch v := o.first().(type) {
+	case string:
+		text = v
+	case []byte:
+		text = string(v)
+	default:
+		if !refused {
+			return "", fmt.Sprintf("%s answered a %T, and no text", name, o.first())
+		}
+	}
+	if refused && text != "" {
+		return "", fmt.Sprintf("%s refused, and answered %s beside its refusal", name, strconv.QuoteToASCII(text))
+	}
+	return text, ""
+}
+
+// judgeWrite holds one write of a value to the text want or the refusal e: a write into dst, or
+// a function's where dst is nil.
 func (h *Hub) judgeWrite(fa *FormatAdapter, c *Case, a asked, name string, o outcome, dst []byte, args []any, fields any, want *string, e *expected, verdictAlone bool, out *[]string) {
 	if o.failed() {
 		*out = append(*out, name+" "+o.panic)
 		return
 	}
 	err := o.err()
-	text, fault := appended(name, dst, o, err != nil)
+	text, fault := funcWritten(name, o, err != nil)
+	if dst != nil {
+		text, fault = appended(name, dst, o, err != nil)
+	}
 	if fault != "" {
 		*out = append(*out, fault)
 	}
@@ -1669,14 +2112,16 @@ func (h *Hub) judgeWrite(fa *FormatAdapter, c *Case, a asked, name string, o out
 		}
 	}
 	if p.Caller != "" {
-		if t, ok := p.Handed["text"].(string); ok && fa.Spelling != nil {
-			if spelt, ok := fa.Spelling(c, fields); ok && t != spelt {
+		if t, ok := p.Handed["text"].(string); ok {
+			if fa.Spelling == nil {
+				h.tally.unjudged(fmt.Sprintf("%s: {n} caller refusals of a write of a value were handed a text, which the adapter states no Spelling of, so that the text is not held", c.Format))
+			} else if spelt, ok := fa.Spelling(c, fields); ok && t != spelt {
 				*out = append(*out, fmt.Sprintf("%s's caller refusal was handed %s, and not the text it would write", name, strconv.QuoteToASCII(t)))
 			}
 		}
 		return
 	}
-	if h.plant.skip["leaks"] {
+	if h.plant.skip["leaks"] || a.alone {
 		return
 	}
 	var stated []string
@@ -1713,6 +2158,9 @@ func (h *Hub) judgeWrite(fa *FormatAdapter, c *Case, a asked, name string, o out
 	src := source{}
 	for _, t := range texts {
 		src.texts = append(src.texts, [2]string{t, "a string of the value"})
+		if o, ok := base16Octets(t); ok {
+			src.octets = append(src.octets, o)
+		}
 	}
 	if c.HasWritten {
 		src.texts = append(src.texts, [2]string{string(c.Written), "the text written"})
@@ -1727,7 +2175,9 @@ func (h *Hub) judgeWrite(fa *FormatAdapter, c *Case, a asked, name string, o out
 			src.memory = append(src.memory, memoryOfString(s, "a part of the value written"))
 		}
 	}
-	src.memory = append(src.memory, memoryOfBytes(dst, "dst"))
+	if dst != nil {
+		src.memory = append(src.memory, memoryOfBytes(dst, "dst"))
+	}
 	*out = append(*out, h.leakFaults(fa, c, name, err, p, src, nil)...)
 }
 
@@ -1745,6 +2195,9 @@ func (h *Hub) judgeWriteText(fa *FormatAdapter, c *Case, list []asked, out *[]st
 		e = &x
 	}
 	for _, a := range list {
+		if !a.writes {
+			continue
+		}
 		if !h.plant.drop[w.Name] {
 			for _, kind := range []string{dstRoom, dstFull} {
 				dst := destination(kind)
@@ -1812,7 +2265,7 @@ func (h *Hub) textWritten(fa *FormatAdapter, c *Case, a asked, name string, o ou
 	if d := refusalDiffers(p, *e, caller, index, want); d != "" {
 		out = append(out, fmt.Sprintf("%s refused with %s %s: %s, expected %s", name, p.Kind, p.Name, d, e.text()))
 	}
-	if p.Caller == "" && !h.plant.skip["leaks"] {
+	if p.Caller == "" && !a.alone && !h.plant.skip["leaks"] {
 		src := source{texts: [][2]string{{text, "the whole text"}},
 			memory: []memory{memoryOfString(text, "the text written"), memoryOfBytes(dst, "dst")}}
 		out = append(out, h.leakFaults(fa, c, name, err, p, src, nil)...)
@@ -2201,11 +2654,18 @@ func (h *Hub) writtenAgain(fa *FormatAdapter, c *Case, fields, held any) expecte
 			if !ok {
 				continue
 			}
-			o := h.quietly(plain, w.Name, append([]any{[]byte(nil)}, args...)...)
+			var o outcome
+			if w.Func == nil {
+				o = h.quietly(plain, w.Name, append([]any{[]byte(nil)}, args...)...)
+			} else if plain == nil {
+				o = invoke(reflect.ValueOf(w.Func), args)
+			} else {
+				o = invoke(reflect.ValueOf(w.Func), append([]any{plain}, args...))
+			}
 			if err := o.err(); err != nil {
 				past, _ = h.portRefusal(fa, err)
-			} else if b, ok := o.first().([]byte); ok && !o.failed() {
-				count = int64(utf8.RuneCount(b))
+			} else if text, fault := funcWritten("", o, false); !o.failed() && fault == "" {
+				count = int64(utf8.RuneCountInString(text))
 			}
 			break
 		}
@@ -2246,17 +2706,19 @@ func (h *Hub) judgeOptionsRefused(fa *FormatAdapter, c *Case, out *[]string) {
 	if h.plant.drop[factory] {
 		return
 	}
-	ways := []bool{false}
-	if fa.Refusals[0] != nil && !h.plant.skip["callers"] {
-		ways = append(ways, true)
+	type way struct {
+		name        string
+		read, write bool
 	}
-	for _, caller := range ways {
-		named := factory
-		if caller {
-			named = callersName(fa)
-		}
+	ways := []way{{factory, false, false}}
+	if fa.Refusals[0] != nil && !h.plant.skip["callers"] {
+		ways = append(ways, way{callersName(fa), true, true}, way{readAloneName(fa), true, false},
+			way{writeAloneName(fa), false, true})
+	}
+	for _, w := range ways {
+		named := w.name
 		h.tally.note(named)
-		made, err := h.make(fa, c.Options, caller)
+		made, err := h.makeWith(fa, c.Options, w.read, w.write)
 		o := h.planted(named, outcome{results: []any{made, err}})
 		err = o.err()
 		switch {
@@ -2351,13 +2813,22 @@ func calls(names map[string]bool) bool {
 	return false
 }
 
-func askedNames(fa *FormatAdapter, options map[string]any) []string {
+// askedNames is the formats a case asks by their tally names: each where it asks anything, and
+// the format of the reader's read refusal alone where it asks a write, and of its write refusal
+// alone where it asks a read.
+func askedNames(fa *FormatAdapter, options map[string]any, reads, writes bool) []string {
 	out := []string{"by " + factoryName(fa)}
 	if options == nil && fa.StandardName != "" {
 		out = append(out, "by "+fa.StandardName)
 	}
 	if fa.Refusals[0] != nil {
 		out = append(out, "by "+callersName(fa))
+		if writes {
+			out = append(out, "by "+readAloneName(fa))
+		}
+		if reads {
+			out = append(out, "by "+writeAloneName(fa))
+		}
 	}
 	return out
 }
@@ -2376,9 +2847,10 @@ func (h *Hub) required(c *Case) map[string]bool {
 	if fa.MoreRequired != nil {
 		more = fa.MoreRequired(c)
 	}
+	reads, writing := false, false
 	finish := func() map[string]bool {
 		if calls(out) {
-			for _, n := range askedNames(fa, c.Options) {
+			for _, n := range askedNames(fa, c.Options, reads, writing) {
 				out[n] = true
 			}
 		}
@@ -2391,6 +2863,8 @@ func (h *Hub) required(c *Case) map[string]bool {
 		out[factoryName(fa)] = true
 		if fa.Refusals[0] != nil {
 			out[callersName(fa)] = true
+			out[readAloneName(fa)] = true
+			out[writeAloneName(fa)] = true
 		}
 		for _, n := range more {
 			out[n] = true
@@ -2400,7 +2874,11 @@ func (h *Hub) required(c *Case) map[string]bool {
 	writes := func(fields, held any, suffix string) map[string]bool {
 		names := map[string]bool{}
 		for _, w := range fa.Writes {
-			if _, ok := w.Args(fields, held); ok {
+			if _, ok := w.Args(fields, held); ok && w.Func != nil {
+				writing = true
+				names[w.Name+suffix] = true
+			} else if ok {
+				writing = true
 				names[w.Name+"("+dstRoom+")"+suffix] = true
 				names[w.Name+"("+dstFull+")"+suffix] = true
 				if w.Check != "" {
@@ -2437,12 +2915,14 @@ func (h *Hub) required(c *Case) map[string]bool {
 	for _, g := range givens(c, fa) {
 		for _, r := range fa.Reads {
 			if r.asks(g) {
+				reads = true
 				member, _ := r.member(g)
 				out[member+"("+g.kind+")"] = true
 			}
 		}
 	}
 	if fa.WriteText != nil && c.HasInput {
+		writing = true
 		out[fa.WriteText.Name+"("+dstRoom+")"] = true
 		out[fa.WriteText.Name+"("+dstFull+")"] = true
 		if fa.WriteText.Check != "" {

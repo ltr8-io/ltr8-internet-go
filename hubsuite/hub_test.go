@@ -8,6 +8,7 @@ package hubsuite_test
 import (
 	"bytes"
 	"encoding/json"
+	"flag"
 	"fmt"
 	"os"
 	"os/exec"
@@ -26,6 +27,59 @@ var (
 	lineOnce   sync.Once
 	theLine    *Line
 )
+
+// TestMain refuses a run that leaves out the whole suite's test, TestTheSuitePasses: a -run that
+// does not match it, a -skip that does, and -short, which no test of the reader honours. Declared
+// here, in a shared file, so that a port's own TestMain, which could skip every test and report
+// ok, does not compile. A writer runs one test while working beside the whole suite's:
+//
+//	go test -run 'TestTheSuitePasses|TestTheOneAtHand' ./hubsuite/
+func TestMain(m *testing.M) {
+	flag.Parse()
+	value := func(name string) string {
+		if f := flag.Lookup(name); f != nil {
+			return f.Value.String()
+		}
+		return ""
+	}
+	if fault := selectionFault(value("test.run"), value("test.skip"), value("test.short") == "true"); fault != "" {
+		fmt.Fprintln(os.Stderr, "hubsuite: "+fault)
+		os.Exit(2)
+	}
+	os.Exit(m.Run())
+}
+
+// wholeSuiteTest is the test whose run is the suite's line, which no selection leaves out.
+const wholeSuiteTest = "TestTheSuitePasses"
+
+// selectionFault is why a selection of the tests leaves out the whole suite's test, or "": a
+// -run whose first part does not match it, a -skip whose first part does, or -short.
+func selectionFault(run, skip string, short bool) string {
+	first := func(pattern string) string {
+		if at := strings.Index(pattern, "/"); at >= 0 {
+			return pattern[:at]
+		}
+		return pattern
+	}
+	matches := func(pattern string) (bool, error) {
+		re, err := regexp.Compile(first(pattern))
+		return err == nil && re.MatchString(wholeSuiteTest), err
+	}
+	switch {
+	case short:
+		return "-short leaves out what the reader holds; no test of it is short"
+	case run != "":
+		if ok, err := matches(run); err != nil || !ok {
+			return fmt.Sprintf("-run %q leaves out %s; run it beside the test at hand, as -run '%s|TestName'", run, wholeSuiteTest, wholeSuiteTest)
+		}
+	}
+	if skip != "" {
+		if ok, _ := matches(skip); ok {
+			return fmt.Sprintf("-skip %q leaves out %s", skip, wholeSuiteTest)
+		}
+	}
+	return ""
+}
 
 func portHub() *Hub {
 	openedOnce.Do(func() { opened = openHub(portAdapter(), "") })
@@ -488,6 +542,8 @@ func readmePlants(t testing.TB, h *Hub) []readmePlant {
 		case tb.heading == capabilitiesHeading:
 			name := leadingNames(first[0])[0]
 			out = append(out, readmePlant{tb.heading, changed(tb.rows[0], moved(tb.rows[0], 1)), []string{"the capability " + name + " marks"}, nil})
+			added := changed(tb.rows[0], lines[tb.rows[0]]+"\n| `"+plantedName+"` | 0 | planted |")
+			out = append(out, readmePlant{tb.heading, added, []string{"the README's capability " + plantedName + " marks no case"}, nil})
 		case tb.heading == familiesHeading:
 			total := slices.IndexFunc(tb.rows, func(at int) bool { return cellsOf(lines[at])[0] == "Total" })
 			family := regexp.MustCompile("\\[`([^`]+)`\\]").FindStringSubmatch(first[0])
@@ -511,6 +567,47 @@ func readmePlants(t testing.TB, h *Hub) []readmePlant {
 					line := strings.Replace(lines[at], "`"+names[0]+"`", "`"+plantedName+"`", 1)
 					out = append(out, readmePlant{tb.heading, changed(at, line), []string{names[0], plantedName}, append(slices.Clone(names), plantedName)})
 				}
+				break
+			}
+		}
+	}
+	// A table of the options of a length, its default and its bound each moved; and a table of
+	// reasons, the index of a reason some case states one of said to be none.
+	indexed := map[string]bool{}
+	for _, c := range h.cases() {
+		if reason, ok := c.Refused["reason"].(string); ok && !c.HasValue {
+			if _, at := c.Refused["index"]; at {
+				indexed[reason] = true
+			}
+		}
+	}
+	for _, tb := range tables {
+		if slices.Equal(tb.head, lengthProseHead) {
+			for _, at := range tb.rows {
+				cells := cellsOf(lines[at])
+				if !slices.Contains(leadingNames(cells[0]), "max_length") {
+					continue
+				}
+				if _, err := strconv.Atoi(cells[2]); err == nil {
+					out = append(out, readmePlant{tb.heading, changed(at, moved(at, 2)), []string{"its table of max_length under " + tb.heading}, nil})
+				}
+				if m := admitsUpTo.FindStringSubmatch(cells[1]); m != nil {
+					n, _ := strconv.Atoi(m[2])
+					cells[1] = strings.TrimSuffix(cells[1], m[2]) + strconv.Itoa(n+1)
+					out = append(out, readmePlant{tb.heading, changed(at, "| "+strings.Join(cells, " | ")+" |"), []string{"its table of max_length under " + tb.heading}, nil})
+				}
+			}
+		}
+		indexAt := slices.IndexFunc(tb.head, func(h string) bool { return strings.Trim(h, "`") == "index" })
+		reasonAt := slices.Index(tb.head, "Reason")
+		if indexAt < 0 || reasonAt < 0 || tb.heading == writerReasonsHeading {
+			continue
+		}
+		for _, at := range tb.rows {
+			cells := cellsOf(lines[at])
+			if names := leadingNames(cells[reasonAt]); len(names) == 1 && indexed[names[0]] {
+				cells[indexAt] = "none"
+				out = append(out, readmePlant{tb.heading, changed(at, "| "+strings.Join(cells, " | ")+" |"), []string{"the README's table gives the reason " + names[0] + " no index"}, nil})
 				break
 			}
 		}
@@ -608,6 +705,14 @@ func countCase(h *Hub, raw map[string]any, c *Case, out map[string]int) {
 	if !hasOptions && fa.StandardName != "" {
 		formats = slices.Insert(formats, 1, fa.StandardName)
 	}
+	// The formats asked reads, and those asked writes: with one of the reader's caller refusals
+	// alone, the other's.
+	readers, writers, liftedWriters := formats, formats, lifted
+	if fa.Refusals[0] != nil {
+		readers = append(slices.Clone(formats), writeAloneName(fa))
+		writers = append(slices.Clone(formats), readAloneName(fa))
+		liftedWriters = append(slices.Clone(lifted), readAloneName(fa))
+	}
 	if fa.MoreRequired != nil {
 		for _, n := range fa.MoreRequired(c) {
 			out[n]++
@@ -617,6 +722,10 @@ func countCase(h *Hub, raw map[string]any, c *Case, out map[string]int) {
 	if refused["options"] == true {
 		for _, n := range lifted {
 			out[n]++
+		}
+		if fa.Refusals[0] != nil {
+			out[readAloneName(fa)]++
+			out[writeAloneName(fa)]++
 		}
 		return
 	}
@@ -629,7 +738,10 @@ func countCase(h *Hub, raw map[string]any, c *Case, out map[string]int) {
 	writes := func(fields, held any, under []string) bool {
 		asked := false
 		for _, w := range fa.Writes {
-			if _, ok := w.Args(fields, held); ok {
+			if _, ok := w.Args(fields, held); ok && w.Func != nil {
+				asked = true
+				ask(w.Name, under)
+			} else if ok {
 				asked = true
 				ask(w.Name+"("+dstRoom+")", under)
 				ask(w.Name+"("+dstFull+")", under)
@@ -654,7 +766,7 @@ func countCase(h *Hub, raw map[string]any, c *Case, out map[string]int) {
 	}
 	if _, ok := raw["value"]; ok {
 		if held, ok := made(c.Value, fa.Value); ok {
-			writes(c.Value, held, formats)
+			writes(c.Value, held, writers)
 		}
 		return
 	}
@@ -698,29 +810,29 @@ func countCase(h *Hub, raw map[string]any, c *Case, out map[string]int) {
 			}
 			for _, r := range fa.Reads {
 				if r.asks(g) {
-					ask(r.Name+suffix+"("+kind+")", formats)
+					ask(r.Name+suffix+"("+kind+")", readers)
 				}
 			}
 		}
 	}
 	if fa.WriteText != nil && hasInput {
-		ask(fa.WriteText.Name+"("+dstRoom+")", formats)
-		ask(fa.WriteText.Name+"("+dstFull+")", formats)
+		ask(fa.WriteText.Name+"("+dstRoom+")", writers)
+		ask(fa.WriteText.Name+"("+dstFull+")", writers)
 		if fa.WriteText.Check != "" {
-			ask(fa.WriteText.Check, formats)
+			ask(fa.WriteText.Check, writers)
 		}
 	}
 	_, hasWritten := raw["written"]
 	if f.listing.WritesByText && hasInput {
 		if held, ok := made(input, fa.Value); ok {
-			writes(input, held, formats)
+			writes(input, held, writers)
 		}
 	} else if refused == nil && hasWritten && (hasInput || hasOctets) {
 		maker := fa.AcceptedValue
 		if maker == nil {
 			maker = fa.Value
 		}
-		if held, ok := made(c.Accepted, maker); ok && writes(c.Accepted, held, formats) {
+		if held, ok := made(c.Accepted, maker); ok && writes(c.Accepted, held, writers) {
 			s := h.spellingOutOfBounds(c)
 			switch {
 			case s == nil:
@@ -729,7 +841,7 @@ func countCase(h *Hub, raw map[string]any, c *Case, out map[string]int) {
 				out["written past the ceiling"]++
 			default:
 				if _, ok := h.liftedOptions(c, s); ok {
-					writes(c.Accepted, held, lifted)
+					writes(c.Accepted, held, liftedWriters)
 					out["read back"]++
 				}
 			}
@@ -749,8 +861,9 @@ func boolInt(b bool) int {
 
 // byFaults holds the by names: each format's calls are those counted and the writes again asked
 // of it, which the run alone states. A write again is asked of each format of its case alike, so
-// each format's share beside its count is at least none, the factory's and that of the reader's
-// refusals are the same, and all of them sum to the writes again stated.
+// each format's share beside its count is at least none, the factory's, that of the reader's
+// refusals and that of its read refusal alone are the same, that of its write refusal alone, asked
+// no write, is none, and all of them sum to the writes again stated.
 func byFaults(stated, found map[string]int) []string {
 	again := 0
 	for name, n := range stated {
@@ -776,9 +889,13 @@ func byFaults(stated, found map[string]int) []string {
 		faults = append(faults, fmt.Sprintf("the by names pass their counts by %d, and the writes again are %d", sum, again))
 	}
 	for _, name := range sortedKeys(over) {
-		callers := name + " with the reader's refusals"
-		if n, ok := over[callers]; ok && n != over[name] {
-			faults = append(faults, fmt.Sprintf("%s passes its count by %d, and %s by %d", name, over[name], callers, n))
+		for _, callers := range []string{name + " with the reader's refusals", name + " with the reader's read refusal alone"} {
+			if n, ok := over[callers]; ok && n != over[name] {
+				faults = append(faults, fmt.Sprintf("%s passes its count by %d, and %s by %d", name, over[name], callers, n))
+			}
+		}
+		if strings.HasSuffix(name, " with the reader's write refusal alone") && over[name] != 0 {
+			faults = append(faults, fmt.Sprintf("%s, asked no write, passes its count by %d", name, over[name]))
 		}
 	}
 	return faults
@@ -896,18 +1013,25 @@ func TestTheLineStatesEveryFigure(t *testing.T) {
 	if !strings.HasPrefix(text, "the suite of "+portAdapter().Pin+": ") {
 		t.Fatal(text)
 	}
-	for _, n := range []int{l.files, l.cases, l.run, l.passed} {
+	if departs := lineDeparts(l); len(departs) > 0 {
+		t.Fatal(departs)
+	}
+}
+
+// lineDeparts is where a line's text departs from its figures: each figure stated, and the cases
+// run and skipped, each skipped case once however many declarations skip it, all of the cases.
+func lineDeparts(l *Line) []string {
+	var departs []string
+	text := l.text()
+	for _, n := range []int{l.files, l.cases, l.run, l.passed, l.skippedCases} {
 		if !strings.Contains(text, " "+strconv.Itoa(n)+" ") {
-			t.Fatalf("the line holds no %d: %s", n, text)
+			departs = append(departs, fmt.Sprintf("the line holds no %d: %s", n, text))
 		}
 	}
-	skipped := 0
-	for _, n := range l.skipped {
-		skipped += n
+	if l.run+l.skippedCases != l.cases {
+		departs = append(departs, fmt.Sprintf("%d run and %d skipped of %d cases", l.run, l.skippedCases, l.cases))
 	}
-	if l.run+skipped != l.cases {
-		t.Fatalf("%d run and %d skipped of %d cases", l.run, skipped, l.cases)
-	}
+	return departs
 }
 
 func TestACheckoutAtAnotherCommitOrNoneIsAFault(t *testing.T) {
@@ -925,6 +1049,61 @@ func TestACheckoutAtAnotherCommitOrNoneIsAFault(t *testing.T) {
 	}
 	if faults := openHub(portAdapter(), filepath.Join(t.TempDir(), "none")).faults; len(faults) == 0 {
 		t.Fatal("no checkout and no fault")
+	}
+}
+
+// A git checkout is held by its commit and its status: a copy of the fetch's at the pin passes;
+// one with a case changed, or a file added, under conformance/, fails; and one whose HEAD is
+// another commit fails, whatever its PIN states.
+func TestAGitCheckoutIsHeldByItsCommitAndItsStatus(t *testing.T) {
+	h := portHub()
+	if _, err := os.Stat(filepath.Join(h.root, ".git")); err != nil {
+		t.Fatalf("the fetch's checkout at %s is no git checkout", h.root)
+	}
+	if h.pinHeld != "HELD: the checkout's HEAD is the pin, and its conformance/ is as that commit holds it" {
+		t.Fatal(h.pinHeld)
+	}
+	if !slices.Contains(portLine().notes, h.pinHeld) {
+		t.Fatal("the run's notes say not how the checkout was held")
+	}
+	held := func(dir string) []string { return openHub(portAdapter(), dir).checkoutFaults() }
+	same := filepath.Join(t.TempDir(), "same")
+	copyTree(t, h.root, same)
+	if faults := held(same); len(faults) > 0 {
+		t.Fatal(faults)
+	}
+	readme := filepath.Join(same, "conformance", "cases", "README.md")
+	data, err := os.ReadFile(readme)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(readme, append(data, '\n'), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if faults := held(same); !slices.ContainsFunc(faults, func(f string) bool { return strings.Contains(f, "is not as its HEAD holds it: 1 paths differ") }) {
+		t.Fatal(faults)
+	}
+	if err := os.WriteFile(readme, data, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(same, "conformance", "cases", "added.json"), []byte("{}"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if faults := held(same); !slices.ContainsFunc(faults, func(f string) bool { return strings.Contains(f, "is not as its HEAD holds it") }) {
+		t.Fatal(faults)
+	}
+	other := copyHub(t, h, filepath.Join(t.TempDir(), "other"))
+	git := func(args ...string) {
+		cmd := exec.Command("git", append([]string{"-C", other, "-c", "user.name=reader", "-c", "user.email=reader@invalid", "-c", "commit.gpgsign=false"}, args...)...)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v: %s", args, err, out)
+		}
+	}
+	git("init", "--quiet")
+	git("add", "conformance")
+	git("commit", "--quiet", "-m", "another commit")
+	if faults := held(other); !slices.ContainsFunc(faults, func(f string) bool { return strings.Contains(f, "the checkout's HEAD is ") }) {
+		t.Fatal(faults)
 	}
 }
 
@@ -964,50 +1143,133 @@ func TestTheScriptFetchesThePin(t *testing.T) {
 
 // Each plant of one kind the hub's tool makes, alone in a copy of the suite carrying the pin,
 // fails the reader by the hold its note names: the case it planted, or a fault of that hold, and
-// nothing else.
+// nothing else. An answer planted on a case the port skips is planted again (hubPlantDeparts).
 func TestEachPlantOfTheHubFailsByItsHold(t *testing.T) {
 	for _, kind := range []string{"answer", "layout", "write"} {
 		t.Run(kind, func(t *testing.T) {
 			h := portHub()
-			cases := filepath.Join(h.root, "conformance", "cases")
-			planted := filepath.Join(t.TempDir(), "planted")
-			var notes []string
-			for _, n := range strings.Split(runTool(t, h.root, "plant", "--kind", kind, "--cases", cases, "--out", planted), "\n") {
-				if n != "" {
-					notes = append(notes, n)
-				}
-			}
-			if len(notes) == 0 {
-				t.Fatalf("the plant of %s planted nothing", kind)
-			}
-			departs := map[string][]string{}
-			for number, note := range notes {
-				hold, ok := expectedOf(h, note)
-				if !ok {
-					departs[note] = []string{"the reader has no hold of this plant"}
-					continue
-				}
-				plants := []answerPlant{{"", hold.failed, hold.words, "as planted"}}
-				if kind == "answer" {
-					plants = answerPlants(t, cases, planted, note)
-				}
-				for at, p := range plants {
-					dir := onePlant(t, h, planted, note, filepath.Join(t.TempDir(), fmt.Sprintf("copy-%d-%d", number, at)), p.line)
-					there := openHub(portAdapter(), dir)
-					words := p.words
-					if kind == "answer" && words == nil {
-						words = movedMarks(h, there, note)
-					}
-					if held := heldBy(lineOf(there, hold.sel), p.failed, words); len(held) > 0 {
-						departs[note+", "+p.what] = held
-					}
-				}
+			departs, skipped, again := hubPlantDeparts(t, h, kind, h.root, portAdapter)
+			if len(skipped) > 0 {
+				t.Logf("planted on cases the port skips: %v; planted again on %v", skipped, again)
 			}
 			if len(departs) > 0 {
 				t.Fatal(departs)
 			}
 		})
 	}
+}
+
+// hubPlantDeparts is what departs from each plant of one kind the hub's tool at tools makes in a
+// copy of h's suite, opened by the adapter made. An answer the tool plants on a case the port
+// skips by a declaration cannot fail; it is named, and the tool plants again on a copy of the
+// suite without the cases the port skips, each of whose plants must then fail by its hold. No
+// planted case run is a depart.
+func hubPlantDeparts(t testing.TB, h *Hub, kind, tools string, made func() *Adapter) (map[string][]string, []string, []string) {
+	departs := map[string][]string{}
+	var skipped, again []string
+	byID := map[string]*Case{}
+	for _, c := range h.cases() {
+		byID[c.ID] = c
+	}
+	cases := filepath.Join(h.root, "conformance", "cases")
+	plantOf := func(from string, round int) int {
+		planted := filepath.Join(t.TempDir(), "planted")
+		var notes []string
+		for _, n := range strings.Split(runTool(t, tools, "plant", "--kind", kind, "--cases", from, "--out", planted), "\n") {
+			if n != "" {
+				notes = append(notes, n)
+			}
+		}
+		if len(notes) == 0 {
+			departs["the plant of "+kind] = []string{"planted nothing"}
+		}
+		run := 0
+		for number, note := range notes {
+			if c := byID[note]; kind == "answer" && c != nil && len(h.skippedBy(c)) > 0 {
+				if round > 0 {
+					departs[note] = []string{"planted again on a case the port skips"}
+				} else {
+					skipped = append(skipped, note)
+				}
+				continue
+			}
+			if round > 0 {
+				again = append(again, note)
+			}
+			run++
+			hold, ok := expectedOf(h, note)
+			if !ok {
+				departs[note] = []string{"the reader has no hold of this plant"}
+				continue
+			}
+			plants := []answerPlant{{"", hold.failed, hold.words, "as planted"}}
+			if kind == "answer" {
+				plants = answerPlants(t, cases, planted, note)
+			}
+			for at, p := range plants {
+				dir := onePlant(t, h, planted, note, filepath.Join(t.TempDir(), fmt.Sprintf("copy-%d-%d-%d", round, number, at)), p.line)
+				there := openHub(made(), dir)
+				words := p.words
+				if kind == "answer" && words == nil {
+					words = movedMarks(h, there, note)
+				}
+				if held := heldBy(lineOf(there, hold.sel), p.failed, words); len(held) > 0 {
+					departs[note+", "+p.what] = held
+				}
+			}
+		}
+		return run
+	}
+	run := plantOf(cases, 0)
+	if len(skipped) > 0 {
+		run += plantOf(casesRun(t, h, filepath.Join(t.TempDir(), "run")), 1)
+	}
+	if run == 0 {
+		departs["the plant of "+kind] = []string{"no case it planted is run"}
+	}
+	return departs, skipped, again
+}
+
+// casesRun is a copy of the suite's case files under dir without the cases the port skips, each
+// file's lines as they are but those.
+func casesRun(t testing.TB, h *Hub, dir string) string {
+	t.Helper()
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	skip := map[string]bool{}
+	for _, c := range h.cases() {
+		if len(h.skippedBy(c)) > 0 {
+			skip[c.ID] = true
+		}
+	}
+	paths, _ := filepath.Glob(filepath.Join(h.root, "conformance", "cases", "*.json"))
+	for _, path := range paths {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		lines := strings.Split(string(data), "\n")
+		if len(lines) < 3 {
+			t.Fatalf("%s is no file of cases", path)
+		}
+		var kept []string
+		for _, line := range lines[1 : len(lines)-2] {
+			var c struct{ ID string }
+			if json.Unmarshal([]byte(strings.TrimSuffix(line, ",")), &c) == nil && skip[c.ID] {
+				continue
+			}
+			kept = append(kept, strings.TrimSuffix(line, ","))
+		}
+		text := lines[0] + "\n" + strings.Join(kept, ",\n")
+		if len(kept) > 0 {
+			text += "\n"
+		}
+		if err := os.WriteFile(filepath.Join(dir, filepath.Base(path)), []byte(text+strings.Join(lines[len(lines)-2:], "\n")), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return dir
 }
 
 var capabilityCounts = []string{"README.md: the capability ", "the capability "}
@@ -1197,9 +1459,19 @@ func countedDeparts(t testing.TB, h *Hub) []string {
 		}
 	}
 	departs = append(departs, byFaults(a.Counts.Asked, found)...)
-	skipped := 0
-	for _, n := range a.Counts.Skipped {
-		skipped += n
+	skipped, by := 0, map[string]int{}
+	for _, c := range h.cases() {
+		if marks := h.skippedBy(c); len(marks) > 0 {
+			skipped++
+			for _, m := range marks {
+				by[m]++
+			}
+		}
+	}
+	for _, name := range sortedKeys(union(by, a.Counts.Skipped)) {
+		if by[name] != a.Counts.Skipped[name] {
+			departs = append(departs, fmt.Sprintf("the cases of %s skipped: the adapter states %d, and the cases count %d", name, a.Counts.Skipped[name], by[name]))
+		}
 	}
 	if a.Counts.Run+skipped != len(h.cases()) {
 		departs = append(departs, fmt.Sprintf("%d run and %d skipped of %d cases", a.Counts.Run, skipped, len(h.cases())))
@@ -1271,5 +1543,31 @@ func TestNoTestIsSkipped(t *testing.T) {
 	}
 	if testing.Short() {
 		t.Fatal("the reader runs in full, and -short is no part of it")
+	}
+}
+
+// A selection of the tests that leaves out the whole suite's is refused before any test runs.
+func TestASelectionThatLeavesOutTheSuiteIsRefused(t *testing.T) {
+	for _, s := range []struct {
+		run, skip string
+		short     bool
+		refused   bool
+	}{
+		{"", "", false, false},
+		{"TestTheSuitePasses|TestTheMadeUpSuitePasses", "", false, false},
+		{"TestTheSuite", "", false, false},
+		{"TestTheSuitePasses/none", "", false, false},
+		{"", "TestTheMadeUpSuitePasses", false, false},
+		{"TestTheMadeUpSuitePasses", "", false, true},
+		{"^TestTheSuitePassesNot$", "", false, true},
+		{"[", "", false, true},
+		{"", "TestTheSuitePasses", false, true},
+		{"", "Suite", false, true},
+		{"", "", true, true},
+		{"TestTheSuitePasses", "", true, true},
+	} {
+		if fault := selectionFault(s.run, s.skip, s.short); (fault != "") != s.refused {
+			t.Errorf("-run %q -skip %q -short %v: %q", s.run, s.skip, s.short, fault)
+		}
 	}
 }

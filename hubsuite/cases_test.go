@@ -749,6 +749,30 @@ type readme struct {
 	// Of each section outside the contract, every name it gives in backquotes; and the headings.
 	named    map[string]map[string]bool
 	sections []string
+	// Of each section outside the contract, the kinds of name of the tables read in it.
+	tabledIn map[string][]string
+	// Of each reason a table of reasons gives an index column, the column's cells.
+	reasonIndex map[string][]string
+	// The rows of a table of the options of a length: the option, the section, and the bound
+	// and the default it states, -1 of each it states none of.
+	lengthProse []lengthProseRow
+}
+
+type lengthProseRow struct {
+	option, heading string
+	ceiling, def    int64
+}
+
+// The columns of a table of the options of a length, and the end of the cell of what it admits.
+var (
+	lengthProseHead = []string{"Option", "Admits", "Where a case does not set it"}
+	admitsUpTo      = regexp.MustCompile(`(\d+) to (\d+)$`)
+)
+
+// noIndexCell says whether a cell of the index column of a table of reasons says the reason names
+// no position.
+func noIndexCell(cell string) bool {
+	return strings.HasPrefix(cell, "none") || strings.HasPrefix(cell, "no index") || strings.HasPrefix(cell, "no position")
 }
 
 func figureOf(cell string) (int64, bool) {
@@ -1082,6 +1106,8 @@ func readTabled(lines []string, r *readme) {
 	r.ofFormats = map[string][]tabledRow{}
 	r.loose = map[string]map[string]bool{}
 	r.named = map[string]map[string]bool{}
+	r.tabledIn = map[string][]string{}
+	r.reasonIndex = map[string][]string{}
 	for _, sec := range sectionsOutside(lines) {
 		named := r.named[sec.heading]
 		if named == nil {
@@ -1096,6 +1122,34 @@ func readTabled(lines []string, r *readme) {
 			}
 		}
 		for _, t := range tablesOf(sec.lines) {
+			cellOf := func(each []string, at int) string {
+				if at >= 0 && at < len(each) {
+					return each[at]
+				}
+				return ""
+			}
+			indexAt := slices.IndexFunc(t.head, func(h string) bool { return strings.Trim(h, "`") == "index" })
+			if reasonAt := slices.Index(t.head, "Reason"); indexAt >= 0 && reasonAt >= 0 && sec.heading != writerReasonsHeading {
+				for _, each := range t.rows {
+					for _, n := range leadingNames(cellOf(each, reasonAt)) {
+						r.reasonIndex[n] = append(r.reasonIndex[n], cellOf(each, indexAt))
+					}
+				}
+			}
+			if slices.Equal(t.head, lengthProseHead) {
+				for _, each := range t.rows {
+					for _, n := range leadingNames(cellOf(each, 0)) {
+						row := lengthProseRow{option: n, heading: sec.heading, ceiling: -1, def: -1}
+						if m := admitsUpTo.FindStringSubmatch(cellOf(each, 1)); m != nil {
+							row.ceiling, _ = strconv.ParseInt(m[2], 10, 64)
+						}
+						if d, err := strconv.ParseInt(cellOf(each, 2), 10, 64); err == nil {
+							row.def = d
+						}
+						r.lengthProse = append(r.lengthProse, row)
+					}
+				}
+			}
 			for column, header := range t.head {
 				kind, ok := tabledHeaders[header]
 				if !ok || (kind == "format" && column != 0) {
@@ -1103,6 +1157,9 @@ func readTabled(lines []string, r *readme) {
 				}
 				if kind == "reason" && sec.heading == writerReasonsHeading {
 					continue
+				}
+				if !slices.Contains(r.tabledIn[sec.heading], kind) {
+					r.tabledIn[sec.heading] = append(r.tabledIn[sec.heading], kind)
 				}
 				into := r.tabled[kind]
 				if into == nil {
@@ -1768,10 +1825,68 @@ func (h *Hub) readRefusal(f *format, n node, c *Case, subject string) (map[strin
 	return value, nil
 }
 
+// knownCapability says whether a capability is one the reader marks or the adapter declares or
+// marks: of the contract, a writer's reason of a format, or the adapter's own.
+func (h *Hub) knownCapability(name string) bool {
+	if slices.Contains([]string{capOctets, capLone, capWriteOptions, capWriteReasons, capCount}, name) {
+		return true
+	}
+	if _, ok := h.adapter.Own[name]; ok {
+		return true
+	}
+	if _, ok := h.adapter.Declared[name]; ok {
+		return true
+	}
+	for _, f := range h.formats {
+		if slices.Contains(f.writerReasons, name) {
+			return true
+		}
+	}
+	return false
+}
+
 // codePointsOfOctets counts octets as the contract counts a length of them: each well-formed
-// character one, and each maximal subpart of an ill-formed sequence one, as Go's decoder reads it.
+// character one, and each maximal subpart of an ill-formed sequence one (Unicode section 3.9),
+// where Go's decoder counts each octet of such a subpart alone.
 func codePointsOfOctets(octets []byte) int64 {
-	return int64(utf8.RuneCount(octets))
+	n := int64(0)
+	for at := 0; at < len(octets); n++ {
+		if r, size := utf8.DecodeRune(octets[at:]); r != utf8.RuneError || size > 1 {
+			at += size
+		} else {
+			at += maximalSubpart(octets[at:])
+		}
+	}
+	return n
+}
+
+// maximalSubpart is the length of the maximal subpart at the start of octets that are no
+// well-formed character: the longest start of a well-formed sequence, or its first octet alone.
+func maximalSubpart(octets []byte) int {
+	need, low, high := 0, byte(0x80), byte(0xBF)
+	switch lead := octets[0]; {
+	case lead >= 0xC2 && lead <= 0xDF:
+		need = 1
+	case lead == 0xE0:
+		need, low = 2, 0xA0
+	case lead == 0xED:
+		need, high = 2, 0x9F
+	case lead >= 0xE1 && lead <= 0xEF:
+		need = 2
+	case lead == 0xF0:
+		need, low = 3, 0x90
+	case lead == 0xF4:
+		need, high = 3, 0x8F
+	case lead >= 0xF1 && lead <= 0xF3:
+		need = 3
+	default:
+		return 1
+	}
+	at := 1
+	for ; at <= need && at < len(octets) && octets[at] >= low && octets[at] <= high; at++ {
+		low, high = 0x80, 0xBF
+	}
+	return at
 }
 
 // readSuite reads each file of the suite and holds it to the contract; a fault of no one file is
@@ -1915,6 +2030,27 @@ func (h *Hub) suiteFaults() []string {
 				}
 				faults = append(faults, fmt.Sprintf("the capability %s marks %d cases, and the README's table %s", name, marked[name], row))
 			}
+		}
+		for _, name := range sortedKeys(r.capabilities) {
+			if marked[name] == 0 && !h.knownCapability(name) {
+				faults = append(faults, fmt.Sprintf("the README's capability %s marks no case, and is no capability the reader or the adapter knows", name))
+			}
+		}
+	}
+	// A reason a table says names no position is stated by no read's case with an index, and one
+	// every table of which names a position by none without one.
+	for _, c := range h.cases() {
+		reason, ok := c.Refused["reason"].(string)
+		cells := slices.DeleteFunc(slices.Clone(r.reasonIndex[reason]), func(s string) bool { return s == "" })
+		if !ok || len(cells) == 0 || c.HasValue {
+			continue
+		}
+		_, indexed := c.Refused["index"]
+		switch {
+		case slices.ContainsFunc(cells, noIndexCell) && indexed:
+			faults = append(faults, fmt.Sprintf("%s: the README's table gives the reason %s no index, and the case states one", c.ID, reason))
+		case !slices.ContainsFunc(cells, func(s string) bool { return strings.Contains(s, "none") }) && !indexed:
+			faults = append(faults, fmt.Sprintf("%s: the README's table gives the reason %s an index, %s, and the case states none", c.ID, reason, cells[0]))
 		}
 	}
 	for _, name := range sortedKeys(h.adapter.Declared) {

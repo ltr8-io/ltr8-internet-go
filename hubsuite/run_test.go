@@ -16,10 +16,12 @@ type Line struct {
 	files, cases, run, passed int
 	failed                    map[string][]string
 	differences               int
-	skipped                   map[string]int
-	faults                    []string
-	asked                     map[string]int
-	notes                     []string
+	// The cases each declaration skips, and the cases skipped, each once however many skip it.
+	skipped      map[string]int
+	skippedCases int
+	faults       []string
+	asked        map[string]int
+	notes        []string
 	// Each string of a value set aside as no caller's text, with the cases that hold it.
 	aside map[string][]string
 }
@@ -34,8 +36,8 @@ func (l *Line) text() string {
 	if skipped == nil {
 		skipped = []string{"none"}
 	}
-	lines := []string{fmt.Sprintf("the suite of %s: %d files, %d cases, %d run, %d passed, %d failed, %d listed as differences; skipped: %s; %d faults",
-		l.commit, l.files, l.cases, l.run, l.passed, len(l.failed), l.differences, strings.Join(skipped, ", "), len(l.faults))}
+	lines := []string{fmt.Sprintf("the suite of %s: %d files, %d cases, %d run, %d passed, %d failed, %d listed as differences; %d skipped, by declaration: %s; %d faults",
+		l.commit, l.files, l.cases, l.run, l.passed, len(l.failed), l.differences, l.skippedCases, strings.Join(skipped, ", "), len(l.faults))}
 	for _, f := range l.faults {
 		lines = append(lines, "fault: "+f)
 	}
@@ -92,6 +94,7 @@ func (h *Hub) run(figures, whole bool, only func(*Case) bool) *Line {
 				for _, s := range skip {
 					l.skipped[s]++
 				}
+				l.skippedCases++
 				continue
 			}
 			l.run++
@@ -135,6 +138,8 @@ func (h *Hub) run(figures, whole bool, only func(*Case) bool) *Line {
 			l.faults = append(l.faults, sectionFaults(a, l)...)
 		}
 		l.faults = append(l.faults, h.exportFaults(l)...)
+		l.faults = append(l.faults, h.wrapsUnseen()...)
+		l.faults = append(l.faults, h.continuesUnseen()...)
 	}
 	l.notes = append(l.notes, h.notes(l)...)
 	return l
@@ -171,6 +176,13 @@ func figureFaults(counts Counts, l *Line) []string {
 			faults = append(faults, fmt.Sprintf("the run asked %s %d times, and the adapter states %d", name, l.asked[name], counts.Asked[name]))
 		}
 	}
+	for _, figures := range []map[string]int{counts.Skipped, counts.Asked} {
+		for _, name := range sortedKeys(figures) {
+			if n, ok := figures[name]; ok && n == 0 {
+				faults = append(faults, fmt.Sprintf("the adapter states %s 0 times: a name the run does not ask is left out", name))
+			}
+		}
+	}
 	return faults
 }
 
@@ -183,6 +195,37 @@ func union(a, b map[string]int) map[string]int {
 		out[k] = 0
 	}
 	return out
+}
+
+// wrapsUnseen is each refusal the adapter states a refusal may hold inside it that no refusal of
+// the run held.
+// continuesUnseen is a fault of each format whose accepted texts, read again with the adapter's
+// Continues before or after them, never changed an answer on that side (continuesHeld): the
+// characters are none the format reads.
+func (h *Hub) continuesUnseen() []string {
+	var faults []string
+	for _, name := range sortedKeys(h.tally.continued) {
+		seen := h.tally.continued[name]
+		for side, where := range []string{"before", "after"} {
+			if seen[side+1] == 0 {
+				faults = append(faults, fmt.Sprintf("the adapter's Continues of %s, %q %s a text, changes the answer of none of the %d accepted texts read with it, and is no character the format reads", name, h.adapter.Formats[name].Continues[side], where, seen[0]))
+			}
+		}
+	}
+	return faults
+}
+
+func (h *Hub) wrapsUnseen() []string {
+	var faults []string
+	for t, inner := range h.adapter.Wraps {
+		for _, i := range inner {
+			if h.tally.wrapped[t.String()+" holds a "+i.String()] == 0 {
+				faults = append(faults, fmt.Sprintf("the adapter states that a %s may hold a %s inside it, and no refusal of the run does", t, i))
+			}
+		}
+	}
+	slices.Sort(faults)
+	return faults
 }
 
 // askedName is the name of the package a name of the tally asks: a function noted by the Asker,
@@ -258,14 +301,49 @@ func (h *Hub) exportFaults(l *Line) []string {
 // notes is what the adapter leaves unset or unasked, each a line a reader of the run can check.
 // First, under a heading of their own, what no reader can hold, for the port's assessor to read
 // against the hub's README and its capability declarations: the sections the adapter says ask a
-// port nothing, the values each write's Args declined, and each container a refusal held that the
-// walk read in part.
+// port nothing, the forms a read has not, the holds of a destination a write that is a function
+// is not asked, the values each write's Args declined, and each container a refusal held that the
+// walk read in part. Then, apart, the sections whose tables the reader reads and holds.
 func (h *Hub) notes(l *Line) []string {
 	var out, claimed []string
 	a := h.adapter
+	tabled := map[string][]string{}
+	if h.readme != nil {
+		tabled = h.readme.tabledIn
+	}
 	for _, heading := range sortedKeys(a.Sections) {
-		if a.Sections[heading].Asks == nil {
-			claimed = append(claimed, fmt.Sprintf("NOT HELD: the section %s: %s", heading, a.Sections[heading].Why))
+		s := a.Sections[heading]
+		switch {
+		case s.Asks == nil && len(tabled[heading]) > 0:
+			claimed = append(claimed, fmt.Sprintf("NOT HELD: the section %s, beside its tables: %s", heading, s.Why))
+		case s.Asks == nil:
+			claimed = append(claimed, fmt.Sprintf("NOT HELD: the section %s: %s", heading, s.Why))
+		}
+	}
+	for _, name := range sortedKeys(a.Formats) {
+		fa := a.Formats[name]
+		for _, r := range fa.Reads {
+			for form := range formNames {
+				if !r.hasForm(Form(form)) {
+					claimed = append(claimed, fmt.Sprintf("NOT HELD: %s: the read %s has no form of %s, and no case is asked in it", name, r.Name, formNames[form]))
+				}
+			}
+			if r.BytesAlone && r.hasForm(FormBytes) {
+				claimed = append(claimed, fmt.Sprintf("NOT HELD: %s: the read %s of octets takes no range, and no case is asked of octets in a range", name, r.Name))
+			}
+		}
+		if _, read := h.tally.continued[name]; !read && !fa.Listing.NoText && slices.ContainsFunc(fa.Reads, func(r Read) bool { return r.hasForm(FormRange) }) {
+			claimed = append(claimed, fmt.Sprintf("NOT HELD: %s: no accepted text was read with the adapter's Continues beside it, so that they are not held to be characters the format reads", name))
+		}
+		if fa.HiddenParts == nil {
+			claimed = append(claimed, fmt.Sprintf("NOT HELD: %s: the adapter names no part of the input a refusal must not hold whatever its length, so that a run of one or two code points of printable ASCII, apart from the whole text, is held by no hold", name))
+		} else {
+			claimed = append(claimed, fmt.Sprintf("NOT HELD: %s: the parts of the input a refusal must not hold whatever their length are the adapter's, %s, which the reader cannot judge", name, funcName(fa.HiddenParts)))
+		}
+		for _, w := range fa.Writes {
+			if w.Func != nil {
+				claimed = append(claimed, fmt.Sprintf("NOT HELD: %s: the write %s is a function, which takes no destination: dst's octets kept, dst given back as it was on a refusal, and nothing written past its length are not asked of it", name, w.Name))
+			}
 		}
 	}
 	for _, name := range sortedKeys(h.tally.declined) {
@@ -274,12 +352,28 @@ func (h *Hub) notes(l *Line) []string {
 	for _, where := range sortedKeys(h.tally.deep) {
 		claimed = append(claimed, fmt.Sprintf("NOT HELD: what %s holds lies deeper than %d steps, and was not read, %d times", where, walkDepth, h.tally.deep[where]))
 	}
+	if strings.HasPrefix(h.pinHeld, "NOT HELD") {
+		claimed = append(claimed, h.pinHeld)
+	}
+	for _, words := range sortedKeys(h.tally.unheld) {
+		claimed = append(claimed, "NOT HELD: "+strings.ReplaceAll(words, "{n}", strconv.Itoa(h.tally.unheld[words])))
+	}
 	for _, where := range sortedKeys(h.tally.cut) {
 		claimed = append(claimed, fmt.Sprintf("NOT HELD: %s held more than %d items, and was read to them, %d times", where, walkBound, h.tally.cut[where]))
 	}
 	if len(claimed) > 0 {
 		out = append(out, fmt.Sprintf("NOT HELD: %d claims of the adapter and objects the run read in part; no reader can hold them, and an assessor reads each against the hub's README and its capability declarations:", len(claimed)))
 		out = append(out, claimed...)
+	}
+	if strings.HasPrefix(h.pinHeld, "HELD") {
+		out = append(out, h.pinHeld)
+	}
+	if h.readme != nil {
+		for _, heading := range h.readme.sections {
+			if kinds := tabled[heading]; len(kinds) > 0 && !slices.Contains(readHeadings, heading) {
+				out = append(out, fmt.Sprintf("HELD: the section %s: its tables of each %s are read and held to the adapter's listing both ways", heading, strings.Join(kinds, " and each ")))
+			}
+		}
 	}
 	for _, name := range sortedKeys(a.Declared) {
 		out = append(out, fmt.Sprintf("declared %s: %s", name, a.Declared[name]))
