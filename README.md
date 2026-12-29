@@ -352,7 +352,8 @@ RFC 3986 and 3987 (URI, IRI), RFC 4291, 4632, 5952 and 3986 section 3.2.2 (addre
 5321, 5322, 6531 and 6532 (mailboxes), RFC 9110 section 4.1 (lengths) and RFC 6570 (URI Templates),
 with the errata of RFC 3986 5428, RFC 4291 6596, RFC 3492 265, RFC 5892 3312, RFC 5890 4823 and
 4824, and RFC 6570 6937. The hub's conformance suite, at the commit `scripts/fetch-references.sh`
-pins, holds the answers they leave open.
+pins, holds the answers they leave open. The tests in `hubsuite/` ask the library every case of it,
+and run the hub's tool, which needs Python 3.13 or later.
 
 ## Origin
 
@@ -367,7 +368,7 @@ Go 1.26 or later. The module's two dependencies are of the family: ltr8-unicode-
 ## Building
 
 ```sh
-./scripts/fetch-references.sh    # the conformance suite the tests read, from the hub
+./scripts/fetch-references.sh    # the hub's conformance suite and its tools, which hubsuite/ reads
 test -z "$(gofmt -l .)"
 go mod tidy -diff
 go vet ./...

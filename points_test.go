@@ -178,7 +178,7 @@ func TestNothingOfTheCallersIsKeptOrChanged(t *testing.T) {
 
 // The checks make no error and allocate nothing, of a text or a value read or refused, and answer
 // true exactly where the read or the write succeeds: over generated texts and values of every
-// form, here, and over every case of the suite in TestHub.
+// form, here, and over every case of the suite in hubsuite/.
 func TestTheChecksDoNoRefusalsWork(t *testing.T) {
 	zoned := netip.MustParseAddr("fe80::1%eth0")
 	octets := []byte("x10.0.0.1/8y")

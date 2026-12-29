@@ -92,4 +92,11 @@ func TestEachBidiRule(t *testing.T) {
 			t.Errorf("%+q breaks %d, want %d", tc.label, got, tc.want)
 		}
 	}
+	// The rule applies to a label of a character of Bidi_Class R, AL or AN, and to no other.
+	for label, rtl := range map[string]bool{"\u05d0": true, "a\u0628": true, "1\u0661": true, "a1-": false,
+		"\u00e9\u0301": false, "": false} {
+		if got := internet.IDNAHasRightToLeft(label); got != rtl {
+			t.Errorf("%+q: IDNAHasRightToLeft is %v", label, got)
+		}
+	}
 }
