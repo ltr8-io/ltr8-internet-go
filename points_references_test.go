@@ -3,6 +3,7 @@ package internet_test
 import (
 	"math/rand/v2"
 	"reflect"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -236,6 +237,11 @@ func TestTheReadmesAllocationFigures(t *testing.T) {
 	)
 	ascii := []byte("www.example.com")
 	dst := make([]byte, 0, 64)
+	// A name normalized allocates once less on a platform of 32 bits.
+	normalized := 0.0
+	if strconv.IntSize == 32 {
+		normalized = 1
+	}
 	for _, c := range []struct {
 		name string
 		f    func()
@@ -243,12 +249,12 @@ func TestTheReadmesAllocationFigures(t *testing.T) {
 	}{
 		{"Parse of www.example.com", func() { name, err = internet.StandardHostName.Parse("www.example.com") }, 5},
 		{"ParseBytes of www.example.com", func() { name, err = internet.StandardHostName.ParseBytes(ascii, 0, len(ascii)) }, 5},
-		{"Parse of b\u00fccher.example", func() { name, err = internet.StandardHostName.Parse("b\u00fccher.example") }, 18},
-		{"Valid of b\u00fccher.example", func() { sinkValid = internet.StandardHostName.Valid("b\u00fccher.example") }, 13},
-		{"Valid of xn--bcher-kva.example", func() { sinkValid = internet.StandardHostName.Valid("xn--bcher-kva.example") }, 12},
-		{"Valid of a host b\u00fccher.example", func() { sinkValid = internet.StandardHost.Valid("b\u00fccher.example") }, 13},
-		{"WritableString of b\u00fccher.example", func() { sinkValid = internet.StandardHostName.WritableString("b\u00fccher.example") }, 13},
-		{"AppendString of b\u00fccher.example", func() { dst, err = internet.StandardHostName.AppendString(dst[:0], "b\u00fccher.example") }, 13},
+		{"Parse of b\u00fccher.example", func() { name, err = internet.StandardHostName.Parse("b\u00fccher.example") }, 18 - normalized},
+		{"Valid of b\u00fccher.example", func() { sinkValid = internet.StandardHostName.Valid("b\u00fccher.example") }, 13 - normalized},
+		{"Valid of xn--bcher-kva.example", func() { sinkValid = internet.StandardHostName.Valid("xn--bcher-kva.example") }, 12 - normalized},
+		{"Valid of a host b\u00fccher.example", func() { sinkValid = internet.StandardHost.Valid("b\u00fccher.example") }, 13 - normalized},
+		{"WritableString of b\u00fccher.example", func() { sinkValid = internet.StandardHostName.WritableString("b\u00fccher.example") }, 13 - normalized},
+		{"AppendString of b\u00fccher.example", func() { dst, err = internet.StandardHostName.AppendString(dst[:0], "b\u00fccher.example") }, 13 - normalized},
 		{"Parse of a mailbox", func() { mb, err = internet.StandardMailbox.Parse("a@example.com") }, 1},
 		{"Parse of a reference", func() { ref, err = internet.StandardIRI.Parse("http://\u00e9.example/a?b#c") }, 1},
 		{"Parse of a template", func() { tpl, err = internet.StandardURITemplate.Parse("/a{b}") }, 1},
