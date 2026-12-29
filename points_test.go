@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"math"
 	"math/rand/v2"
 	"net/netip"
 	"reflect"
@@ -80,9 +81,9 @@ func TestAWriteTrustsNothingItIsHanded(t *testing.T) {
 		}, internet.StandardIPv4Network.Writable(netip.PrefixFrom(a4, 33)), unwritable(internet.TextReasonPrefixLength)},
 		{"IPv4 network AppendBits -1", func(d []byte) ([]byte, error) { return internet.StandardIPv4Network.AppendBits(d, 0, -1) },
 			internet.StandardIPv4Network.WritableBits(0, -1), unwritable(internet.TextReasonPrefixLength)},
-		{"IPv6 network AppendBits 2^40", func(d []byte) ([]byte, error) {
-			return internet.StandardIPv6Network.AppendBits(d, 0, 0, 1<<40)
-		}, internet.StandardIPv6Network.WritableBits(0, 0, 1<<40), unwritable(internet.TextReasonPrefixLength)},
+		{"IPv6 network AppendBits MaxInt", func(d []byte) ([]byte, error) {
+			return internet.StandardIPv6Network.AppendBits(d, 0, 0, math.MaxInt)
+		}, internet.StandardIPv6Network.WritableBits(0, 0, math.MaxInt), unwritable(internet.TextReasonPrefixLength)},
 		{"EUI nil", func(d []byte) ([]byte, error) { return internet.StandardEUI.Append(d, nil) },
 			internet.StandardEUI.Writable(nil), unwritable(internet.TextReasonEUIWidth)},
 		{"EUI empty", func(d []byte) ([]byte, error) { return internet.StandardEUI.Append(d, []byte{}) },
