@@ -102,6 +102,37 @@ a `[]byte` of six or eight octets, or a `uint64`. A host name, a host, a host an
 reference and a template are types of the package, since the standard library has none that holds
 them exactly.
 
+### What the formats replace
+
+The release has parsers, and `main` has formats in their place. Each name that 1.0.0 had and
+`main` has not, and its call now:
+
+| 1.0.0 | Now |
+|---|---|
+| `ParseIPv4(s)`, `ParseIPv6(s)` | `StandardIPv4Address.Parse(s)`, `StandardIPv6Address.Parse(s)` |
+| `ValidIPv4(s)`, `ValidIPv6(s)` | `StandardIPv4Address.Valid(s)`, `StandardIPv6Address.Valid(s)` |
+| `NewIPv4Parser(AddressOptions{...})`, `NewIPv6Parser`, `IPv4Parser`, `IPv6Parser` | `NewIPv4AddressFormat(IPv4AddressOptions{...})`, `NewIPv6AddressFormat`, `*IPv4AddressFormat`, `*IPv6AddressFormat` |
+| `NewIPv4NetworkParser(NetworkOptions{...})`, `NewIPv6NetworkParser`, `IPv4NetworkParser`, `IPv6NetworkParser` | `NewIPv4NetworkFormat(IPv4NetworkOptions{...})`, `NewIPv6NetworkFormat`, `*IPv4NetworkFormat`, `*IPv6NetworkFormat`; `MinPrefix` and `MaxPrefix` are `*int64` |
+| `ParseEUI48(s)`, `ParseEUI64(s)`, a `[6]byte` and an `[8]byte` | `StandardEUI.Parse(s)`, `StandardEUI64.Parse(s)`, a `[]byte`; or `ParseUint64(s)`, a `uint64` |
+| `ValidEUI48(s)`, `ValidEUI64(s)` | `StandardEUI.Valid(s)`, `StandardEUI64.Valid(s)` |
+| `EUI48Text(e)`, `EUI64Text(e)` | `StandardEUI.Append(nil, e[:])`, `StandardEUI64.Append(nil, e[:])` |
+| `ParseHostName(s)`, `ValidHostName(s)`, `NewHostNameParser(o)`, `HostNameParser` | `StandardHostName.Parse(s)`, `StandardHostName.Valid(s)`, `NewHostNameFormat(o)`, `*HostNameFormat` |
+| `ParseHost(s)`, `ValidHost(s)` | `StandardHost.Parse(s)`, `StandardHost.Valid(s)`; `NewHostFormat(HostOptions{...})` is new |
+| `ParseHostPort(s)`, `ValidHostPort(s)`, `NewHostPortParser(o)`, `HostPortParser` | `StandardHostPort.Parse(s)`, `StandardHostPort.Valid(s)`, `NewHostPortFormat(o)`, `*HostPortFormat` |
+| `ParseMailbox(s)`, `ValidMailbox(s)`, `NewMailboxParser(o)`, `MailboxParser` | `StandardMailbox.Parse(s)`, `StandardMailbox.Valid(s)`, `NewMailboxFormat(o)`, `*MailboxFormat` |
+| `ParseURI(s)`, `ValidURI(s)`, `NewURIParser(o)` | `StandardURI.Parse(s)`, `StandardURI.Valid(s)`, `NewIRIFormat(IRIOptions{Grammar: GrammarURI, ...})` |
+| `ParseIRI(s)`, `ValidIRI(s)`, `NewIRIParser(o)`, `IRIParser` | `StandardIRI.Parse(s)`, `StandardIRI.Valid(s)`, `NewIRIFormat(o)`, `*IRIFormat` |
+| `ParseURITemplate(s)`, `ValidURITemplate(s)`, `NewURITemplateParser(o)`, `URITemplateParser` | `StandardURITemplate.Parse(s)`, `StandardURITemplate.Valid(s)`, `NewURITemplateFormat(o)`, `*URITemplateFormat` |
+| a parser's `Parse(s)` and `Valid(s)` | a format's `Parse(s)` and `Valid(s)`, and its other reads |
+| a parser's `Violation(v)` | a format's `Writable(v)`, and `Append(nil, v)` for the refusal |
+| a parser's `Options()` | a format's accessors, `f.MaxLength()` and its kin, each a copy |
+| a parser's `Equal(o)` | none: two formats compare by identity, or by their accessors |
+| a parser's `MarshalText` and `UnmarshalText`, which answered `ErrNoText` | none: a format has no text form |
+| `ConstraintNotAValue` | none: no read gives it, and a write of a value that no text spells is a `*TextError` |
+
+`ParseIPv4Network`, `ParseIPv6Network`, `ValidIPv4Network` and `ValidIPv6Network`, which keep the
+host bits, stay, as do `AddrText`, `NetworkText`, `NetworkContains` and `NetworkHalves`.
+
 ### What allocates
 
 A check, `Valid` or `Writable`, and a quiet read, `TryParse`, of a text refused allocate nothing. A
@@ -153,20 +184,21 @@ empty text. A zero `Value` is the empty string, which is defined.
 
 ### Text and JSON
 
-A value that holds a text implements `MarshalText` and `UnmarshalText`. `MarshalText` is the
-standard format's write, `StandardIRI.Append(nil, r)` and its kin: a value read under wider options
-that the standard format would refuse in its text is refused with the standard format's error, as
-`UnmarshalText` would refuse the text, and the zero value of a type that is no value answers
-`ErrZero`. `UnmarshalText` reads as the standard format does, and changes nothing where it refuses.
-What it reads to differs by type. A reference and a template are read to the default
-length, which is judged before the text is copied. A host name, a host, a host and port and a
-mailbox have no total length by default, so the text is copied once, to a `string`, and read as long
-as it is, and a refusal keeps nothing: a mailbox of 10,485,763 octets was refused with
-`DOMAIN_TOO_LONG` after its labels were read, and allocated 10,493,976 B. An address, a network and
-an EUI are bounded by their forms. A `Value` answers `ErrNoText`, so that `encoding/json` does not
-write it as `{}`; a format is no value, and has no text form. Under `encoding/json/v2` (Go 1.27),
-`null` sets a value to its zero, a lone surrogate or an octet that is no UTF-8 is refused before the
-library is asked, and a refusal is wrapped in a `*json.SemanticError`; `TestJSONV2` holds each.
+A value that holds a text implements `MarshalText` and `UnmarshalText`. `MarshalText` is the value's
+own text, as 1.0.0 wrote it: it takes no format and no option, and is held to no length, so a
+mailbox read under `AllowInternationalized` or a reference read under a raised `MaxLength` is
+written as it was read. The zero value of a type that is no value answers `ErrZero`. `UnmarshalText`
+reads as the standard format does, and changes nothing where it refuses, so such a value is read
+back by a format of the options it was read under. What it reads to differs by type. A reference and
+a template are read to the default length, which is judged before the text is copied. A host name, a
+host, a host and port and a mailbox have no total length by default, so the text is copied once, to
+a `string`, and read as long as it is, and a refusal keeps nothing: a mailbox of 10,485,763 octets
+was refused with `DOMAIN_TOO_LONG` after its labels were read, and allocated 10,493,976 B. An
+address, a network and an EUI are bounded by their forms. A `Value` answers `ErrNoText`, so that
+`encoding/json` does not write it as `{}`; a format is no value, and has no text form. Under
+`encoding/json/v2` (Go 1.27), `null` sets a value to its zero, a lone surrogate or an octet that is
+no UTF-8 is refused before the library is asked, and a refusal is wrapped in a
+`*json.SemanticError`; `TestJSONV2` holds each.
 
 ### What the host's parsers read
 

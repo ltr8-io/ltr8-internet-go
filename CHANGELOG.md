@@ -79,12 +79,6 @@ every port; its patch is this port's own.
   fields are `Constraint`, `Count` and `Bound`, in that order, so a composite literal of 1.0.0's two
   fields does not compile. The message is as it was. A format's refusal counts the text whole, once
   it is refused; its quiet read and its check read no further than before.
-- **`MarshalText` is the standard format's write.** It refuses what `UnmarshalText` would refuse in
-  its text, where 1.0.0 wrote it: a reference or a template of more than 8,192 code points, read
-  under a raised `MaxLength`, and a mailbox that RFC 5321's mailbox does not hold, read under
-  `AllowDotAtomDomain` or `AllowInternationalized`. The error is the standard format's. A host
-  name, a host and a host and port are written as before, and a zero value of a type that is no
-  value still answers `ErrZero`.
 
 ## 1.0.0 - 2026-12-17
 

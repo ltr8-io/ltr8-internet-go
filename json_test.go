@@ -75,45 +75,61 @@ func TestJSON(t *testing.T) {
 
 func portOf(h internet.HostPort) uint16 { p, _ := h.Port(); return p }
 
-// MarshalText is the standard format's write: it writes what the standard format reads back, and
-// refuses a value read under wider options that the standard format would refuse in its text, with
-// the standard format's error. The zero value of a type that is no value answers ErrZero.
-func TestMarshalTextIsTheStandardWrite(t *testing.T) {
+// MarshalText is the value's own text, as 1.0.0 wrote it, under no format and held to no length: a
+// value read under wider options is written as it was read, and UnmarshalText, which reads as the
+// standard format does, refuses it. The zero value of a type that is no value answers ErrZero.
+func TestMarshalTextIsTheValuesOwnText(t *testing.T) {
 	wideIRI, _ := internet.NewIRIFormat(internet.IRIOptions{MaxLength: new(int64(9000))})
 	wideTpl, _ := internet.NewURITemplateFormat(internet.URITemplateOptions{MaxLength: new(int64(9000))})
-	wideBox, _ := internet.NewMailboxFormat(internet.MailboxOptions{AllowDotAtomDomain: true, AllowInternationalized: true})
-	r, _ := wideIRI.Parse("a:" + strings.Repeat("\U0001F600", 8191))
-	tpl, _ := wideTpl.Parse(strings.Repeat("\U0001F600", 8193))
-	intl, _ := wideBox.Parse("\u00e9@example.com")
-	dotAtom, _ := wideBox.Parse("a@b_c")
-	for name, tc := range map[string]struct {
-		marshal func() ([]byte, error)
-		want    string
-	}{
-		"IRI":               {r.MarshalText, "internet: reference: MAX_LENGTH, more than 8192 code points"},
-		"template":          {tpl.MarshalText, "internet: URI Template: MAX_LENGTH, more than 8192 code points"},
-		"mailbox, UTF-8":    {intl.MarshalText, "internet: mailbox: CHARACTER at byte 0"},
-		"mailbox, dot-atom": {dotAtom.MarshalText, "internet: mailbox: " + mailboxReason(t, "a@b_c")},
-		"zero HostName":     {internet.HostName{}.MarshalText, internet.ErrZero.Error()},
-		"zero Mailbox":      {internet.Mailbox{}.MarshalText, internet.ErrZero.Error()},
-		"zero Host":         {internet.Host{}.MarshalText, internet.ErrZero.Error()},
-		"zero HostPort":     {internet.HostPort{}.MarshalText, internet.ErrZero.Error()},
+	intlBox, _ := internet.NewMailboxFormat(internet.MailboxOptions{AllowInternationalized: true})
+	dotBox, _ := internet.NewMailboxFormat(internet.MailboxOptions{AllowDotAtomDomain: true})
+	longIRI := "a:" + strings.Repeat("\U0001F600", 8191)
+	longTpl := strings.Repeat("\U0001F600", 8193)
+	r, err1 := wideIRI.Parse(longIRI)
+	tpl, err2 := wideTpl.Parse(longTpl)
+	intl, err3 := intlBox.Parse("\u00e9@example.com")
+	dotAtom, err4 := dotBox.Parse("a@b_c")
+	if err := errors.Join(err1, err2, err3, err4); err != nil {
+		t.Fatal(err)
+	}
+	type held struct {
+		R internet.IRI
+		T internet.URITemplate
+		M internet.Mailbox
+		D internet.Mailbox
+	}
+	out, err := json.Marshal(held{r, tpl, intl, dotAtom})
+	want, _ := json.Marshal(map[string]string{"D": "a@b_c", "M": "\u00e9@example.com", "R": longIRI, "T": longTpl})
+	var got, wanted map[string]string
+	if err != nil || json.Unmarshal(out, &got) != nil || json.Unmarshal(want, &wanted) != nil ||
+		len(got) != 4 || got["R"] != wanted["R"] || got["T"] != wanted["T"] || got["M"] != wanted["M"] ||
+		got["D"] != wanted["D"] {
+		t.Fatalf("json.Marshal of values read under wider options: %.80q, %v", out, err)
+	}
+	// UnmarshalText reads under the standard format, and refuses each, changing nothing.
+	var back held
+	for name, f := range map[string]func() error{
+		"IRI":      func() error { return back.R.UnmarshalText([]byte(longIRI)) },
+		"template": func() error { return back.T.UnmarshalText([]byte(longTpl)) },
+		"mailbox":  func() error { return back.M.UnmarshalText([]byte("\u00e9@example.com")) },
+		"dot-atom": func() error { return back.D.UnmarshalText([]byte("a@b_c")) },
 	} {
-		out, err := tc.marshal()
-		if err == nil || err.Error() != tc.want || out != nil {
-			t.Errorf("%s: %q, %v, want %s", name, out, err, tc.want)
+		if err := f(); err == nil {
+			t.Errorf("%s: UnmarshalText read what the standard format refuses", name)
 		}
 	}
-	// UnmarshalText refuses what MarshalText refuses, and changes nothing.
-	for _, m := range []internet.Mailbox{intl, dotAtom} {
-		var back internet.Mailbox
-		if err := back.UnmarshalText([]byte(m.String())); err == nil || back.String() != "" {
-			t.Errorf("%q: UnmarshalText read what MarshalText refuses", m)
-		}
+	if back != (held{}) {
+		t.Errorf("a refused UnmarshalText changed the value")
 	}
-	var c *internet.IRIConstraintError
-	if _, err := r.MarshalText(); !errors.As(err, &c) || c.Count != 8193 || c.Bound != 8192 {
-		t.Errorf("the IRI's refusal: %#v", err)
+	for name, marshal := range map[string]func() ([]byte, error){
+		"zero HostName": internet.HostName{}.MarshalText,
+		"zero Mailbox":  internet.Mailbox{}.MarshalText,
+		"zero Host":     internet.Host{}.MarshalText,
+		"zero HostPort": internet.HostPort{}.MarshalText,
+	} {
+		if out, err := marshal(); err != internet.ErrZero || out != nil {
+			t.Errorf("%s: %q, %v", name, out, err)
+		}
 	}
 	for _, text := range []string{"a:b", "https://b\u00fccher.example/?q#f", ""} {
 		r, _ := internet.StandardIRI.Parse(text)
@@ -135,20 +151,4 @@ func TestMarshalTextIsTheStandardWrite(t *testing.T) {
 	if out, err := n.MarshalText(); err != nil || string(out) != "b\u00fccher.example" {
 		t.Errorf("%q, %v", out, err)
 	}
-	m, _ := internet.StandardMailbox.Parse("user@example.com")
-	if out, err := m.MarshalText(); err != nil || string(out) != "user@example.com" {
-		t.Errorf("%q, %v", out, err)
-	}
-}
-
-// mailboxReason is the reason the standard mailbox format refuses a text for.
-func mailboxReason(t *testing.T, text string) string {
-	t.Helper()
-	var e *internet.MailboxSyntaxError
-	if _, err := internet.StandardMailbox.Parse(text); !errors.As(err, &e) {
-		t.Fatalf("%q: %v", text, err)
-	} else {
-		return strings.TrimPrefix(err.Error(), "internet: mailbox: ")
-	}
-	return ""
 }
