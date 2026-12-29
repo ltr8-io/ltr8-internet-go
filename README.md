@@ -90,8 +90,11 @@ mailbox's, a reference's and a template's a `Length`, handed the text's count of
 the bound; a reference's `Constraint` is handed where its scheme ends, and a template's `Bound` its
 level and `MaxLevel`. A read of a string hands the very string, and a read of octets a string of its
 own of the octets up to the range's end, so that every index is an index into what it is handed. A
-write's refusal is handed the text it would write and never the value. Where they are nil the
-library's own errors are returned.
+write's refusal is handed the text it would write and never the value. Each is asked only of its
+own: a write never asks the `ReadRefusal`, and a read never asks the `WriteRefusal`, so a format of
+one of them answers the library's own errors where the other is nil. A refusal is nil only where
+the field is: a nil pointer of the caller's type in it is the caller's refusal, and is called, as
+Go calls a method of a nil pointer.
 
 A reference and a template are written as the text they hold, which is how they were read: a
 write refuses one that its read would refuse, read under another grammar or other options. A
@@ -145,8 +148,11 @@ platform of 64 bits; a normalized name allocates once less on one of 32 bits:
   `bücher.example` 18.
 - A host name with a U-label or an A-label is normalized, through ltr8-unicode-identifier, for any
   read or check, of a text read or refused: `Valid` of `bücher.example` allocates 13 times, and of
-  `xn--bcher-kva.example` 12. The reads and checks of a host and of a host and port with such a name
-  allocate alike, and so do `WritableString` and `AppendString`. A reference with such a host is not
+  `xn--bcher-kva.example` 12. So is a label that holds an octet beyond ASCII and is no UTF-8, which
+  is judged as a U-label is, and refused: `Valid` of `a`, the octet FF and `b` allocates 2 times, of
+  the octet FF alone once, and `ValidBytes` of the three octets 3 times. The reads and checks of a
+  host and of a host and port with such a name allocate alike, and so do `WritableString` and
+  `AppendString`. A reference with such a host is not
   normalized, and its `Valid` allocates nothing.
 - A mailbox, a reference and a template copy the text they hold, once, so that they keep none of
   the caller's string.

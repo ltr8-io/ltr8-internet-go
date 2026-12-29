@@ -9,7 +9,9 @@ import (
 // IPv4AddressOptions are what an [IPv4AddressFormat] is made of: the networks an address is held
 // to, and the two refusals. The zero IPv4AddressOptions are the standard's reading with the
 // library's errors, which is [StandardIPv4Address]. A nil list is unset and admits every address; a
-// Within that is empty and not nil admits none, and is refused.
+// Within that is empty and not nil admits none, and is refused. A refusal is nil only where the
+// field is: a nil pointer of the caller's type in it is the caller's refusal, and is called, as Go
+// calls a method of a nil pointer. A write never asks the ReadRefusal, nor a read the WriteRefusal.
 type IPv4AddressOptions struct {
 	// Within admits an address inside one of these networks, each of IPv4.
 	Within []netip.Prefix
@@ -25,7 +27,9 @@ type IPv4AddressOptions struct {
 }
 
 // IPv6AddressOptions are what an [IPv6AddressFormat] is made of, as [IPv4AddressOptions] are of an
-// IPv4 one, with networks of IPv6.
+// IPv4 one, with networks of IPv6. A refusal is nil only where the field is: a nil pointer of the
+// caller's type in it is the caller's refusal, and is called, as Go calls a method of a nil
+// pointer. A write never asks the ReadRefusal, nor a read the WriteRefusal.
 type IPv6AddressOptions struct {
 	// Within admits an address inside one of these networks, each of IPv6.
 	Within []netip.Prefix
@@ -353,7 +357,7 @@ func (f *IPv4AddressFormat) AppendBits(dst []byte, bits uint32) ([]byte, error) 
 func (f *IPv4AddressFormat) AppendString(dst []byte, text string) ([]byte, error) {
 	if _, j := judgeIPv4Address(f, text, false); !j.ok() {
 		if f.write == nil {
-			return dst, refuseIPv4AddressRead(f, text, 0, len(text), j)
+			return dst, addressError(j)
 		}
 		if j.kind == kindConstraint {
 			return dst, answered(f.write.Constraint(text, f, j.constraint), "IPv4AddressWriteRefusal",
@@ -380,13 +384,7 @@ func (f *IPv4AddressFormat) WritableString(text string) bool { return f.Valid(te
 
 func (f *IPv4AddressFormat) refuseWrite(a netip.Addr, j judged) error {
 	if f.write == nil {
-		switch j.kind {
-		case kindUnwritable:
-			return &TextError{j.text}
-		case kindConstraint:
-			return &AddressConstraintError{j.constraint}
-		}
-		return &AddressSyntaxError{j.reason, j.index}
+		return addressError(j)
 	}
 	switch j.kind {
 	case kindUnwritable:
@@ -422,7 +420,7 @@ func (f *IPv6AddressFormat) AppendBits(dst []byte, high, low uint64) ([]byte, er
 func (f *IPv6AddressFormat) AppendString(dst []byte, text string) ([]byte, error) {
 	if _, j := judgeIPv6Address(f, text, false); !j.ok() {
 		if f.write == nil {
-			return dst, refuseIPv6AddressRead(f, text, 0, len(text), j)
+			return dst, addressError(j)
 		}
 		if j.kind == kindConstraint {
 			return dst, answered(f.write.Constraint(text, f, j.constraint), "IPv6AddressWriteRefusal",
@@ -449,13 +447,7 @@ func (f *IPv6AddressFormat) WritableString(text string) bool { return f.Valid(te
 
 func (f *IPv6AddressFormat) refuseWrite(a netip.Addr, j judged) error {
 	if f.write == nil {
-		switch j.kind {
-		case kindUnwritable:
-			return &TextError{j.text}
-		case kindConstraint:
-			return &AddressConstraintError{j.constraint}
-		}
-		return &AddressSyntaxError{j.reason, j.index}
+		return addressError(j)
 	}
 	switch j.kind {
 	case kindUnwritable:
@@ -465,4 +457,16 @@ func (f *IPv6AddressFormat) refuseWrite(a netip.Addr, j judged) error {
 			"Constraint")
 	}
 	return answered(f.write.Syntax(a.String(), f, j.reason, j.index), "IPv6AddressWriteRefusal", "Syntax")
+}
+
+// addressError is the library's own refusal of a write of an address, made where a format has no
+// WriteRefusal. A format's ReadRefusal is never asked of a write.
+func addressError(j judged) error {
+	switch j.kind {
+	case kindUnwritable:
+		return &TextError{j.text}
+	case kindConstraint:
+		return &AddressConstraintError{j.constraint}
+	}
+	return &AddressSyntaxError{j.reason, j.index}
 }

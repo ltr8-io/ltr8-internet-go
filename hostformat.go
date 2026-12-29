@@ -4,7 +4,10 @@ import (
 	"strings"
 )
 
-// HostNameOptions are the options of a [HostNameFormat]. A nil pointer is unset.
+// HostNameOptions are the options of a [HostNameFormat]. A nil pointer is unset. A refusal is nil
+// only where the field is: a nil pointer of the caller's type in it is the caller's refusal, and is
+// called, as Go calls a method of a nil pointer. A write never asks the ReadRefusal, nor a read the
+// WriteRefusal.
 type HostNameOptions struct {
 	// AllowIDN, where false, refuses a name with an A-label or a U-label. It is true where unset.
 	AllowIDN *bool
@@ -153,7 +156,10 @@ func (f *HostNameFormat) WritableString(text string) bool { return f.Valid(text)
 
 func (f *HostNameFormat) refuseWrite(text string, j judged) error {
 	if f.write == nil {
-		return refuseHostNameRead(f, text, 0, len(text), j)
+		if j.kind == kindConstraint {
+			return &HostNameConstraintError{j.constraint}
+		}
+		return &HostSyntaxError{j.reason, j.index}
 	}
 	if j.kind == kindConstraint {
 		return answered(f.write.Constraint(text, f, j.constraint), "HostNameWriteRefusal", "Constraint")
@@ -161,7 +167,10 @@ func (f *HostNameFormat) refuseWrite(text string, j judged) error {
 	return answered(f.write.Syntax(text, f, j.reason, j.index), "HostNameWriteRefusal", "Syntax")
 }
 
-// HostOptions are the options of a [HostFormat]: its refusals alone, since a host has no option.
+// HostOptions are the options of a [HostFormat]: its refusals alone, since a host has no option. A
+// refusal is nil only where the field is: a nil pointer of the caller's type in it is the caller's
+// refusal, and is called, as Go calls a method of a nil pointer. A write never asks the
+// ReadRefusal, nor a read the WriteRefusal.
 type HostOptions struct {
 	// ReadRefusal makes the error of a refused read, and is the library's own where nil.
 	ReadRefusal HostReadRefusal
@@ -305,7 +314,7 @@ func (f *HostFormat) WritableString(text string) bool { return f.Valid(text) }
 
 func (f *HostFormat) refuseWrite(text string, j judged) error {
 	if f.write == nil {
-		return refuseHostRead(f, text, 0, len(text), j)
+		return &HostSyntaxError{j.reason, j.index}
 	}
 	return answered(f.write.Syntax(text, f, j.reason, j.index), "HostWriteRefusal", "Syntax")
 }

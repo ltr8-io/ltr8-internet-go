@@ -236,6 +236,7 @@ func TestTheReadmesAllocationFigures(t *testing.T) {
 		err  error
 	)
 	ascii := []byte("www.example.com")
+	illFormed := []byte("a\xffb")
 	dst := make([]byte, 0, 64)
 	// A name normalized allocates once less on a platform of 32 bits.
 	normalized := 0.0
@@ -258,6 +259,12 @@ func TestTheReadmesAllocationFigures(t *testing.T) {
 		{"Parse of a mailbox", func() { mb, err = internet.StandardMailbox.Parse("a@example.com") }, 1},
 		{"Parse of a reference", func() { ref, err = internet.StandardIRI.Parse("http://\u00e9.example/a?b#c") }, 1},
 		{"Parse of a template", func() { tpl, err = internet.StandardURITemplate.Parse("/a{b}") }, 1},
+		{"Valid of a, FF and b", func() { sinkValid = internet.StandardHostName.Valid("a\xffb") }, 2},
+		{"Valid of FF", func() { sinkValid = internet.StandardHostName.Valid("\xff") }, 1},
+		{"ValidBytes of a, FF and b", func() { sinkValid = internet.StandardHostName.ValidBytes(illFormed, 0, 3) }, 3},
+		{"WritableString of a, FF and b", func() { sinkValid = internet.StandardHostName.WritableString("a\xffb") }, 2},
+		{"Valid of a host a, FF and b", func() { sinkValid = internet.StandardHost.Valid("a\xffb") }, 2},
+		{"Valid of a host and port a, FF and b", func() { sinkValid = internet.StandardHostPort.Valid("a\xffb:80") }, 2},
 		{"Valid of www.example.com", func() { sinkValid = internet.StandardHostName.Valid("www.example.com") }, 0},
 		{"Valid of a reference with b\u00fccher.example", func() { sinkValid = internet.StandardIRI.Valid("http://b\u00fccher.example/") }, 0},
 	} {

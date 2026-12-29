@@ -367,7 +367,9 @@ const (
 // an IRI reference with the library's errors, which is [StandardIRI]. A nil pointer is unset. A nil
 // list is unset and admits everything; one that is empty and not nil admits nothing, and is
 // refused. A length is an option where it is not nil, since 0 is a number that a caller sets; a
-// caller writes one as new(int64(64)).
+// caller writes one as new(int64(64)). A refusal is nil only where the field is: a nil pointer of
+// the caller's type in it is the caller's refusal, and is called, as Go calls a method of a nil
+// pointer. A write never asks the ReadRefusal, nor a read the WriteRefusal.
 type IRIOptions struct {
 	// Grammar is the RFC a reference is read under: GrammarIRI where it is not set.
 	Grammar Grammar
@@ -634,12 +636,25 @@ func valueOfIRI[T text, V any](part T, p refParts, value func(reference string, 
 // it was given.
 func (f *IRIFormat) Append(dst []byte, r IRI) ([]byte, error) { return f.AppendString(dst, r.text) }
 
+// iriError is the library's own refusal of a write of text, made where a format has no
+// WriteRefusal. A format's ReadRefusal is never asked of a write.
+func (f *IRIFormat) iriError(text string, j judged) error {
+	switch j.kind {
+	case kindLength:
+		return &IRIConstraintError{Constraint: j.constraint, Count: codePoints(text),
+			Bound: f.bound(j.constraint)}
+	case kindConstraint:
+		return &IRIConstraintError{Constraint: j.constraint, Count: -1, Bound: -1}
+	}
+	return &IRISyntaxError{j.reason, j.index}
+}
+
 // AppendString appends text as it is given, where [IRIFormat.ParseString] reads it, and refuses it
 // otherwise, as that read does, handing the refusal the caller's own string.
 func (f *IRIFormat) AppendString(dst []byte, text string) ([]byte, error) {
 	if _, j := judgeIRI(f, text, false); !j.ok() {
 		if f.write == nil {
-			return dst, refuseIRIRead(f, text, 0, len(text), j)
+			return dst, f.iriError(text, j)
 		}
 		switch j.kind {
 		case kindLength:

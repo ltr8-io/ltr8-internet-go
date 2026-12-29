@@ -134,7 +134,10 @@ func (m Mailbox) Domain() string {
 // String is the mailbox as written.
 func (m Mailbox) String() string { return m.text }
 
-// MailboxOptions are the options of a [MailboxFormat]. A nil pointer is unset.
+// MailboxOptions are the options of a [MailboxFormat]. A nil pointer is unset. A refusal is nil
+// only where the field is: a nil pointer of the caller's type in it is the caller's refusal, and is
+// called, as Go calls a method of a nil pointer. A write never asks the ReadRefusal, nor a read the
+// WriteRefusal.
 type MailboxOptions struct {
 	// AllowDotAtomDomain, where true, admits a domain of any dot-atom-text, and neither side's own
 	// limit. MinLength and MaxLength need it.
@@ -284,6 +287,16 @@ func refuseMailboxRead[T text](f *MailboxFormat, text T, from, to int, j judged)
 		"Syntax")
 }
 
+// mailboxError is the library's own refusal of a write of text, made where a format has no
+// WriteRefusal. A format's ReadRefusal is never asked of a write.
+func (f *MailboxFormat) mailboxError(text string, j judged) error {
+	if j.kind == kindLength {
+		return &MailboxConstraintError{Constraint: j.constraint, Bound: f.bound(j.constraint),
+			Count: codePoints(text)}
+	}
+	return &MailboxSyntaxError{j.reason, j.index}
+}
+
 // ownString is a string of the text's own: a copy of a string, so that a value keeps none of a
 // larger text, and the octets as a string.
 func ownString[T text](t T) string {
@@ -307,7 +320,7 @@ func (f *MailboxFormat) Append(dst []byte, m Mailbox) ([]byte, error) {
 func (f *MailboxFormat) AppendString(dst []byte, text string) ([]byte, error) {
 	if _, j := judgeMailbox(f, text, false); !j.ok() {
 		if f.write == nil {
-			return dst, refuseMailboxRead(f, text, 0, len(text), j)
+			return dst, f.mailboxError(text, j)
 		}
 		if j.kind == kindLength {
 			return dst, answered(f.write.Length(f, j.constraint, codePoints(text), f.bound(j.constraint)),
