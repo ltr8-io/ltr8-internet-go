@@ -6,6 +6,7 @@ package hubsuite_test
 import (
 	"encoding/binary"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"net/netip"
 	"reflect"
@@ -272,11 +273,34 @@ func addr6(high, low uint64) netip.Addr {
 
 func netNum(m map[string]any, k string) int64 { n, _ := m[k].(int64); return n }
 
-func hostFields(h internet.Host) map[string]any {
-	if n, ok := h.Name(); ok {
-		return map[string]any{"kind": "name", "ascii": n.ASCII(), "unicode": n.Unicode()}
+// netAsk is the answers of an accessor asked through the Asker, which counts it; of a call that
+// fails, the zero answers of the accessor's results, which the fields then show.
+func netAsk(ask *Asker, fn any, v any) []any {
+	out, err := ask.Call(fn, v)
+	if err != nil {
+		t := reflect.TypeOf(fn)
+		out = make([]any, t.NumOut())
+		for i := range out {
+			out[i] = reflect.Zero(t.Out(i)).Interface()
+		}
 	}
-	a, _ := h.Addr()
+	return out
+}
+
+func netAskString(ask *Asker, fn any, v any) string { s, _ := netAsk(ask, fn, v)[0].(string); return s }
+
+func hostFields(h internet.Host, ask *Asker) map[string]any {
+	named := netAsk(ask, internet.Host.Name, h)
+	if ok, _ := named[1].(bool); ok {
+		n := named[0].(internet.HostName)
+		return map[string]any{"kind": "name", "ascii": netAskString(ask, internet.HostName.ASCII, n),
+			"unicode": netAskString(ask, internet.HostName.Unicode, n)}
+	}
+	addr := netAsk(ask, internet.Host.Addr, h)
+	a, _ := addr[0].(netip.Addr)
+	if ok, _ := addr[1].(bool); !ok {
+		return map[string]any{"kind": "neither a name nor an address"}
+	}
 	if a.Is4() {
 		return map[string]any{"kind": "ipv4", "octets": hexText(a.AsSlice())}
 	}
@@ -308,32 +332,25 @@ func hostOf(m map[string]any) (internet.Host, error) {
 	return internet.HostOfAddr(a)
 }
 
-func referenceFields(r internet.IRI) map[string]any {
-	m := map[string]any{"path": r.Path(), "relative": r.IsRelative()}
-	put := func(k string, s string, ok bool) {
-		if ok {
-			m[k] = s
+func referenceFields(r internet.IRI, ask *Asker) map[string]any {
+	relative, _ := netAsk(ask, internet.IRI.IsRelative, r)[0].(bool)
+	m := map[string]any{"path": netAskString(ask, internet.IRI.Path, r), "relative": relative}
+	for _, part := range []struct {
+		key string
+		fn  any
+	}{{"scheme", internet.IRI.Scheme}, {"userinfo", internet.IRI.Userinfo}, {"host", internet.IRI.Host},
+		{"host_kind", internet.IRI.HostKind}, {"port", internet.IRI.Port}, {"query", internet.IRI.Query},
+		{"fragment", internet.IRI.Fragment}} {
+		out := netAsk(ask, part.fn, r)
+		if ok, _ := out[1].(bool); ok {
+			m[part.key] = out[0]
 		}
 	}
-	s, ok := r.Scheme()
-	put("scheme", s, ok)
-	s, ok = r.Userinfo()
-	put("userinfo", s, ok)
-	s, ok = r.Host()
-	put("host", s, ok)
-	s, ok = r.HostKind()
-	put("host_kind", s, ok)
-	s, ok = r.Port()
-	put("port", s, ok)
-	s, ok = r.Query()
-	put("query", s, ok)
-	s, ok = r.Fragment()
-	put("fragment", s, ok)
 	return m
 }
 
-func fieldsOfFormat(name string) func(v any) (any, error) {
-	return func(v any) (any, error) {
+func fieldsOfFormat(name string) func(v any, ask *Asker) (any, error) {
+	return func(v any, ask *Asker) (any, error) {
 		switch name {
 		case "ipv4", "ipv6":
 			a, ok := v.(netip.Addr)
@@ -358,21 +375,24 @@ func fieldsOfFormat(name string) func(v any) (any, error) {
 			if !ok {
 				return nil, fmt.Errorf("a %T, and not a HostName", v)
 			}
-			return map[string]any{"ascii": n.ASCII(), "unicode": n.Unicode()}, nil
+			return map[string]any{"ascii": netAskString(ask, internet.HostName.ASCII, n),
+				"unicode": netAskString(ask, internet.HostName.Unicode, n)}, nil
 		case "host":
 			h, ok := v.(internet.Host)
 			if !ok {
 				return nil, fmt.Errorf("a %T, and not a Host", v)
 			}
-			return hostFields(h), nil
+			return hostFields(h, ask), nil
 		case "host-port":
 			h, ok := v.(internet.HostPort)
 			if !ok {
 				return nil, fmt.Errorf("a %T, and not a HostPort", v)
 			}
-			out := map[string]any{"host": hostFields(h.Host())}
-			if p, ok := h.Port(); ok {
-				out["port"] = int64(p)
+			host, _ := netAsk(ask, internet.HostPort.Host, h)[0].(internet.Host)
+			out := map[string]any{"host": hostFields(host, ask)}
+			port := netAsk(ask, internet.HostPort.Port, h)
+			if ok, _ := port[1].(bool); ok {
+				out["port"] = int64(port[0].(uint16))
 			}
 			return out, nil
 		case "mailbox":
@@ -380,23 +400,32 @@ func fieldsOfFormat(name string) func(v any) (any, error) {
 			if !ok {
 				return nil, fmt.Errorf("a %T, and not a Mailbox", v)
 			}
-			return map[string]any{"local_part": m.LocalPart(), "domain": m.Domain()}, nil
+			return map[string]any{"local_part": netAskString(ask, internet.Mailbox.LocalPart, m),
+				"domain": netAskString(ask, internet.Mailbox.Domain, m)}, nil
 		case "uri-reference", "iri-reference":
 			r, ok := v.(internet.IRI)
 			if !ok {
 				return nil, fmt.Errorf("a %T, and not an IRI", v)
 			}
-			return referenceFields(r), nil
+			return referenceFields(r, ask), nil
 		case "uri-template":
 			t, ok := v.(internet.URITemplate)
 			if !ok {
 				return nil, fmt.Errorf("a %T, and not a URITemplate", v)
 			}
 			vars := []any{}
-			for _, n := range t.Variables() {
+			names, ok := netAsk(ask, internet.URITemplate.Variables, t)[0].([]string)
+			if !ok {
+				return nil, errors.New("URITemplate.Variables answered no []string")
+			}
+			for _, n := range names {
 				vars = append(vars, n)
 			}
-			return map[string]any{"level": int64(t.Level()), "variables": vars}, nil
+			level, ok := netAsk(ask, internet.URITemplate.Level, t)[0].(int)
+			if !ok {
+				return nil, errors.New("URITemplate.Level answered no int")
+			}
+			return map[string]any{"level": int64(level), "variables": vars}, nil
 		case "punycode":
 			s, ok := v.(string)
 			if !ok {
@@ -762,7 +791,10 @@ func writesOf(name string) []Write {
 		return []Write{{"Append", held, "Writable", nil}, {"AppendBits", func(_, v any) ([]any, bool) {
 			a, ok := v.(netip.Addr)
 			return []any{bits4(a)}, ok && a.Is4()
-		}, "WritableBits", nil}}
+		}, "WritableBits", nil}, {Name: "AddrText", Func: internet.AddrText, Args: func(_, v any) ([]any, bool) {
+			a, ok := v.(netip.Addr)
+			return []any{a}, ok
+		}}}
 	case "ipv6":
 		return []Write{{"Append", held, "Writable", nil}, {"AppendBits", func(_, v any) ([]any, bool) {
 			a, ok := v.(netip.Addr)
@@ -771,7 +803,10 @@ func writesOf(name string) []Write {
 			}
 			high, low := bits6(a)
 			return []any{high, low}, true
-		}, "WritableBits", nil}}
+		}, "WritableBits", nil}, {Name: "AddrText", Func: internet.AddrText, Args: func(_, v any) ([]any, bool) {
+			a, ok := v.(netip.Addr)
+			return []any{a}, ok
+		}}}
 	case "cidr4-network":
 		return []Write{{"Append", held, "Writable", nil}, {"AppendBits", func(_, v any) ([]any, bool) {
 			p, ok := v.(netip.Prefix)
@@ -1224,7 +1259,7 @@ func formatAdapter(name string) *FormatAdapter {
 		Writes:       writesOf(name),
 		RefusalTypes: refusalTypesOf(name),
 		Value:        valueOfFormat(name),
-		Fields:       fieldsOfFormat(name),
+		FieldsAsk:    fieldsOfFormat(name),
 		Around:       [2]string{"\U0001F40D\xff", "\xfe\U0001F980"},
 		AroundOctets: [2][]byte{[]byte("\xc2\xa7\xff"), []byte("\xfe\xe2\x80\xa0")},
 		Continues:    [2]string{"1", "0"},
@@ -1250,6 +1285,10 @@ func formatAdapter(name string) *FormatAdapter {
 		fa.Unasked = unasked(name)
 	}
 	fa.HiddenParts = hiddenParts[name]
+	if name == "ipv4" || name == "ipv6" {
+		fa.UnderNoOption = map[string]string{"AddrText": "the plain write of an address, a function of " +
+			"the value alone, which takes no option (the hub's docs/surface.md, Write an address)"}
+	}
 	if name == "host" || name == "host-port" {
 		fa.Declines = map[string]Decline{"AppendIPv4Bits": otherFamily(false), "AppendIPv6Bits": otherFamily(true)}
 	}
@@ -1352,10 +1391,8 @@ func otherFamilyNetwork(c *Case) bool {
 
 // Why the methods of a value are set aside.
 const (
-	fieldsCalled = "called by the adapter's Fields, whose answer each accepted case holds exactly, " +
-		"and not through the Asker"
-	ownText = "the value's own text, under no format, which no case states " +
-		"(TestMarshalTextIsTheValuesOwnText, TestJSON)"
+	ownText = "the value's own text, under no format, which no case states; " +
+		"TestMarshalTextIsTheValuesOwnText"
 )
 
 // otherFamily declines a host of no address of the family, a name among them.
@@ -1386,66 +1423,45 @@ func portAdapter() *Adapter {
 		Formats: formats,
 		Counts:  internetCounts,
 		SetAside: map[string]string{
-			"AddrText": "the plain write of an address, which takes no option: the reader asks a write of " +
-				"the value alone under each format's options, and holds it to their refusals",
-			"Host.Addr":                 fieldsCalled,
-			"Host.Name":                 fieldsCalled,
 			"Host.MarshalText":          ownText,
 			"Host.UnmarshalText":        ownText,
 			"Host.String":               ownText,
-			"HostName.ASCII":            fieldsCalled,
-			"HostName.Unicode":          fieldsCalled,
 			"HostName.MarshalText":      ownText,
 			"HostName.UnmarshalText":    ownText,
 			"HostName.String":           ownText,
-			"HostPort.Host":             fieldsCalled,
-			"HostPort.Port":             fieldsCalled,
 			"HostPort.MarshalText":      ownText,
 			"HostPort.UnmarshalText":    ownText,
 			"HostPort.String":           ownText,
-			"IRI.Fragment":              fieldsCalled,
-			"IRI.Host":                  fieldsCalled,
-			"IRI.HostKind":              fieldsCalled,
-			"IRI.IsRelative":            fieldsCalled,
-			"IRI.Path":                  fieldsCalled,
-			"IRI.Port":                  fieldsCalled,
-			"IRI.Query":                 fieldsCalled,
-			"IRI.Scheme":                fieldsCalled,
-			"IRI.Userinfo":              fieldsCalled,
 			"IRI.MarshalText":           ownText,
 			"IRI.UnmarshalText":         ownText,
 			"IRI.String":                ownText,
-			"Mailbox.Domain":            fieldsCalled,
-			"Mailbox.LocalPart":         fieldsCalled,
 			"Mailbox.MarshalText":       ownText,
 			"Mailbox.UnmarshalText":     ownText,
 			"Mailbox.String":            ownText,
-			"URITemplate.Level":         fieldsCalled,
-			"URITemplate.Variables":     fieldsCalled,
 			"URITemplate.MarshalText":   ownText,
 			"URITemplate.UnmarshalText": ownText,
 			"URITemplate.String":        ownText,
-			"Host.IsZero":               "a test of the zero value, which no case states (TestZeroValues)",
-			"HostName.IsZero":           "a test of the zero value, which no case states (TestZeroValues)",
-			"URITemplate.Expand": "the expansion through a caller's function of the names, of which " +
-				"ExpandMap, asked by each case of uri-template-expansion, is the form of a map",
-			"HostOfAddr":             "a maker of a host, which the adapter's Value asks of a case's fields",
-			"HostOfName":             "a maker of a host, which the adapter's Value asks of a case's fields",
-			"NewHostPort":            "a maker of a host and port, which the adapter's Value asks of a case's fields",
-			"NewHostNoPort":          "a maker of a host and port, which the adapter's Value asks of a case's fields",
-			"StringValue":            "a maker of a variable of an expansion, which the adapter's Value asks of a case's variables",
-			"ListValue":              "a maker of a variable of an expansion, which the adapter's Value asks of a case's variables",
-			"PairsValue":             "a maker of a variable of an expansion, which the adapter's Value asks of a case's variables",
-			"IDNABidiViolation":      "a check of a label by IDNA2008 alone, which no format of the suite is",
-			"IDNACharacterViolation": "a check of a label by IDNA2008 alone, which no format of the suite is",
-			"IDNAHasRightToLeft":     "a check of a label by IDNA2008 alone, which no format of the suite is",
-			"IDNAPropertyOf":         "a code point's property by IDNA2008, which no format of the suite is",
-			"NetworkContains":        "a judgement of two networks, which no case states",
-			"NetworkHalves":          "a network's two halves, which no case states",
-			"ErrNoText":              "an error of a value's own text, which no case states",
-			"ErrZero":                "an error of a zero value, which no case states",
+			"Host.IsZero":               "a test of the zero value, which no case states; TestZeroValues",
+			"HostName.IsZero":           "a test of the zero value, which no case states; TestZeroValues",
+			"URITemplate.Expand":        "the expansion through a caller's function of the names, which ExpandMap, asked by each case of uri-template-expansion, calls; TestAPrefixOfACompositeIsRefusedAtTheName",
+			"HostOfAddr":                "a maker of a host, which the adapter's Value calls of a case's fields; TestTheWriteRuleOfAHost",
+			"HostOfName":                "a maker of a host, which the adapter's Value calls of a case's fields; TestTheWriteRuleOfAHost",
+			"NewHostPort":               "a maker of a host and port, which the adapter's Value calls of a case's fields; TestTheWriteRuleOfAHost",
+			"NewHostNoPort":             "a maker of a host and port, which the adapter's Value calls of a case's fields; TestTheWriteRuleOfAHost",
+			"StringValue":               "a maker of a variable of an expansion, which the adapter's Value calls of a case's variables; TestAPrefixOfACompositeIsRefusedAtTheName",
+			"ListValue":                 "a maker of a variable of an expansion, which the adapter's Value calls of a case's variables; TestAPrefixOfACompositeIsRefusedAtTheName",
+			"PairsValue":                "a maker of a variable of an expansion, which the adapter's Value calls of a case's variables; TestValuesAreCopies",
+			"IDNABidiViolation":         "a check of a label by IDNA2008 alone, which no format of the suite is; TestEachBidiRule",
+			"IDNACharacterViolation":    "a check of a label by IDNA2008 alone, which no format of the suite is; TestContextRulesApplyPerOccurrence",
+			"IDNAHasRightToLeft":        "whether a label holds a right-to-left character, which the Bidi rule of a host name asks; TestEachBidiRule",
+			"IDNAPropertyOf":            "a code point's property by IDNA2008, which no format of the suite is; TestEveryCodePointHasItsDerivedProperty",
+			"NetworkContains":           "a judgement of two networks, which no case states; TestNetworkContains",
+			"NetworkHalves":             "a network's two halves, which no case states; TestNetworkHalves",
+			"ErrNoText":                 "the error of a Value's text, which has none and which no case states; TestJSON",
+			"ErrZero":                   "the error of a zero value's text, which no case states; TestZeroValues",
 		},
-		Refusal: refusal,
+		Refusal:    refusal,
+		FieldsAsks: []string{"Host.Addr", "Host.Name", "HostName.ASCII", "HostName.Unicode", "HostPort.Host", "HostPort.Port", "IRI.Fragment", "IRI.Host", "IRI.HostKind", "IRI.IsRelative", "IRI.Path", "IRI.Port", "IRI.Query", "IRI.Scheme", "IRI.Userinfo", "Mailbox.Domain", "Mailbox.LocalPart", "URITemplate.Level", "URITemplate.Variables"},
 		Wraps: map[reflect.Type][]reflect.Type{
 			typeOf[*internet.HostPortSyntaxError](): {typeOf[*internet.HostSyntaxError]()},
 		},
@@ -1482,62 +1498,81 @@ var internetCounts = Counts{
 	Run:     8981,
 	Skipped: map[string]int{"CODE_POINT": 4, "NOT_UNICODE": 5, "lone_surrogates": 121},
 	Asked: map[string]int{
-		"Append(into a full slice)":                                     4848,
-		"Append(into a full slice) again":                               957,
-		"Append(into room)":                                             4848,
-		"Append(into room) again":                                       957,
-		"AppendBits(into a full slice)":                                 2422,
-		"AppendBits(into a full slice) again":                           477,
-		"AppendBits(into room)":                                         2422,
-		"AppendBits(into room) again":                                   477,
-		"AppendIPv4Bits(into a full slice)":                             61,
-		"AppendIPv4Bits(into a full slice) again":                       15,
-		"AppendIPv4Bits(into room)":                                     61,
-		"AppendIPv4Bits(into room) again":                               15,
-		"AppendIPv6Bits(into a full slice)":                             160,
-		"AppendIPv6Bits(into a full slice) again":                       18,
-		"AppendIPv6Bits(into room)":                                     160,
-		"AppendIPv6Bits(into room) again":                               18,
-		"AppendString(into a full slice)":                               21562,
-		"AppendString(into room)":                                       21562,
-		"AppendUint64(into a full slice)":                               160,
-		"AppendUint64(into room)":                                       160,
-		"DecodePunycode(a string)":                                      158,
-		"EncodePunycode":                                                141,
-		"ExpandMap":                                                     661,
-		"NetworkText":                                                   98,
-		"NewHostPortFormat":                                             6,
-		"NewHostPortFormat with the reader's read refusal alone":        6,
-		"NewHostPortFormat with the reader's refusals":                  6,
-		"NewHostPortFormat with the reader's write refusal alone":       6,
-		"NewIPv4AddressFormat":                                          11,
-		"NewIPv4AddressFormat with the reader's read refusal alone":     11,
-		"NewIPv4AddressFormat with the reader's refusals":               11,
-		"NewIPv4AddressFormat with the reader's write refusal alone":    11,
-		"NewIPv4NetworkFormat":                                          16,
-		"NewIPv4NetworkFormat with the reader's read refusal alone":     16,
-		"NewIPv4NetworkFormat with the reader's refusals":               16,
-		"NewIPv4NetworkFormat with the reader's write refusal alone":    16,
-		"NewIPv6AddressFormat":                                          6,
-		"NewIPv6AddressFormat with the reader's read refusal alone":     6,
-		"NewIPv6AddressFormat with the reader's refusals":               6,
-		"NewIPv6AddressFormat with the reader's write refusal alone":    6,
-		"NewIPv6NetworkFormat":                                          12,
-		"NewIPv6NetworkFormat with the reader's read refusal alone":     12,
-		"NewIPv6NetworkFormat with the reader's refusals":               12,
-		"NewIPv6NetworkFormat with the reader's write refusal alone":    12,
-		"NewIRIFormat":                                                  16,
-		"NewIRIFormat with the reader's read refusal alone":             16,
-		"NewIRIFormat with the reader's refusals":                       16,
-		"NewIRIFormat with the reader's write refusal alone":            16,
-		"NewMailboxFormat":                                              12,
-		"NewMailboxFormat with the reader's read refusal alone":         12,
-		"NewMailboxFormat with the reader's refusals":                   12,
-		"NewMailboxFormat with the reader's write refusal alone":        12,
-		"NewURITemplateFormat":                                          10,
-		"NewURITemplateFormat with the reader's read refusal alone":     10,
-		"NewURITemplateFormat with the reader's refusals":               10,
-		"NewURITemplateFormat with the reader's write refusal alone":    10,
+		"AddrText":                                719,
+		"AddrText again":                          87,
+		"Append(into a full slice)":               4848,
+		"Append(into a full slice) again":         957,
+		"Append(into room)":                       4848,
+		"Append(into room) again":                 957,
+		"AppendBits(into a full slice)":           2422,
+		"AppendBits(into a full slice) again":     477,
+		"AppendBits(into room)":                   2422,
+		"AppendBits(into room) again":             477,
+		"AppendIPv4Bits(into a full slice)":       61,
+		"AppendIPv4Bits(into a full slice) again": 15,
+		"AppendIPv4Bits(into room)":               61,
+		"AppendIPv4Bits(into room) again":         15,
+		"AppendIPv6Bits(into a full slice)":       160,
+		"AppendIPv6Bits(into a full slice) again": 18,
+		"AppendIPv6Bits(into room)":               160,
+		"AppendIPv6Bits(into room) again":         18,
+		"AppendString(into a full slice)":         21562,
+		"AppendString(into room)":                 21562,
+		"AppendUint64(into a full slice)":         160,
+		"AppendUint64(into room)":                 160,
+		"DecodePunycode(a string)":                158,
+		"EncodePunycode":                          141,
+		"ExpandMap":                               661,
+		"Host.Addr":                               5467,
+		"Host.Name":                               25725,
+		"HostName.ASCII":                          52814,
+		"HostName.Unicode":                        52814,
+		"HostPort.Host":                           17517,
+		"HostPort.Port":                           17517,
+		"IRI.Fragment":                            73321,
+		"IRI.Host":                                73321,
+		"IRI.HostKind":                            73321,
+		"IRI.IsRelative":                          73321,
+		"IRI.Path":                                73321,
+		"IRI.Port":                                73321,
+		"IRI.Query":                               73321,
+		"IRI.Scheme":                              73321,
+		"IRI.Userinfo":                            73321,
+		"Mailbox.Domain":                          22792,
+		"Mailbox.LocalPart":                       22792,
+		"NetworkText":                             98,
+		"NewHostPortFormat":                       6,
+		"NewHostPortFormat with the reader's read refusal alone":     6,
+		"NewHostPortFormat with the reader's refusals":               6,
+		"NewHostPortFormat with the reader's write refusal alone":    6,
+		"NewIPv4AddressFormat":                                       11,
+		"NewIPv4AddressFormat with the reader's read refusal alone":  11,
+		"NewIPv4AddressFormat with the reader's refusals":            11,
+		"NewIPv4AddressFormat with the reader's write refusal alone": 11,
+		"NewIPv4NetworkFormat":                                       16,
+		"NewIPv4NetworkFormat with the reader's read refusal alone":  16,
+		"NewIPv4NetworkFormat with the reader's refusals":            16,
+		"NewIPv4NetworkFormat with the reader's write refusal alone": 16,
+		"NewIPv6AddressFormat":                                       6,
+		"NewIPv6AddressFormat with the reader's read refusal alone":  6,
+		"NewIPv6AddressFormat with the reader's refusals":            6,
+		"NewIPv6AddressFormat with the reader's write refusal alone": 6,
+		"NewIPv6NetworkFormat":                                       12,
+		"NewIPv6NetworkFormat with the reader's read refusal alone":  12,
+		"NewIPv6NetworkFormat with the reader's refusals":            12,
+		"NewIPv6NetworkFormat with the reader's write refusal alone": 12,
+		"NewIRIFormat": 16,
+		"NewIRIFormat with the reader's read refusal alone":  16,
+		"NewIRIFormat with the reader's refusals":            16,
+		"NewIRIFormat with the reader's write refusal alone": 16,
+		"NewMailboxFormat": 12,
+		"NewMailboxFormat with the reader's read refusal alone":      12,
+		"NewMailboxFormat with the reader's refusals":                12,
+		"NewMailboxFormat with the reader's write refusal alone":     12,
+		"NewURITemplateFormat":                                       10,
+		"NewURITemplateFormat with the reader's read refusal alone":  10,
+		"NewURITemplateFormat with the reader's refusals":            10,
+		"NewURITemplateFormat with the reader's write refusal alone": 10,
 		"Parse(a string)":                                               27081,
 		"ParseBytes(among octets of no UTF-8)":                          23491,
 		"ParseBytes(among what it reads)":                               23491,
@@ -1782,6 +1817,8 @@ var internetCounts = Counts{
 		"TryParseUint64Range(among characters past U+FFFF)":             1840,
 		"TryParseUint64Range(among no UTF-8)":                           1840,
 		"TryParseUint64Range(among what it reads)":                      1840,
+		"URITemplate.Level":                                             18008,
+		"URITemplate.Variables":                                         18008,
 		"Valid(a string)":                                               27081,
 		"ValidBytes(among octets of no UTF-8)":                          23491,
 		"ValidBytes(among what it reads)":                               23491,
@@ -1819,7 +1856,7 @@ var internetCounts = Counts{
 		"by NewHostPortFormat with the reader's read refusal alone":     2301,
 		"by NewHostPortFormat with the reader's refusals":               35124,
 		"by NewHostPortFormat with the reader's write refusal alone":    32823,
-		"by NewIPv4AddressFormat":                                       27693,
+		"by NewIPv4AddressFormat":                                       27911,
 		"by NewIPv4AddressFormat with the reader's read refusal alone":  2367,
 		"by NewIPv4AddressFormat with the reader's refusals":            27693,
 		"by NewIPv4AddressFormat with the reader's write refusal alone": 25326,
@@ -1827,7 +1864,7 @@ var internetCounts = Counts{
 		"by NewIPv4NetworkFormat with the reader's read refusal alone":  1428,
 		"by NewIPv4NetworkFormat with the reader's refusals":            9681,
 		"by NewIPv4NetworkFormat with the reader's write refusal alone": 8253,
-		"by NewIPv6AddressFormat":                                       29415,
+		"by NewIPv6AddressFormat":                                       29753,
 		"by NewIPv6AddressFormat with the reader's read refusal alone":  3144,
 		"by NewIPv6AddressFormat with the reader's refusals":            29415,
 		"by NewIPv6AddressFormat with the reader's write refusal alone": 26271,
@@ -1852,9 +1889,9 @@ var internetCounts = Counts{
 		"by StandardHost":                                               18288,
 		"by StandardHostName":                                           78276,
 		"by StandardHostPort":                                           22317,
-		"by StandardIPv4Address":                                        20628,
+		"by StandardIPv4Address":                                        20680,
 		"by StandardIPv4Network":                                        2448,
-		"by StandardIPv6Address":                                        23298,
+		"by StandardIPv6Address":                                        23496,
 		"by StandardIPv6Network":                                        2172,
 		"by StandardIRI":                                                56073,
 		"by StandardMailbox":                                            17694,
