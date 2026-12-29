@@ -76,7 +76,10 @@ interface of one method a kind of refusal, handed the text, its range and why: a
 `Syntax`, `Constraint`, `HostBits` and `Bound`. A read of a string hands the very string, and a read
 of octets a string of its own of the octets up to the range's end, so that every index is an index
 into what it is handed. A write's refusal is handed the text it would write and never the value.
-Where they are nil the library's own errors are returned.
+Each is asked only of its own: a write never asks the `ReadRefusal`, and a read never asks the
+`WriteRefusal`, so a format of one of them answers the library's own errors where the other is
+nil. A refusal is nil only where the field is: a nil pointer of the caller's type in it is the
+caller's refusal, and is called, as Go calls a method of a nil pointer.
 
 A host name, a host and port, a mailbox, a reference and a template are read by a parser, which
 holds the read to options: `NewHostNameParser`, `NewHostPortParser`, `NewMailboxParser`,

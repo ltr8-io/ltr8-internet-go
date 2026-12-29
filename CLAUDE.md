@@ -152,9 +152,10 @@ Each is easy to break silently; the test that holds it is named.
   `TestGereshAndGershayimFollowAHebrewLetter`, `TestAnOctetOfNoCharacterBeforeAMarkIsNotNFC`,
   and the index of a prefix on a list (`TestAPrefixOfACompositeIsRefusedAtTheName`,
   `TestEncodePunycodeTooLongHasNoIndex`).
-- **A network is contained by another, and halved, as the other ports answer**
-  (`TestNetworkContains`, `TestNetworkHalves`): every length, in either family, and an IPv4-mapped
-  network is of IPv6.
+- **A network is contained by another, and halved, as the hub's `docs/surface.md` states**
+  (`TestNetworkContains`, `TestNetworkHalves`): the halves of the network's block with no host
+  bit, the lower first, none at the full width, every length, in either family, and an
+  IPv4-mapped network is of IPv6.
 - **A value holds its own copy and no more than its text** (`TestValuesAreCopies`,
   `TestKeptValuesHoldNoLargerText`, `TestKeptValueSizes`), and an index counts from the start of the
   slice read (`TestIndexOfASlice`).
@@ -196,6 +197,10 @@ Each is easy to break silently; the test that holds it is named.
   of either family (`TestAZonedAddressIsUnwritableToEitherFamily`). No quiet read, check or success
   calls a refusal (`TestTheQuietReadsCallNoRefusal`), a refusal that answers nil panics
   (`TestARefusalThatAnswersNilPanics`), and so does the zero format (`TestTheZeroFormatPanics`).
+  A write never asks a format's `ReadRefusal`, and answers the library's own error where it has no
+  `WriteRefusal` (`TestAWriteNeverAsksTheReadRefusal`); a read never asks the `WriteRefusal`
+  (`TestAReadNeverAsksTheWriteRefusal`); and a nil pointer of the caller's type in a refusal is
+  called (`TestATypedNilRefusalIsTheCallers`).
   Options that no format holds are an `*OptionError` and no format (`TestOptionsThatNoFormatHolds`),
   and the accessors make the format again (`TestTheAccessorsMakeTheFormatAgain`). What a format
   writes it reads back, what it would refuse of that text the write refuses alike, a refused write

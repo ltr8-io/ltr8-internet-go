@@ -14,7 +14,10 @@ const (
 )
 
 // EUIOptions are what an [EUIFormat] is made of: its width and the two refusals. The zero
-// EUIOptions are an EUI-48 with the library's errors, which is [StandardEUI].
+// EUIOptions are an EUI-48 with the library's errors, which is [StandardEUI]. A refusal is nil only
+// where the field is: a nil pointer of the caller's type in it is the caller's refusal, and is
+// called, as Go calls a method of a nil pointer. A write never asks the ReadRefusal, nor a read the
+// WriteRefusal.
 type EUIOptions struct {
 	// Width is the width of the EUI: EUI48 where it is not set.
 	Width EUIWidth

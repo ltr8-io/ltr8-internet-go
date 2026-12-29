@@ -6,11 +6,13 @@ import (
 	"strconv"
 )
 
-// IPv4NetworkOptions are what an [IPv4NetworkFormat] is made of: the bounds of a prefix length,
-// the networks a network is held to, and the two refusals. The zero IPv4NetworkOptions are the
-// rule of no host bit alone, with the library's errors, which is [StandardIPv4Network]. A nil
-// pointer is unset, as is a nil list, which admits every network; a Within that is empty and not
-// nil admits none, and is refused. A bound is written new(int64(24)).
+// IPv4NetworkOptions are what an [IPv4NetworkFormat] is made of: the bounds of a prefix length, the
+// networks a network is held to, and the two refusals. The zero IPv4NetworkOptions are the rule of
+// no host bit alone, with the library's errors, which is [StandardIPv4Network]. A nil pointer is
+// unset, as is a nil list, which admits every network; a Within that is empty and not nil admits
+// none, and is refused. A bound is written new(int64(24)). A refusal is nil only where the field
+// is: a nil pointer of the caller's type in it is the caller's refusal, and is called, as Go calls
+// a method of a nil pointer. A write never asks the ReadRefusal, nor a read the WriteRefusal.
 type IPv4NetworkOptions struct {
 	// MinPrefix admits a prefix length of at least this, in 0 to 32.
 	MinPrefix *int64
@@ -30,7 +32,9 @@ type IPv4NetworkOptions struct {
 }
 
 // IPv6NetworkOptions are what an [IPv6NetworkFormat] is made of, as [IPv4NetworkOptions] are of an
-// IPv4 one, with prefix lengths of 0 to 128 and networks of IPv6.
+// IPv4 one, with prefix lengths of 0 to 128 and networks of IPv6. A refusal is nil only where the
+// field is: a nil pointer of the caller's type in it is the caller's refusal, and is called, as Go
+// calls a method of a nil pointer. A write never asks the ReadRefusal, nor a read the WriteRefusal.
 type IPv6NetworkOptions struct {
 	// MinPrefix admits a prefix length of at least this, in 0 to 128.
 	MinPrefix *int64
