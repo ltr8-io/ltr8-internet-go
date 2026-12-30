@@ -245,6 +245,13 @@ func TestTheWritesOfTheRefusingOptions(t *testing.T) {
 			t.Errorf("%v: %s, %q; want %s", c.v, refusalOf(err), out, c.want)
 		}
 	}
+	// Under RefuseNoPort alone a name with an internationalized label is written as U-labels, and
+	// MISSING_PORT is at their length, not the A-labels'.
+	noPort := must(internet.NewHostPortFormat(internet.HostPortOptions{RefuseNoPort: true}))
+	idn := read(internet.StandardHostPort.Parse("xn--bcher-kva.example"))
+	if out, err := noPort.Append([]byte("x"), idn); refusalOf(err) != "host-port MISSING_PORT 15" || string(out) != "x" {
+		t.Errorf("a name of U-labels with no port: %s, %q", refusalOf(err), out)
+	}
 	if _, err := ports.AppendIPv4Bits(nil, 0x7f000001, -1); refusalOf(err) != "host-port MISSING_PORT 9" {
 		t.Errorf("AppendIPv4Bits of no port: %s", refusalOf(err))
 	}

@@ -804,11 +804,12 @@ func (w boxWrite) Length(_ *internet.MailboxFormat, c internet.Constraint, count
 
 // hostsRecorded are formats of hosts and mailboxes made with a recording refusal each way.
 type hostsRecorded struct {
-	c    *calls
-	name *internet.HostNameFormat
-	host *internet.HostFormat
-	port *internet.HostPortFormat
-	box  *internet.MailboxFormat
+	c      *calls
+	name   *internet.HostNameFormat
+	host   *internet.HostFormat
+	port   *internet.HostPortFormat
+	noPort *internet.HostPortFormat
+	box    *internet.MailboxFormat
 }
 
 func recordedHosts(t *testing.T) hostsRecorded {
@@ -820,6 +821,8 @@ func recordedHosts(t *testing.T) hostsRecorded {
 		host: must(internet.NewHostFormat(internet.HostOptions{ReadRefusal: hostRead{c}, WriteRefusal: hostWrite{c}})),
 		port: must(internet.NewHostPortFormat(internet.HostPortOptions{RefuseIDN: true, RefuseNoPort: true,
 			MinPort: new(80), MaxPort: new(8080), ReadRefusal: portRead{c}, WriteRefusal: portWrite{c}})),
+		noPort: must(internet.NewHostPortFormat(internet.HostPortOptions{RefuseNoPort: true, ReadRefusal: portRead{c},
+			WriteRefusal: portWrite{c}})),
 		box: must(internet.NewMailboxFormat(internet.MailboxOptions{AllowDotAtomDomain: true, MinLength: new(int64(4)),
 			MaxLength: new(int64(8)), ReadRefusal: boxRead{c}, WriteRefusal: boxWrite{c}})),
 	}
@@ -834,6 +837,7 @@ func TestACallersRefusalOfAHostIsHandedWhatItSays(t *testing.T) {
 	later, _ := internet.StandardHostName.Parse("a.xn--bcher-kva.de")
 	laterPort, _ := internet.StandardHostPort.Parse("a.xn--bcher-kva.de:80")
 	laterNoPort, _ := internet.StandardHostPort.Parse("a.xn--bcher-kva.de")
+	idnNoPort, _ := internet.StandardHostPort.Parse("xn--bcher-kva.example")
 	wide, _ := internet.NewMailboxFormat(internet.MailboxOptions{AllowDotAtomDomain: true, AllowInternationalized: true})
 	long, _ := wide.Parse("\U0001F600@\U0001F600.\U0001F600\U0001F600\U0001F600\U0001F600\U0001F600")
 	for _, tc := range []struct {
@@ -872,6 +876,8 @@ func TestACallersRefusalOfAHostIsHandedWhatItSays(t *testing.T) {
 			`write Syntax "a.b\u00fccher.de:80" HOST 2`},
 		{"port Append, none", func() error { return err2(r.port.Append(nil, laterNoPort)) },
 			`write Syntax "a.b\u00fccher.de" HOST 2`},
+		{"port Append of a U-label, none", func() error { return err2(r.noPort.Append(nil, idnNoPort)) },
+			`write Syntax "b\u00fccher.example" MISSING_PORT 15`},
 		{"port AppendIPv6Bits, none", func() error { return err2(r.port.AppendIPv6Bits(nil, 0, 1, -1)) },
 			`write Syntax "[::1]" MISSING_PORT 5`},
 		{"port AppendIPv6Bits", func() error { return err2(r.port.AppendIPv6Bits(nil, 0, 1, 9000)) }, `write Bound "[::1]:9000" MAX_PORT 9000 8080`},
@@ -945,7 +951,8 @@ func TestTheWriteRuleOfAHost(t *testing.T) {
 		must(internet.NewHostNameFormat(internet.HostNameOptions{RefuseIDN: true}))}
 	ports := []*internet.HostPortFormat{internet.StandardHostPort,
 		must(internet.NewHostPortFormat(internet.HostPortOptions{RefuseIDN: true, RefuseNoPort: true, MinPort: new(100),
-			MaxPort: new(30000)}))}
+			MaxPort: new(30000)})),
+		must(internet.NewHostPortFormat(internet.HostPortOptions{RefuseNoPort: true}))}
 	boxes := []*internet.MailboxFormat{internet.StandardMailbox,
 		must(internet.NewMailboxFormat(internet.MailboxOptions{AllowInternationalized: true})),
 		must(internet.NewMailboxFormat(internet.MailboxOptions{AllowDotAtomDomain: true, MinLength: new(int64(5)),
