@@ -739,18 +739,10 @@ func (r nameRead) Syntax(text string, from, to int, _ *internet.HostNameFormat, 
 	return r.add("read Syntax %+q %d %d %s %d", text, from, to, reason, i)
 }
 
-func (r nameRead) Constraint(text string, from, to int, _ *internet.HostNameFormat, c internet.Constraint) error {
-	return r.add("read Constraint %+q %d %d %s", text, from, to, c)
-}
-
 type nameWrite struct{ *calls }
 
 func (w nameWrite) Syntax(text string, _ *internet.HostNameFormat, reason internet.Reason, i int) error {
 	return w.add("write Syntax %+q %s %d", text, reason, i)
-}
-
-func (w nameWrite) Constraint(text string, _ *internet.HostNameFormat, c internet.Constraint) error {
-	return w.add("write Constraint %+q %s", text, c)
 }
 
 type hostRead struct{ *calls }
@@ -771,10 +763,6 @@ func (r portRead) Syntax(text string, from, to int, _ *internet.HostPortFormat, 
 	return r.add("read Syntax %+q %d %d %s %d", text, from, to, reason, i)
 }
 
-func (r portRead) Constraint(text string, from, to int, _ *internet.HostPortFormat, c internet.Constraint) error {
-	return r.add("read Constraint %+q %d %d %s", text, from, to, c)
-}
-
 func (r portRead) Bound(text string, from, to int, _ *internet.HostPortFormat, c internet.Constraint, port, bound int) error {
 	return r.add("read Bound %+q %d %d %s %d %d", text, from, to, c, port, bound)
 }
@@ -783,10 +771,6 @@ type portWrite struct{ *calls }
 
 func (w portWrite) Syntax(text string, _ *internet.HostPortFormat, reason internet.Reason, i int) error {
 	return w.add("write Syntax %+q %s %d", text, reason, i)
-}
-
-func (w portWrite) Constraint(text string, _ *internet.HostPortFormat, c internet.Constraint) error {
-	return w.add("write Constraint %+q %s", text, c)
 }
 
 func (w portWrite) Bound(text string, _ *internet.HostPortFormat, c internet.Constraint, port, bound int) error {
@@ -829,12 +813,11 @@ type hostsRecorded struct {
 func recordedHosts(t *testing.T) hostsRecorded {
 	t.Helper()
 	c := &calls{}
-	no := false
 	return hostsRecorded{c: c,
-		name: must(internet.NewHostNameFormat(internet.HostNameOptions{AllowIDN: &no, ReadRefusal: nameRead{c},
+		name: must(internet.NewHostNameFormat(internet.HostNameOptions{RefuseIDN: true, ReadRefusal: nameRead{c},
 			WriteRefusal: nameWrite{c}})),
 		host: must(internet.NewHostFormat(internet.HostOptions{ReadRefusal: hostRead{c}, WriteRefusal: hostWrite{c}})),
-		port: must(internet.NewHostPortFormat(internet.HostPortOptions{AllowIDN: &no, AllowNoPort: &no,
+		port: must(internet.NewHostPortFormat(internet.HostPortOptions{RefuseIDN: true, RefuseNoPort: true,
 			MinPort: new(80), MaxPort: new(8080), ReadRefusal: portRead{c}, WriteRefusal: portWrite{c}})),
 		box: must(internet.NewMailboxFormat(internet.MailboxOptions{AllowDotAtomDomain: true, MinLength: new(int64(4)),
 			MaxLength: new(int64(8)), ReadRefusal: boxRead{c}, WriteRefusal: boxWrite{c}})),
@@ -857,25 +840,31 @@ func TestACallersRefusalOfAHostIsHandedWhatItSays(t *testing.T) {
 		{"name Parse", func() error { return err2(r.name.Parse("a..b")) }, `read Syntax "a..b" 0 4 EMPTY_LABEL 2`},
 		{"name ParseRange", func() error { return err2(r.name.ParseRange("x\u00e9a_b", 3, 6)) }, `read Syntax "x\u00e9a_b" 3 6 LABEL_CHARACTER 4`},
 		{"name ParseBytes", func() error { return err2(r.name.ParseBytes([]byte("xb\u00fccher.de"), 1, 11)) },
-			`read Constraint "xb\u00fccher.de" 1 11 ALLOW_IDN`},
+			`read Syntax "xb\u00fccher.de" 1 11 INTERNATIONALIZED_LABEL 1`},
 		{"name value", func() error {
 			return err2(internet.ParseHostNameValueRange(r.name, "xxn--bcher-kva.de", 1, 17, func(string, bool) int { return 0 }))
-		}, `read Constraint "xxn--bcher-kva.de" 1 17 ALLOW_IDN`},
-		{"name Append", func() error { return err2(r.name.Append(nil, idn)) }, `write Constraint "b\u00fccher.example" ALLOW_IDN`},
+		}, `read Syntax "xxn--bcher-kva.de" 1 17 INTERNATIONALIZED_LABEL 1`},
+		{"name ParseRange, a later label", func() error { return err2(r.name.ParseRange("xa.XN--bcher-kva.de", 1, 19)) },
+			`read Syntax "xa.XN--bcher-kva.de" 1 19 INTERNATIONALIZED_LABEL 3`},
+		{"name Append", func() error { return err2(r.name.Append(nil, idn)) }, `write Syntax "b\u00fccher.example" INTERNATIONALIZED_LABEL -1`},
+		{"name AppendString", func() error { return err2(r.name.AppendString(nil, "a.xn--bcher-kva.de")) },
+			`write Syntax "a.xn--bcher-kva.de" INTERNATIONALIZED_LABEL 2`},
 		{"name Append of zero", func() error { return err2(r.name.Append(nil, internet.HostName{})) }, `write Syntax "" EMPTY 0`},
 		{"name AppendString", func() error { return err2(r.name.AppendString(nil, "a-")) }, `write Syntax "a-" LABEL_HYPHEN 1`},
 		{"host Parse", func() error { return err2(r.host.ParseRange("x1.2.3.4.5", 1, 10)) }, `read Syntax "x1.2.3.4.5" 1 10 NOT_IPV4 8`},
 		{"host Append of zero", func() error { return err2(r.host.Append(nil, internet.Host{})) }, `write Syntax "" EMPTY 0`},
 		{"host AppendString", func() error { return err2(r.host.AppendString(nil, "[::1")) }, `write Syntax "[::1" NOT_IPV6 4`},
 		{"port Parse", func() error { return err2(r.port.Parse("a:99999")) }, `read Syntax "a:99999" 0 7 PORT_RANGE 2`},
-		{"port no port", func() error { return err2(r.port.ParseRange("xa", 1, 2)) }, `read Constraint "xa" 1 2 ALLOW_NO_PORT`},
+		{"port no port", func() error { return err2(r.port.ParseRange("xa", 1, 2)) }, `read Syntax "xa" 1 2 MISSING_PORT 2`},
+		{"port empty port", func() error { return err2(r.port.ParseRange("xa:y", 1, 3)) }, `read Syntax "xa:y" 1 3 MISSING_PORT 3`},
 		{"port MinPort", func() error { return err2(r.port.ParseBytes([]byte("a:79"), 0, 4)) }, `read Bound "a:79" 0 4 MIN_PORT 79 80`},
 		{"port MaxPort", func() error { return err2(r.port.Parse("[::1]:8081")) }, `read Bound "[::1]:8081" 0 10 MAX_PORT 8081 8080`},
-		{"port IDN", func() error { return err2(r.port.Parse("b\u00fccher.example:80")) }, `read Constraint "b\u00fccher.example:80" 0 18 ALLOW_IDN`},
-		{"port Append", func() error { return err2(r.port.Append(nil, idnPort)) }, `write Constraint "b\u00fccher.example:80" ALLOW_IDN`},
+		{"port IDN", func() error { return err2(r.port.ParseRange("xa.b\u00fccher.example:80", 1, 21)) },
+			`read Syntax "xa.b\u00fccher.example:80" 1 21 HOST 3`},
+		{"port Append", func() error { return err2(r.port.Append(nil, idnPort)) }, `write Syntax "b\u00fccher.example:80" HOST -1`},
 		{"port AppendIPv6Bits", func() error { return err2(r.port.AppendIPv6Bits(nil, 0, 1, 9000)) }, `write Bound "[::1]:9000" MAX_PORT 9000 8080`},
 		{"port AppendIPv4Bits, none", func() error { return err2(r.port.AppendIPv4Bits(nil, 0x7f000001, -1)) },
-			`write Constraint "127.0.0.1" ALLOW_NO_PORT`},
+			`write Syntax "127.0.0.1" MISSING_PORT -1`},
 		{"port AppendIPv4Bits, past", func() error { return err2(r.port.AppendIPv4Bits(nil, 0, 65536)) }, `write Unwritable PORT`},
 		{"port Append of zero", func() error { return err2(r.port.Append(nil, internet.HostPort{})) }, `write Syntax "" HOST 0`},
 		{"mailbox Parse", func() error { return err2(r.box.Parse("a@b")) }, `read Length "a@b" 0 3 MIN_LENGTH 3 4`},
@@ -940,11 +929,10 @@ func TestTheQuietReadsOfAHostCallNoRefusal(t *testing.T) {
 // alike.
 func TestTheWriteRuleOfAHost(t *testing.T) {
 	rnd := rand.New(rand.NewPCG(1123, 5890))
-	no := false
 	names := []*internet.HostNameFormat{internet.StandardHostName,
-		must(internet.NewHostNameFormat(internet.HostNameOptions{AllowIDN: &no}))}
+		must(internet.NewHostNameFormat(internet.HostNameOptions{RefuseIDN: true}))}
 	ports := []*internet.HostPortFormat{internet.StandardHostPort,
-		must(internet.NewHostPortFormat(internet.HostPortOptions{AllowIDN: &no, AllowNoPort: &no, MinPort: new(100),
+		must(internet.NewHostPortFormat(internet.HostPortOptions{RefuseIDN: true, RefuseNoPort: true, MinPort: new(100),
 			MaxPort: new(30000)}))}
 	boxes := []*internet.MailboxFormat{internet.StandardMailbox,
 		must(internet.NewMailboxFormat(internet.MailboxOptions{AllowInternationalized: true})),
@@ -990,7 +978,7 @@ func TestTheWriteRuleOfAHost(t *testing.T) {
 			out, err := f.Append(nil, n)
 			same("name", n, out, err, f.Writable(n), func(s string) (any, error) { return f.Parse(s) })
 			if err != nil {
-				if _, rerr := f.Parse(n.Unicode()); fmt.Sprint(rerr) != fmt.Sprint(err) {
+				if _, rerr := f.Parse(n.Unicode()); !refusedAlike(err, rerr) {
 					t.Fatalf("%v: the write refuses with %v, the read with %v", n, err, rerr)
 				}
 			}
@@ -1010,7 +998,7 @@ func TestTheWriteRuleOfAHost(t *testing.T) {
 			out, err := f.Append(nil, hp)
 			same("host and port", hp, out, err, f.Writable(hp), func(s string) (any, error) { return f.Parse(s) })
 			if err != nil {
-				if _, rerr := f.Parse(hp.String()); fmt.Sprint(rerr) != fmt.Sprint(err) {
+				if _, rerr := f.Parse(hp.String()); !refusedAlike(err, rerr) {
 					t.Fatalf("%v: the write refuses with %v, the read with %v", hp, err, rerr)
 				}
 			}
@@ -1046,6 +1034,31 @@ func TestTheWriteRuleOfAHost(t *testing.T) {
 	if written < 3000 || refused < 3000 {
 		t.Errorf("%d written and %d refused: the values ask too little", written, refused)
 	}
+}
+
+// refusedAlike reports whether a write's refusal of a value is the read's of its text: the same,
+// or of a value's syntax, which has no position, the same reason at -1, and of a host and port the
+// same host's reason inside it at -1.
+func refusedAlike(write, read error) bool {
+	if fmt.Sprint(write) == fmt.Sprint(read) {
+		return true
+	}
+	switch w := write.(type) {
+	case *internet.HostSyntaxError:
+		r, ok := read.(*internet.HostSyntaxError)
+		return ok && w.Index == -1 && r.Index >= 0 && w.Reason == r.Reason
+	case *internet.HostPortSyntaxError:
+		r, ok := read.(*internet.HostPortSyntaxError)
+		if !ok || w.Index != -1 || r.Index < 0 || w.Reason != r.Reason {
+			return false
+		}
+		wc, rc := errors.Unwrap(w), errors.Unwrap(r)
+		if wc == nil || rc == nil {
+			return wc == nil && rc == nil
+		}
+		return refusedAlike(wc, rc)
+	}
+	return false
 }
 
 type iriRead struct{ *calls }
@@ -1118,11 +1131,10 @@ type referencesRecorded struct {
 func recordedReferences(t *testing.T) referencesRecorded {
 	t.Helper()
 	c := &calls{}
-	no := false
 	return referencesRecorded{c: c,
 		uri: must(internet.NewIRIFormat(internet.IRIOptions{Grammar: internet.GrammarURI, MaxLength: new(int64(12)),
-			Schemes: []string{"http", "FTP"}, AllowFragment: &no, ReadRefusal: iriRead{c}, WriteRefusal: iriWrite{c}})),
-		iri: must(internet.NewIRIFormat(internet.IRIOptions{MinLength: new(int64(4)), AllowRelative: &no,
+			Schemes: []string{"http", "FTP"}, RefuseFragment: true, ReadRefusal: iriRead{c}, WriteRefusal: iriWrite{c}})),
+		iri: must(internet.NewIRIFormat(internet.IRIOptions{MinLength: new(int64(4)), RefuseRelative: true,
 			ReadRefusal: iriRead{c}, WriteRefusal: iriWrite{c}})),
 		tpl: must(internet.NewURITemplateFormat(internet.URITemplateOptions{MinLength: new(int64(2)),
 			MaxLength: new(int64(8)), MaxLevel: new(2), ReadRefusal: tplRead{c}, WriteRefusal: tplWrite{c}})),
@@ -1151,7 +1163,9 @@ func TestACallersRefusalOfAReferenceIsHandedWhatItSays(t *testing.T) {
 			`read Constraint "\u00e9https://a" 2 11 SCHEMES 7`},
 		{"URI ParseRange, no scheme", func() error { return err2(r.uri.ParseRange("x//a/b", 1, 6)) },
 			`read Constraint "x//a/b" 1 6 SCHEMES -1`},
-		{"URI fragment", func() error { return err2(r.uri.Parse("FTP://a#b")) }, `read Constraint "FTP://a#b" 0 9 ALLOW_FRAGMENT 3`},
+		{"URI fragment", func() error { return err2(r.uri.Parse("FTP://a#b")) }, `read Syntax "FTP://a#b" 0 9 FRAGMENT 7`},
+		{"URI fragment before a scheme refused", func() error { return err2(r.uri.ParseRange("x#f", 1, 3)) },
+			`read Syntax "x#f" 1 3 FRAGMENT 1`},
 		{"URI value", func() error {
 			return err2(internet.ParseIRIValueRange(r.uri, "xa:%zz", 1, 6, func(string, int, int, int, int, string, int, int, int,
 				int) int {
@@ -1160,10 +1174,10 @@ func TestACallersRefusalOfAReferenceIsHandedWhatItSays(t *testing.T) {
 		}, `read Syntax "xa:%zz" 1 6 PERCENT_ENCODING 3`},
 		{"IRI MinLength", func() error { return err2(r.iri.ParseBytes([]byte("\U0001F600a:"), 0, 6)) },
 			`read Length "\U0001f600a:" 0 6 MIN_LENGTH 3 4`},
-		{"IRI relative", func() error { return err2(r.iri.ParseRange("xx/abcd", 2, 7)) }, `read Constraint "xx/abcd" 2 7 ALLOW_RELATIVE -1`},
+		{"IRI relative", func() error { return err2(r.iri.ParseRange("xx/abcd", 2, 7)) }, `read Syntax "xx/abcd" 2 7 MISSING_SCHEME 2`},
 		{"IRI Append", func() error { return err2(r.iri.Append(nil, rel)) }, `write Length MIN_LENGTH 2 4`},
 		{"URI Append, length", func() error { return err2(r.uri.Append(nil, long)) }, `write Length MAX_LENGTH 13 12`},
-		{"URI Append, fragment", func() error { return err2(r.uri.Append(nil, frag)) }, `write Constraint "ftp://a#b" ALLOW_FRAGMENT 3`},
+		{"URI Append, fragment", func() error { return err2(r.uri.Append(nil, frag)) }, `write Syntax "ftp://a#b" FRAGMENT 7`},
 		{"URI AppendString", func() error { return err2(r.uri.AppendString(nil, "a b")) }, `write Syntax "a b" CHARACTER 1`},
 		{"template Parse", func() error { return err2(r.tpl.Parse("{a")) }, `read Syntax "{a" 0 2 UNCLOSED_EXPRESSION 0`},
 		{"template ParseRange, level", func() error { return err2(r.tpl.ParseRange("x{a,b}", 1, 6)) },
@@ -1234,12 +1248,11 @@ func TestTheQuietReadsOfAReferenceCallNoRefusal(t *testing.T) {
 // count of a length.
 func TestTheWriteRuleOfAReference(t *testing.T) {
 	rnd := rand.New(rand.NewPCG(3986, 6570))
-	no := false
 	uri := internet.GrammarURI
 	iris := []*internet.IRIFormat{internet.StandardIRI, internet.StandardURI,
 		must(internet.NewIRIFormat(internet.IRIOptions{Grammar: uri, MinLength: new(int64(6)), MaxLength: new(int64(20)),
 			Schemes: []string{"http"}})),
-		must(internet.NewIRIFormat(internet.IRIOptions{AllowRelative: &no, AllowFragment: &no, MaxLength: new(int64(14))}))}
+		must(internet.NewIRIFormat(internet.IRIOptions{RefuseRelative: true, RefuseFragment: true, MaxLength: new(int64(14))}))}
 	tpls := []*internet.URITemplateFormat{internet.StandardURITemplate,
 		must(internet.NewURITemplateFormat(internet.URITemplateOptions{MaxLevel: new(2), MinLength: new(int64(3)),
 			MaxLength: new(int64(12))}))}

@@ -239,14 +239,14 @@ func TestEveryRefusalHoldsNothingOfTheText(t *testing.T) {
 		}
 		errs = append(errs, err)
 	}
-	three, no := int64(3), false
+	three := int64(3)
 	uri := internet.GrammarURI
 	long := strings.Repeat(marker, 9000)
 	iri, _ := internet.NewIRIFormat(internet.IRIOptions{MaxLength: &three})
 	min, _ := internet.NewIRIFormat(internet.IRIOptions{MinLength: new(int64(500))})
 	schemes, _ := internet.NewIRIFormat(internet.IRIOptions{Grammar: uri, Schemes: []string{"ftp"}})
-	noRel, _ := internet.NewIRIFormat(internet.IRIOptions{Grammar: uri, AllowRelative: &no})
-	noFrag, _ := internet.NewIRIFormat(internet.IRIOptions{Grammar: uri, AllowFragment: &no})
+	noRel, _ := internet.NewIRIFormat(internet.IRIOptions{Grammar: uri, RefuseRelative: true})
+	noFrag, _ := internet.NewIRIFormat(internet.IRIOptions{Grammar: uri, RefuseFragment: true})
 	tpl, _ := internet.NewURITemplateFormat(internet.URITemplateOptions{MaxLength: &three})
 	tplMin, _ := internet.NewURITemplateFormat(internet.URITemplateOptions{MinLength: new(int64(500))})
 	tplLevel, _ := internet.NewURITemplateFormat(internet.URITemplateOptions{MaxLevel: new(1)})
@@ -254,8 +254,8 @@ func TestEveryRefusalHoldsNothingOfTheText(t *testing.T) {
 		MaxLength: new(int64(10))})
 	boxMin, _ := internet.NewMailboxFormat(internet.MailboxOptions{AllowDotAtomDomain: true, MinLength: new(int64(500))})
 	boxIntl, _ := internet.NewMailboxFormat(internet.MailboxOptions{AllowInternationalized: true})
-	noIDN, _ := internet.NewHostNameFormat(internet.HostNameOptions{AllowIDN: &no})
-	portNoIDN, _ := internet.NewHostPortFormat(internet.HostPortOptions{AllowIDN: &no})
+	noIDN, _ := internet.NewHostNameFormat(internet.HostNameOptions{RefuseIDN: true})
+	portNoIDN, _ := internet.NewHostPortFormat(internet.HostPortOptions{RefuseIDN: true})
 	var e error
 	_, e = iri.Parse("http://h/" + marker)
 	add(e)

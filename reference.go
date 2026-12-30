@@ -120,7 +120,11 @@ func isIPFuture[T text](s T) bool {
 	return true
 }
 
-func scanReference[T text](s T, iri bool) (refParts, refusal) {
+// scanReference reads a reference: under the URI grammar a character beyond ASCII first, then the
+// delimiters, then under refuseRelative a reference with no scheme, then each component from the
+// left, and under refuseFragment a fragment in the fragment's place, after the query and before its
+// characters.
+func scanReference[T text](s T, iri, refuseRelative, refuseFragment bool) (refParts, refusal) {
 	p := refParts{authStart: -1, schemeEnd: -1, userinfoEnd: -1, hostStart: -1, hostEnd: -1, portStart: -1, queryStart: -1, fragStart: -1}
 	if !iri {
 		for i := 0; i < len(s); i++ {
@@ -146,6 +150,10 @@ func scanReference[T text](s T, iri bool) (refParts, refusal) {
 		if k < end && s[k] == ':' {
 			p.schemeEnd, pos = k, k+1
 		}
+	}
+	// The fault is an absence, and the family puts a refusal of no exact place at the start.
+	if refuseRelative && p.schemeEnd < 0 {
+		return p, refusal{ReasonMissingScheme, 0}
 	}
 	if hasPrefix(s[pos:end], "//") {
 		p.hasAuthority = true
@@ -186,6 +194,9 @@ func scanReference[T text](s T, iri bool) (refParts, refusal) {
 		}
 	}
 	if p.fragStart >= 0 {
+		if refuseFragment {
+			return p, refusal{ReasonFragment, p.fragStart}
+		}
 		if r := span(s, p.fragStart+1, len(s), queryChar, iri, false); r.reason != "" {
 			return p, r
 		}
@@ -381,10 +392,14 @@ type IRIOptions struct {
 	// Schemes admits a reference whose scheme is one of these, compared with ASCII letters folded.
 	// A relative reference has none.
 	Schemes []string
-	// AllowRelative, where false, refuses a reference with no scheme. True where unset.
-	AllowRelative *bool
-	// AllowFragment, where false, refuses a reference with a fragment. True where unset.
-	AllowFragment *bool
+	// RefuseRelative, where true, refuses a reference with no scheme: as syntax,
+	// [ReasonMissingScheme] at 0, once the delimiters are found and before every component, and
+	// under GrammarURI after [ReasonNonASCII].
+	RefuseRelative bool
+	// RefuseFragment, where true, refuses a reference with a fragment, an empty one among them: as
+	// syntax, [ReasonFragment] at the first "#", after every fault before it and before every other
+	// after it, and under GrammarURI after [ReasonNonASCII] wherever that stands.
+	RefuseFragment bool
 	// ReadRefusal makes the error of a refused read, and is the library's own where nil.
 	ReadRefusal IRIReadRefusal
 	// WriteRefusal makes the error of a refused write, and is the library's own where nil.
@@ -400,14 +415,14 @@ type IRIOptions struct {
 // a registered name is judged as its reg-name and not as a host name: "http://a_b.example/" is
 // read, though [StandardHostName] refuses "a_b.example".
 type IRIFormat struct {
-	_                      [0]func()
-	made                   bool
-	uri                    bool
-	min, max               int64
-	schemes                []string
-	noRelative, noFragment bool
-	read                   IRIReadRefusal
-	write                  IRIWriteRefusal
+	_                              [0]func()
+	made                           bool
+	uri                            bool
+	min, max                       int64
+	schemes                        []string
+	refuseRelative, refuseFragment bool
+	read                           IRIReadRefusal
+	write                          IRIWriteRefusal
 }
 
 // StandardIRI is the format of no option: an IRI reference of up to 8,192 code points, and the
@@ -428,8 +443,8 @@ func NewIRIFormat(o IRIOptions) (*IRIFormat, error) {
 		return nil, &OptionError{"Grammar"}
 	}
 	f := &IRIFormat{made: true, uri: o.Grammar == GrammarURI, max: DefaultReferenceMaxLength,
-		noRelative: o.AllowRelative != nil && !*o.AllowRelative,
-		noFragment: o.AllowFragment != nil && !*o.AllowFragment, read: o.ReadRefusal, write: o.WriteRefusal}
+		refuseRelative: o.RefuseRelative, refuseFragment: o.RefuseFragment, read: o.ReadRefusal,
+		write: o.WriteRefusal}
 	if o.MinLength != nil {
 		if *o.MinLength < 0 {
 			return nil, &OptionError{"MinLength"}
@@ -483,11 +498,11 @@ func (f *IRIFormat) Schemes() ([]string, bool) {
 	return slices.Clone(f.schemes), f.schemes != nil
 }
 
-// AllowRelative reports whether the format reads a reference with no scheme: true until given.
-func (f *IRIFormat) AllowRelative() bool { f.check(); return !f.noRelative }
+// RefuseRelative reports whether the format refuses a reference with no scheme: false until given.
+func (f *IRIFormat) RefuseRelative() bool { f.check(); return f.refuseRelative }
 
-// AllowFragment reports whether the format reads a reference with a fragment: true until given.
-func (f *IRIFormat) AllowFragment() bool { f.check(); return !f.noFragment }
+// RefuseFragment reports whether the format refuses a reference with a fragment: false until given.
+func (f *IRIFormat) RefuseFragment() bool { f.check(); return f.refuseFragment }
 
 // An IRIReadRefusal makes the error that a refused read of an [IRIFormat] returns, and the read
 // returns it as it is. A method is called only where a read refuses: never by a TryParse or a
@@ -503,8 +518,7 @@ type IRIReadRefusal interface {
 	// the range is counted whole only once it is refused.
 	Length(text string, from, to int, f *IRIFormat, constraint Constraint, count, bound int64) error
 	// Constraint is the error for text[from:to], a reference whose scheme ends at schemeEnd, a byte
-	// index into text of its ":", or -1 where it has none, which breaks constraint, the first of
-	// AllowRelative, Schemes and AllowFragment that it breaks.
+	// index into text of its ":", or -1 where it has none, which Schemes refuses.
 	Constraint(text string, from, to int, f *IRIFormat, constraint Constraint, schemeEnd int) error
 }
 
@@ -524,8 +538,8 @@ type IRIWriteRefusal interface {
 	Constraint(text string, f *IRIFormat, constraint Constraint, schemeEnd int) error
 }
 
-// judgeIRI judges the length first, then the grammar, then the options in the order AllowRelative,
-// Schemes, AllowFragment.
+// judgeIRI judges the length first, then the grammar under RefuseRelative and RefuseFragment, then
+// Schemes.
 func judgeIRI[T text](f *IRIFormat, part T, _ bool) (refParts, judged) {
 	f.check()
 	if shorterThan(part, f.min) {
@@ -534,7 +548,7 @@ func judgeIRI[T text](f *IRIFormat, part T, _ bool) (refParts, judged) {
 	if longerThan(part, f.max) {
 		return refParts{}, judged{kind: kindLength, constraint: ConstraintMaxLength}
 	}
-	p, r := scanReference(part, !f.uri)
+	p, r := scanReference(part, !f.uri, f.refuseRelative, f.refuseFragment)
 	if r.reason != "" {
 		return refParts{}, syntaxOf(r)
 	}
@@ -545,14 +559,8 @@ func judgeIRI[T text](f *IRIFormat, part T, _ bool) (refParts, judged) {
 }
 
 func iriViolation[T text](f *IRIFormat, part T, p refParts) Constraint {
-	if f.noRelative && p.schemeEnd < 0 {
-		return ConstraintAllowRelative
-	}
 	if f.schemes != nil && (p.schemeEnd < 0 || !admitsScheme(f, part[:p.schemeEnd])) {
 		return ConstraintSchemes
-	}
-	if f.noFragment && p.fragStart >= 0 {
-		return ConstraintAllowFragment
 	}
 	return ""
 }

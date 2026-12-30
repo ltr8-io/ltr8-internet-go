@@ -263,7 +263,7 @@ func FuzzRead(f *testing.F) {
 			o.Schemes = []string{"http", "S"}
 		}
 		if set&4 != 0 {
-			o.AllowRelative = new(false)
+			o.RefuseRelative = true
 		}
 		if set&8 != 0 {
 			o.Grammar = internet.GrammarURI

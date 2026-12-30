@@ -17,7 +17,7 @@ var (
 		"a..b:80", "", "example.com:\xff"}
 	mailboxTexts  = []string{"no at", "", "\u00e9@example.com", "a@b_c", "a\xff@example.com"}
 	lengthsTexts  = []string{"a@b", strings.Repeat("a", 20) + "@example.com", "no at"}
-	hostPortWidth = internet.HostPortOptions{AllowIDN: new(false), AllowNoPort: new(false), MinPort: new(10),
+	hostPortWidth = internet.HostPortOptions{RefuseIDN: true, RefuseNoPort: true, MinPort: new(10),
 		MaxPort: new(1000)}
 	lengthsWidth = internet.MailboxOptions{AllowDotAtomDomain: true, MinLength: new(int64(5)),
 		MaxLength: new(int64(20))}
@@ -28,7 +28,7 @@ func TestAWriteOfAHostNeverAsksTheReadRefusal(t *testing.T) {
 	idn := read(internet.StandardHostName.Parse("b\u00fccher.example"))
 
 	c := &calls{}
-	name := must(internet.NewHostNameFormat(internet.HostNameOptions{AllowIDN: new(false), ReadRefusal: nameRead{c}}))
+	name := must(internet.NewHostNameFormat(internet.HostNameOptions{RefuseIDN: true, ReadRefusal: nameRead{c}}))
 	asked += askWrites(t, name, []aWrite{
 		{"Append of an IDN", func(d []byte) ([]byte, error) { return name.Append(d, idn) }, name.Writable(idn)},
 		{"Append of the zero HostName", func(d []byte) ([]byte, error) { return name.Append(d, internet.HostName{}) },
@@ -103,7 +103,7 @@ func TestAReadOfAHostNeverAsksTheWriteRefusal(t *testing.T) {
 	nameFn := func(string, bool) int { return 0 }
 
 	c := &calls{}
-	name := must(internet.NewHostNameFormat(internet.HostNameOptions{AllowIDN: new(false), WriteRefusal: nameWrite{c}}))
+	name := must(internet.NewHostNameFormat(internet.HostNameOptions{RefuseIDN: true, WriteRefusal: nameWrite{c}}))
 	asked += askReads(t, name, hostNameTexts...)
 	for _, text := range hostNameTexts {
 		_, e1 := internet.ParseHostNameValue(name, text, nameFn)

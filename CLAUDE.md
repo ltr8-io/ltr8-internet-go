@@ -124,10 +124,10 @@ ready, and with a patch when it is ready itself.
 
 Each is easy to break silently; the test that holds it is named.
 
-- **Every case of the hub's suite runs and passes**, but the 121 of a lone surrogate
+- **Every case of the hub's suite runs and passes**, but the 123 of a lone surrogate
   (`TestTheSuitePasses`). The port declares that it lacks `lone_surrogates`, `NOT_UNICODE` and
   `CODE_POINT`: its text is bytes, and the 5 of the second and the 4 of the third fall within the
-  121, which are counted once. It has `octets`, and runs those 1,541. The suite is asked by the
+  123, which are counted once. It has `octets`, and runs those 1,543. The suite is asked by the
   reader of case format version 3 in `hubsuite/`, of package `hubsuite_test`, of tests alone, whose
   shared files are copied byte for byte from ltr8-io/ltr8-datetime-go at `440755d`. Its
   `adapter_test.go` is the one file of it that names this library: it states the library as the
@@ -221,6 +221,13 @@ Each is easy to break silently; the test that holds it is named.
   (`TestNoRefusalShowsTheText`, `TestMessages`, `TestEveryKindOfMessageIsHeldWhole`). A host and
   port unwraps to the host's refusal, and `HOST_TOO_LONG` to `NAME_TOO_LONG` (`TestHostPortUnwraps`,
   `TestHostTooLongUnwrapsToNameTooLong`).
+- **The four options that narrow a read refuse as syntax**, each at its edges and in its place in
+  the format's order: `RefuseIDN` after a label's size and before IDNA's rules, `RefuseNoPort` after
+  the host, `RefuseRelative` before every component and `RefuseFragment` at the first `#`, and
+  `HOST` under `RefuseIDN` unwraps to the host's `INTERNATIONALIZED_LABEL`
+  (`TestRefuseIDNAtItsEdges`, `TestRefuseNoPortAtItsEdges`,
+  `TestRefuseRelativeAndRefuseFragmentAtTheirEdges`). A write of a value under them refuses as the
+  read of its text, at the index -1 (`TestTheWritesOfTheRefusingOptions`).
 - **The kinds of the surface are types of their own**, and the errors are pointers that wrap
   nothing but a host and port's (`TestTheKindsOfTheSurface`). The options a format answers are
   copies, in order (`TestOptionsAreCopies`, `TestOptionsAreInOrderByAddressThenLength`).

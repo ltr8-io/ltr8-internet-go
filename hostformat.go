@@ -4,13 +4,16 @@ import (
 	"strings"
 )
 
-// HostNameOptions are the options of a [HostNameFormat]. A nil pointer is unset. A refusal is nil
-// only where the field is: a nil pointer of the caller's type in it is the caller's refusal, and is
-// called, as Go calls a method of a nil pointer. A write never asks the ReadRefusal, nor a read the
-// WriteRefusal.
+// HostNameOptions are the options of a [HostNameFormat]. The zero HostNameOptions are the
+// standard's reading, which is [StandardHostName]. A refusal is nil only where the field is: a nil
+// pointer of the caller's type in it is the caller's refusal, and is called, as Go calls a method
+// of a nil pointer. A write never asks the ReadRefusal, nor a read the WriteRefusal.
 type HostNameOptions struct {
-	// AllowIDN, where false, refuses a name with an A-label or a U-label. It is true where unset.
-	AllowIDN *bool
+	// RefuseIDN, where true, refuses a name with an internationalized label: one that begins
+	// "xn--", in any case, or holds a character beyond ASCII, an octet of no UTF-8 among them. It
+	// is refused as syntax, [ReasonInternationalizedLabel] at the label's start, after the label's
+	// size and before IDNA's rules.
+	RefuseIDN bool
 	// ReadRefusal makes the error of a refused read, and is the library's own where nil.
 	ReadRefusal HostNameReadRefusal
 	// WriteRefusal makes the error of a refused write, and is the library's own where nil.
@@ -20,11 +23,11 @@ type HostNameOptions struct {
 // A HostNameFormat reads and writes host names under its options. It is made by
 // [NewHostNameFormat] and never changes. Its zero value reads nothing, and panics where it is used.
 type HostNameFormat struct {
-	_     [0]func()
-	made  bool
-	noIDN bool
-	read  HostNameReadRefusal
-	write HostNameWriteRefusal
+	_         [0]func()
+	made      bool
+	refuseIDN bool
+	read      HostNameReadRefusal
+	write     HostNameWriteRefusal
 }
 
 // StandardHostName is the format of no option.
@@ -33,14 +36,15 @@ var StandardHostName = must(NewHostNameFormat(HostNameOptions{}))
 // NewHostNameFormat makes the format of the options. No option of a host name is refused, and the
 // error is nil.
 func NewHostNameFormat(o HostNameOptions) (*HostNameFormat, error) {
-	return &HostNameFormat{made: true, noIDN: o.AllowIDN != nil && !*o.AllowIDN, read: o.ReadRefusal,
-		write: o.WriteRefusal}, nil
+	return &HostNameFormat{made: true, refuseIDN: o.RefuseIDN, read: o.ReadRefusal, write: o.WriteRefusal},
+		nil
 }
 
 func (f *HostNameFormat) check() { madeCheck(f.made, "NewHostNameFormat") }
 
-// AllowIDN reports whether the format reads a name with an A-label or a U-label.
-func (f *HostNameFormat) AllowIDN() bool { f.check(); return !f.noIDN }
+// RefuseIDN reports whether the format refuses a name with an internationalized label: false until
+// given.
+func (f *HostNameFormat) RefuseIDN() bool { f.check(); return f.refuseIDN }
 
 // A HostNameReadRefusal makes the error that a refused read of a [HostNameFormat] returns, and the
 // read returns it as it is. A method is called only where a read refuses: never by a TryParse or a
@@ -48,11 +52,9 @@ func (f *HostNameFormat) AllowIDN() bool { f.check(); return !f.noIDN }
 // hands a new string of the array's octets up to the range's end, made for the call alone. Then the
 // format that refused, and why. An error answered must not be nil: a nil one panics.
 type HostNameReadRefusal interface {
-	// Syntax is the error for text[from:to], which is no host name: why, and where, as a byte
-	// index into text, counted from its start and not from from, or -1.
+	// Syntax is the error for text[from:to], which is no host name under the format's options:
+	// why, and where, as a byte index into text, counted from its start and not from from, or -1.
 	Syntax(text string, from, to int, f *HostNameFormat, reason Reason, index int) error
-	// Constraint is the error for text[from:to], a host name that AllowIDN refuses.
-	Constraint(text string, from, to int, f *HostNameFormat, constraint Constraint) error
 }
 
 // A HostNameWriteRefusal makes the error that a refused write of a [HostNameFormat] returns, and
@@ -62,10 +64,10 @@ type HostNameReadRefusal interface {
 // panics.
 type HostNameWriteRefusal interface {
 	// Syntax is the error for text, which the format's read refuses for the reason at the byte
-	// index into text: the caller's own string, or the empty text of the zero HostName.
+	// index into text: the caller's own string, or the empty text of the zero HostName; or, of a
+	// name with an internationalized label that RefuseIDN refuses, the name's Unicode form, for
+	// [ReasonInternationalizedLabel] at -1, since a value has no position.
 	Syntax(text string, f *HostNameFormat, reason Reason, index int) error
-	// Constraint is the error for a name that AllowIDN refuses.
-	Constraint(text string, f *HostNameFormat, constraint Constraint) error
 }
 
 // nameRead is what a read of a host name found: the name, where it was built, and whether a label
@@ -77,12 +79,9 @@ type nameRead struct {
 
 func judgeHostName[T text](f *HostNameFormat, part T, build bool) (nameRead, judged) {
 	f.check()
-	a, u, idn, r := scanName(part, build)
+	a, u, idn, r := scanName(part, build, f.refuseIDN)
 	if r.reason != "" {
 		return nameRead{}, syntaxOf(r)
-	}
-	if f.noIDN && idn {
-		return nameRead{}, constraintOf(ConstraintAllowIDN)
 	}
 	if !build {
 		return nameRead{idn: idn}, judged{}
@@ -92,18 +91,10 @@ func judgeHostName[T text](f *HostNameFormat, part T, build bool) (nameRead, jud
 
 func refuseHostNameRead[T text](f *HostNameFormat, text T, from, to int, j judged) error {
 	if f.read == nil {
-		if j.kind == kindConstraint {
-			return &HostNameConstraintError{j.constraint}
-		}
 		return &HostSyntaxError{j.reason, j.at(from)}
 	}
-	whole := handed(text, to)
-	if j.kind == kindConstraint {
-		return answered(f.read.Constraint(whole, from, to, f, j.constraint), "HostNameReadRefusal",
-			"Constraint")
-	}
-	return answered(f.read.Syntax(whole, from, to, f, j.reason, j.at(from)), "HostNameReadRefusal",
-		"Syntax")
+	return answered(f.read.Syntax(handed(text, to), from, to, f, j.reason, j.at(from)),
+		"HostNameReadRefusal", "Syntax")
 }
 
 // hasIDN reports whether a label of the name's A-label form is an A-label. It allocates nothing.
@@ -112,24 +103,26 @@ func (n HostName) hasIDN() bool {
 }
 
 // judgeName judges a name to write: the zero HostName as the read judges the empty text, and a
-// name by the options.
+// name as the read judges its Unicode form, which RefuseIDN alone can refuse. A value has no
+// position, so that refusal names none.
 func (f *HostNameFormat) judgeName(n HostName) judged {
 	f.check()
 	if n.IsZero() {
 		_, j := judgeHostName(f, "", false)
 		return j
 	}
-	if f.noIDN && n.hasIDN() {
-		return constraintOf(ConstraintAllowIDN)
+	if f.refuseIDN && n.hasIDN() {
+		return syntaxOf(refusal{ReasonInternationalizedLabel, -1})
 	}
 	return judged{}
 }
 
 // Append appends the name's Unicode form, which the format's read reads back to an equal name, and
-// answers the destination. It refuses a name that AllowIDN refuses, and the zero HostName as the
-// read refuses the empty text, ReasonEmpty at 0. The refusal is the format's
-// HostNameWriteRefusal's, by default a [*HostSyntaxError] or a [*HostNameConstraintError], and
-// beside it the destination is as it was given.
+// answers the destination. It refuses a name with an internationalized label where RefuseIDN, for
+// [ReasonInternationalizedLabel] at -1, whatever spelling it was read from, and the zero HostName
+// as the read refuses the empty text, ReasonEmpty at 0. The refusal is the format's
+// HostNameWriteRefusal's, by default a [*HostSyntaxError], and beside it the destination is as it
+// was given.
 func (f *HostNameFormat) Append(dst []byte, n HostName) ([]byte, error) {
 	if j := f.judgeName(n); !j.ok() {
 		return dst, f.refuseWrite(n.unicode, j)
@@ -156,13 +149,7 @@ func (f *HostNameFormat) WritableString(text string) bool { return f.Valid(text)
 
 func (f *HostNameFormat) refuseWrite(text string, j judged) error {
 	if f.write == nil {
-		if j.kind == kindConstraint {
-			return &HostNameConstraintError{j.constraint}
-		}
 		return &HostSyntaxError{j.reason, j.index}
-	}
-	if j.kind == kindConstraint {
-		return answered(f.write.Constraint(text, f, j.constraint), "HostNameWriteRefusal", "Constraint")
 	}
 	return answered(f.write.Syntax(text, f, j.reason, j.index), "HostNameWriteRefusal", "Syntax")
 }
@@ -224,7 +211,7 @@ type hostRead struct {
 
 func judgeHost[T text](f *HostFormat, part T, build bool) (hostRead, judged) {
 	f.check()
-	h, idn, r := scanHost(part, build)
+	h, idn, r := scanHost(part, build, false)
 	if r.reason != "" {
 		return hostRead{}, syntaxOf(r)
 	}

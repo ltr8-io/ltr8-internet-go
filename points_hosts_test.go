@@ -107,8 +107,7 @@ func TestNothingOfTheCallersIsKeptByAHost(t *testing.T) {
 // and answer true exactly where the read or the write succeeds, over generated texts.
 func TestTheChecksOfAHostDoNoRefusalsWork(t *testing.T) {
 	name := read(internet.StandardHostName.Parse("www.example.com"))
-	no := false
-	ascii := must(internet.NewHostNameFormat(internet.HostNameOptions{AllowIDN: &no}))
+	ascii := must(internet.NewHostNameFormat(internet.HostNameOptions{RefuseIDN: true}))
 	idn := read(internet.StandardHostName.Parse("b\u00fccher.example"))
 	twoAts := []byte("a@@b")
 	for check, f := range map[string]func() bool{
@@ -193,8 +192,7 @@ func TestTheChecksOfAHostDoNoRefusalsWork(t *testing.T) {
 
 // One format of each kind is shared by goroutines that read and write through it at once.
 func TestSharedFormatsOfHosts(t *testing.T) {
-	no := false
-	port := must(internet.NewHostPortFormat(internet.HostPortOptions{AllowNoPort: &no, MinPort: new(1)}))
+	port := must(internet.NewHostPortFormat(internet.HostPortOptions{RefuseNoPort: true, MinPort: new(1)}))
 	box := must(internet.NewMailboxFormat(internet.MailboxOptions{AllowInternationalized: true, AllowDotAtomDomain: true, MaxLength: new(int64(40))}))
 	var wg sync.WaitGroup
 	failures := make(chan string, 64)

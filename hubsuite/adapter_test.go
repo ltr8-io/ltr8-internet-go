@@ -17,7 +17,7 @@ import (
 )
 
 // The commit of the hub the figures are of, which scripts/fetch-references.sh fetches.
-const hubPin = "407e72020971da346507568b4f34376557ec0f4c"
+const hubPin = "fca64b706fdaf8c5b3fdce305d3dceefcd1a6006"
 
 // ── the shapes ──────────────────────────────────────────────────────────────────────────────
 
@@ -164,11 +164,15 @@ var (
 	addressReasons = []string{"UNEXPECTED_CHARACTER", "UNEXPECTED_END", "LEADING_ZERO", "OCTET_ABOVE_255",
 		"OCTET_COUNT", "GROUP_TOO_LONG", "GROUP_COUNT", "SECOND_COMPRESSION"}
 	networkReasons  = []string{"SLASH", "PREFIX_LENGTH", "PREFIX_ABOVE_WIDTH", "ADDRESS"}
-	hostNameReasons = []string{"EMPTY", "PERCENT_ENCODED", "TRAILING_DOT", "EMPTY_LABEL", "NOT_AN_A_LABEL",
-		"LABEL_CHARACTER", "LABEL_HYPHEN", "RESERVED_HYPHENS", "NOT_NFC", "LEADING_COMBINING_MARK",
+	hostNameReasons = []string{"EMPTY", "PERCENT_ENCODED", "TRAILING_DOT", "EMPTY_LABEL", "INTERNATIONALIZED_LABEL",
+		"NOT_AN_A_LABEL", "LABEL_CHARACTER", "LABEL_HYPHEN", "RESERVED_HYPHENS", "NOT_NFC", "LEADING_COMBINING_MARK",
 		"CHARACTER_NOT_PERMITTED", "LABEL_TOO_LONG", "LAST_LABEL_DIGIT", "BIDI_RULE", "NAME_TOO_LONG"}
+	// A host reads a name as the standard format does, which refuses no internationalized label.
+	hostAsNameReasons = slices.DeleteFunc(slices.Clone(hostNameReasons), func(r string) bool {
+		return r == "INTERNATIONALIZED_LABEL"
+	})
 	referenceReasons = []string{"CHARACTER", "PERCENT_ENCODING", "UNCLOSED_IP_LITERAL", "AFTER_IP_LITERAL",
-		"IPV6_ADDRESS", "IP_FUTURE", "PORT", "COLON_IN_FIRST_SEGMENT"}
+		"IPV6_ADDRESS", "IP_FUTURE", "PORT", "COLON_IN_FIRST_SEGMENT", "MISSING_SCHEME", "FRAGMENT"}
 	lengths        = []string{"min_length", "max_length"}
 	networkOptions = []string{"min_prefix", "max_prefix", "within", "excluding"}
 )
@@ -194,28 +198,28 @@ var listings = map[string]Listing{
 		Value: netOctets(6), Writes: true, WritesValue: true},
 	"eui64": {Options: map[string]Shape{}, Reasons: netReasons([]string{"DIGIT", "SEPARATOR", "LENGTH"}),
 		Value: netOctets(8), Writes: true, WritesValue: true},
-	"host-name": {Options: netShapes(netIsBool, "allow_idn"), Reasons: netReasons(hostNameReasons, "NAME_TOO_LONG"),
-		Constraints: []string{"allow_idn"}, Value: nameShape, Writes: true, WritesValue: true},
+	"host-name": {Options: netShapes(netIsBool, "refuse_idn"), Reasons: netReasons(hostNameReasons, "NAME_TOO_LONG"),
+		Value: nameShape, Writes: true, WritesValue: true},
 	"host": {Options: map[string]Shape{},
-		Reasons: netReasons(slices.Concat(hostNameReasons, []string{"ZONE_IDENTIFIER", "NOT_IPV6", "NOT_IPV4"}), "NAME_TOO_LONG"),
+		Reasons: netReasons(slices.Concat(hostAsNameReasons, []string{"ZONE_IDENTIFIER", "NOT_IPV6", "NOT_IPV4"}), "NAME_TOO_LONG"),
 		Value:   hostShape, Writes: true},
-	"host-port": {Options: netJoined(netShapes(netIsBool, "allow_idn", "allow_no_port"), netShapes(netIsInt, "min_port", "max_port")),
+	"host-port": {Options: netJoined(netShapes(netIsBool, "refuse_idn", "refuse_no_port"), netShapes(netIsInt, "min_port", "max_port")),
 		Reasons: netReasons([]string{"UNCLOSED_IP_LITERAL", "AFTER_IP_LITERAL", "UNBRACKETED_IPV6", "HOST", "HOST_TOO_LONG",
-			"PORT", "PORT_RANGE"}, "HOST_TOO_LONG"),
-		Constraints: []string{"allow_idn", "allow_no_port", "min_port", "max_port"},
+			"MISSING_PORT", "PORT", "PORT_RANGE"}, "HOST_TOO_LONG"),
+		Constraints: []string{"min_port", "max_port"},
 		Value:       netObject(map[string]Shape{"host": hostShape, "port": netIsInt}, "port"), Writes: true, WritesValue: true},
 	"mailbox": {Options: netJoined(netShapes(netIsInt, lengths...), netShapes(netIsBool, "allow_dot_atom_domain", "allow_internationalized")),
 		Reasons: netReasons([]string{"MISSING_AT", "SECOND_AT", "EMPTY_LOCAL_PART", "EMPTY_DOMAIN", "EMPTY_ATOM", "CHARACTER",
 			"LOCAL_PART_TOO_LONG", "DOMAIN", "DOMAIN_TOO_LONG"}, "LOCAL_PART_TOO_LONG", "DOMAIN_TOO_LONG"),
 		Constraints: lengths, Defaults: []string{"max_length"}, TextConstraints: lengths,
 		Value: netObject(map[string]Shape{"domain": netIsText, "local_part": netIsText})},
-	"uri-reference": {Options: netJoined(netShapes(netIsInt, lengths...), netShapes(netIsBool, "allow_relative", "allow_fragment"),
+	"uri-reference": {Options: netJoined(netShapes(netIsInt, lengths...), netShapes(netIsBool, "refuse_relative", "refuse_fragment"),
 		netShapes(netIsTexts, "schemes")), Reasons: netReasons(append(slices.Clone(referenceReasons), "NON_ASCII")),
-		Constraints: slices.Concat(lengths, []string{"allow_relative", "schemes", "allow_fragment"}),
+		Constraints: slices.Concat(lengths, []string{"schemes"}),
 		Defaults:    []string{"max_length"}, TextConstraints: lengths, Value: referenceShape},
-	"iri-reference": {Options: netJoined(netShapes(netIsInt, lengths...), netShapes(netIsBool, "allow_relative", "allow_fragment"),
+	"iri-reference": {Options: netJoined(netShapes(netIsInt, lengths...), netShapes(netIsBool, "refuse_relative", "refuse_fragment"),
 		netShapes(netIsTexts, "schemes")), Reasons: netReasons(append(slices.Clone(referenceReasons), "PRIVATE_USE", "NOT_UCSCHAR")),
-		Constraints: slices.Concat(lengths, []string{"allow_relative", "schemes", "allow_fragment"}),
+		Constraints: slices.Concat(lengths, []string{"schemes"}),
 		Defaults:    []string{"max_length"}, TextConstraints: lengths, Value: referenceShape},
 	"punycode": {Options: map[string]Shape{}, Reasons: netReasons([]string{"TOO_LONG", "NOT_BASIC", "DIGIT", "TRUNCATED",
 		"OVERFLOW", "CODE_POINT"}), Value: netIsText, Writes: true, WritesValue: true,
@@ -960,13 +964,6 @@ func intOption(options map[string]any, name string) *int {
 	return nil
 }
 
-func boolOption(options map[string]any, name string) *bool {
-	if b, ok := options[name].(bool); ok {
-		return &b
-	}
-	return nil
-}
-
 func listOption(options map[string]any, name string) ([]netip.Prefix, error) {
 	if v, ok := options[name]; ok {
 		return networks(v)
@@ -1017,7 +1014,7 @@ func optionsOf(name string) func(map[string]any, *Callers) (any, error) {
 			o.WriteRefusal, _ = write.(internet.EUIWriteRefusal)
 			return o, nil
 		case "host-name":
-			o := internet.HostNameOptions{AllowIDN: boolOption(options, "allow_idn")}
+			o := internet.HostNameOptions{RefuseIDN: options["refuse_idn"] == true}
 			o.ReadRefusal, _ = read.(internet.HostNameReadRefusal)
 			o.WriteRefusal, _ = write.(internet.HostNameWriteRefusal)
 			return o, nil
@@ -1027,7 +1024,7 @@ func optionsOf(name string) func(map[string]any, *Callers) (any, error) {
 			o.WriteRefusal, _ = write.(internet.HostWriteRefusal)
 			return o, nil
 		case "host-port":
-			o := internet.HostPortOptions{AllowIDN: boolOption(options, "allow_idn"), AllowNoPort: boolOption(options, "allow_no_port"),
+			o := internet.HostPortOptions{RefuseIDN: options["refuse_idn"] == true, RefuseNoPort: options["refuse_no_port"] == true,
 				MinPort: intOption(options, "min_port"), MaxPort: intOption(options, "max_port")}
 			o.ReadRefusal, _ = read.(internet.HostPortReadRefusal)
 			o.WriteRefusal, _ = write.(internet.HostPortWriteRefusal)
@@ -1041,8 +1038,8 @@ func optionsOf(name string) func(map[string]any, *Callers) (any, error) {
 			return o, nil
 		case "uri-reference", "iri-reference":
 			o := internet.IRIOptions{Grammar: internet.GrammarIRI, MinLength: int64Option(options, "min_length"),
-				MaxLength: int64Option(options, "max_length"), AllowRelative: boolOption(options, "allow_relative"),
-				AllowFragment: boolOption(options, "allow_fragment")}
+				MaxLength: int64Option(options, "max_length"), RefuseRelative: options["refuse_relative"] == true,
+				RefuseFragment: options["refuse_fragment"] == true}
 			if name == "uri-reference" {
 				o.Grammar = internet.GrammarURI
 			}
@@ -1132,8 +1129,6 @@ func refusal(err error) (PortRefusal, bool) {
 		return constraint(e.Constraint)
 	case *internet.NetworkConstraintError:
 		return constraint(e.Constraint)
-	case *internet.HostNameConstraintError:
-		return constraint(e.Constraint)
 	case *internet.HostPortConstraintError:
 		return constraint(e.Constraint)
 	case *internet.MailboxConstraintError:
@@ -1166,8 +1161,7 @@ func refusalTypesOf(name string) map[Kind]reflect.Type {
 	case "eui48", "eui64":
 		return map[Kind]reflect.Type{KindSyntax: typeOf[*internet.EUISyntaxError](), KindUnwritable: text}
 	case "host-name":
-		return map[Kind]reflect.Type{KindSyntax: typeOf[*internet.HostSyntaxError](),
-			KindConstraint: typeOf[*internet.HostNameConstraintError]()}
+		return map[Kind]reflect.Type{KindSyntax: typeOf[*internet.HostSyntaxError]()}
 	case "host":
 		return map[Kind]reflect.Type{KindSyntax: typeOf[*internet.HostSyntaxError]()}
 	case "host-port":
@@ -1252,9 +1246,9 @@ func callersOf(name string) func(read, write *Caller) (any, any) {
 
 // accessors are the methods of a format that answer an option, which a case asks through the
 // format its options make.
-var accessors = []string{"Within", "Excluding", "MinPrefix", "MaxPrefix", "Width", "AllowIDN", "AllowNoPort",
+var accessors = []string{"Within", "Excluding", "MinPrefix", "MaxPrefix", "Width", "RefuseIDN", "RefuseNoPort",
 	"MinPort", "MaxPort", "AllowDotAtomDomain", "AllowInternationalized", "MinLength", "MaxLength", "Grammar",
-	"Schemes", "AllowRelative", "AllowFragment", "MaxLevel"}
+	"Schemes", "RefuseRelative", "RefuseFragment", "MaxLevel"}
 
 // unasked is the methods of a format no question asks, each with why.
 func unasked(name string) map[string]string {
@@ -1516,53 +1510,53 @@ func portAdapter() *Adapter {
 // The figures at the pin: the cases judged, those each declaration skips, and each entry point's
 // questions over them.
 var internetCounts = Counts{
-	Run:     8981,
-	Skipped: map[string]int{"CODE_POINT": 4, "NOT_UNICODE": 5, "lone_surrogates": 121},
+	Run:     9370,
+	Skipped: map[string]int{"CODE_POINT": 4, "NOT_UNICODE": 5, "lone_surrogates": 123},
 	Asked: map[string]int{
 		"AddrText":                                719,
 		"AddrText again":                          87,
-		"Append(into a full slice)":               4848,
-		"Append(into a full slice) again":         957,
-		"Append(into room)":                       4848,
-		"Append(into room) again":                 957,
+		"Append(into a full slice)":               4962,
+		"Append(into a full slice) again":         813,
+		"Append(into room)":                       4962,
+		"Append(into room) again":                 813,
 		"AppendBits(into a full slice)":           2422,
 		"AppendBits(into a full slice) again":     477,
 		"AppendBits(into room)":                   2422,
 		"AppendBits(into room) again":             477,
-		"AppendIPv4Bits(into a full slice)":       61,
+		"AppendIPv4Bits(into a full slice)":       85,
 		"AppendIPv4Bits(into a full slice) again": 15,
-		"AppendIPv4Bits(into room)":               61,
+		"AppendIPv4Bits(into room)":               85,
 		"AppendIPv4Bits(into room) again":         15,
-		"AppendIPv6Bits(into a full slice)":       160,
-		"AppendIPv6Bits(into a full slice) again": 18,
-		"AppendIPv6Bits(into room)":               160,
-		"AppendIPv6Bits(into room) again":         18,
-		"AppendString(into a full slice)":         21562,
-		"AppendString(into room)":                 21562,
+		"AppendIPv6Bits(into a full slice)":       178,
+		"AppendIPv6Bits(into a full slice) again": 9,
+		"AppendIPv6Bits(into room)":               178,
+		"AppendIPv6Bits(into room) again":         9,
+		"AppendString(into a full slice)":         22724,
+		"AppendString(into room)":                 22724,
 		"AppendUint64(into a full slice)":         160,
 		"AppendUint64(into room)":                 160,
 		"DecodePunycode(a string)":                158,
 		"EncodePunycode":                          141,
 		"ExpandMap":                               661,
-		"Host.Addr":                               5467,
-		"Host.Name":                               25725,
-		"HostName.ASCII":                          52814,
-		"HostName.Unicode":                        52814,
-		"HostPort.Host":                           17517,
-		"HostPort.Port":                           17517,
-		"IRI.Fragment":                            73321,
-		"IRI.Host":                                73321,
-		"IRI.HostKind":                            73321,
-		"IRI.IsRelative":                          73321,
-		"IRI.Path":                                73321,
-		"IRI.Port":                                73321,
-		"IRI.Query":                               73321,
-		"IRI.Scheme":                              73321,
-		"IRI.Userinfo":                            73321,
+		"Host.Addr":                               6668,
+		"Host.Name":                               27858,
+		"HostName.ASCII":                          54860,
+		"HostName.Unicode":                        54860,
+		"HostPort.Host":                           19650,
+		"HostPort.Port":                           19650,
+		"IRI.Fragment":                            78838,
+		"IRI.Host":                                78838,
+		"IRI.HostKind":                            78838,
+		"IRI.IsRelative":                          78838,
+		"IRI.Path":                                78838,
+		"IRI.Port":                                78838,
+		"IRI.Query":                               78838,
+		"IRI.Scheme":                              78838,
+		"IRI.Userinfo":                            78838,
 		"Mailbox.Domain":                          22792,
 		"Mailbox.LocalPart":                       22792,
-		"MarshalText":                             1038,
-		"MarshalText again":                       160,
+		"MarshalText":                             1076,
+		"MarshalText again":                       112,
 		"NetworkText":                             98,
 		"NewHostPortFormat":                       6,
 		"NewHostPortFormat with the reader's read refusal alone":     6,
@@ -1596,12 +1590,12 @@ var internetCounts = Counts{
 		"NewURITemplateFormat with the reader's read refusal alone":  10,
 		"NewURITemplateFormat with the reader's refusals":            10,
 		"NewURITemplateFormat with the reader's write refusal alone": 10,
-		"Parse(a string)":                                               27081,
-		"ParseBytes(among octets of no UTF-8)":                          23491,
-		"ParseBytes(among what it reads)":                               23491,
-		"ParseBytes(cut at its end)":                                    23491,
-		"ParseBytes(whole)":                                             23491,
-		"ParseBytes(with room past it)":                                 23491,
+		"Parse(a string)":                                               28250,
+		"ParseBytes(among octets of no UTF-8)":                          24660,
+		"ParseBytes(among what it reads)":                               24660,
+		"ParseBytes(cut at its end)":                                    24660,
+		"ParseBytes(whole)":                                             24660,
+		"ParseBytes(with room past it)":                                 24660,
 		"ParseEUIValue(a string)":                                       1840,
 		"ParseEUIValueBytes(among octets of no UTF-8)":                  1840,
 		"ParseEUIValueBytes(among what it reads)":                       1840,
@@ -1611,24 +1605,24 @@ var internetCounts = Counts{
 		"ParseEUIValueRange(among characters past U+FFFF)":              1840,
 		"ParseEUIValueRange(among no UTF-8)":                            1840,
 		"ParseEUIValueRange(among what it reads)":                       1840,
-		"ParseHostNameValue(a string)":                                  4815,
-		"ParseHostNameValueBytes(among octets of no UTF-8)":             4815,
-		"ParseHostNameValueBytes(among what it reads)":                  4815,
-		"ParseHostNameValueBytes(cut at its end)":                       4815,
-		"ParseHostNameValueBytes(whole)":                                4815,
-		"ParseHostNameValueBytes(with room past it)":                    4815,
-		"ParseHostNameValueRange(among characters past U+FFFF)":         4815,
-		"ParseHostNameValueRange(among no UTF-8)":                       4815,
-		"ParseHostNameValueRange(among what it reads)":                  4815,
-		"ParseHostPortValue(a string)":                                  1902,
-		"ParseHostPortValueBytes(among octets of no UTF-8)":             1902,
-		"ParseHostPortValueBytes(among what it reads)":                  1902,
-		"ParseHostPortValueBytes(cut at its end)":                       1902,
-		"ParseHostPortValueBytes(whole)":                                1902,
-		"ParseHostPortValueBytes(with room past it)":                    1902,
-		"ParseHostPortValueRange(among characters past U+FFFF)":         1902,
-		"ParseHostPortValueRange(among no UTF-8)":                       1902,
-		"ParseHostPortValueRange(among what it reads)":                  1902,
+		"ParseHostNameValue(a string)":                                  4988,
+		"ParseHostNameValueBytes(among octets of no UTF-8)":             4988,
+		"ParseHostNameValueBytes(among what it reads)":                  4988,
+		"ParseHostNameValueBytes(cut at its end)":                       4988,
+		"ParseHostNameValueBytes(whole)":                                4988,
+		"ParseHostNameValueBytes(with room past it)":                    4988,
+		"ParseHostNameValueRange(among characters past U+FFFF)":         4988,
+		"ParseHostNameValueRange(among no UTF-8)":                       4988,
+		"ParseHostNameValueRange(among what it reads)":                  4988,
+		"ParseHostPortValue(a string)":                                  2202,
+		"ParseHostPortValueBytes(among octets of no UTF-8)":             2202,
+		"ParseHostPortValueBytes(among what it reads)":                  2202,
+		"ParseHostPortValueBytes(cut at its end)":                       2202,
+		"ParseHostPortValueBytes(whole)":                                2202,
+		"ParseHostPortValueBytes(with room past it)":                    2202,
+		"ParseHostPortValueRange(among characters past U+FFFF)":         2202,
+		"ParseHostPortValueRange(among no UTF-8)":                       2202,
+		"ParseHostPortValueRange(among what it reads)":                  2202,
 		"ParseHostValue(a string)":                                      1108,
 		"ParseHostValueBytes(among octets of no UTF-8)":                 1108,
 		"ParseHostValueBytes(among what it reads)":                      1108,
@@ -1676,15 +1670,15 @@ var internetCounts = Counts{
 		"ParseIPv6NetworkValueRange(among characters past U+FFFF)":      278,
 		"ParseIPv6NetworkValueRange(among no UTF-8)":                    278,
 		"ParseIPv6NetworkValueRange(among what it reads)":               278,
-		"ParseIRIValue(a string)":                                       6936,
-		"ParseIRIValueBytes(among octets of no UTF-8)":                  6936,
-		"ParseIRIValueBytes(among what it reads)":                       6936,
-		"ParseIRIValueBytes(cut at its end)":                            6936,
-		"ParseIRIValueBytes(whole)":                                     6936,
-		"ParseIRIValueBytes(with room past it)":                         6936,
-		"ParseIRIValueRange(among characters past U+FFFF)":              6936,
-		"ParseIRIValueRange(among no UTF-8)":                            6936,
-		"ParseIRIValueRange(among what it reads)":                       6936,
+		"ParseIRIValue(a string)":                                       7632,
+		"ParseIRIValueBytes(among octets of no UTF-8)":                  7632,
+		"ParseIRIValueBytes(among what it reads)":                       7632,
+		"ParseIRIValueBytes(cut at its end)":                            7632,
+		"ParseIRIValueBytes(whole)":                                     7632,
+		"ParseIRIValueBytes(with room past it)":                         7632,
+		"ParseIRIValueRange(among characters past U+FFFF)":              7632,
+		"ParseIRIValueRange(among no UTF-8)":                            7632,
+		"ParseIRIValueRange(among what it reads)":                       7632,
 		"ParseMailboxValue(a string)":                                   3079,
 		"ParseMailboxValueBytes(among octets of no UTF-8)":              3079,
 		"ParseMailboxValueBytes(among what it reads)":                   3079,
@@ -1694,18 +1688,18 @@ var internetCounts = Counts{
 		"ParseMailboxValueRange(among characters past U+FFFF)":          3079,
 		"ParseMailboxValueRange(among no UTF-8)":                        3079,
 		"ParseMailboxValueRange(among what it reads)":                   3079,
-		"ParseRange(among characters past U+FFFF)":                      27081,
-		"ParseRange(among no UTF-8)":                                    27081,
-		"ParseRange(among what it reads)":                               27081,
-		"ParseString(a string)":                                         27081,
-		"ParseStringBytes(among octets of no UTF-8)":                    23491,
-		"ParseStringBytes(among what it reads)":                         23491,
-		"ParseStringBytes(cut at its end)":                              23491,
-		"ParseStringBytes(whole)":                                       23491,
-		"ParseStringBytes(with room past it)":                           23491,
-		"ParseStringRange(among characters past U+FFFF)":                27081,
-		"ParseStringRange(among no UTF-8)":                              27081,
-		"ParseStringRange(among what it reads)":                         27081,
+		"ParseRange(among characters past U+FFFF)":                      28250,
+		"ParseRange(among no UTF-8)":                                    28250,
+		"ParseRange(among what it reads)":                               28250,
+		"ParseString(a string)":                                         28250,
+		"ParseStringBytes(among octets of no UTF-8)":                    24660,
+		"ParseStringBytes(among what it reads)":                         24660,
+		"ParseStringBytes(cut at its end)":                              24660,
+		"ParseStringBytes(whole)":                                       24660,
+		"ParseStringBytes(with room past it)":                           24660,
+		"ParseStringRange(among characters past U+FFFF)":                28250,
+		"ParseStringRange(among no UTF-8)":                              28250,
+		"ParseStringRange(among what it reads)":                         28250,
 		"ParseURITemplateValue(a string)":                               3590,
 		"ParseURITemplateValueRange(among characters past U+FFFF)":      3590,
 		"ParseURITemplateValueRange(among no UTF-8)":                    3590,
@@ -1719,12 +1713,12 @@ var internetCounts = Counts{
 		"ParseUint64Range(among characters past U+FFFF)":                1840,
 		"ParseUint64Range(among no UTF-8)":                              1840,
 		"ParseUint64Range(among what it reads)":                         1840,
-		"TryParse(a string)":                                            27081,
-		"TryParseBytes(among octets of no UTF-8)":                       23491,
-		"TryParseBytes(among what it reads)":                            23491,
-		"TryParseBytes(cut at its end)":                                 23491,
-		"TryParseBytes(whole)":                                          23491,
-		"TryParseBytes(with room past it)":                              23491,
+		"TryParse(a string)":                                            28250,
+		"TryParseBytes(among octets of no UTF-8)":                       24660,
+		"TryParseBytes(among what it reads)":                            24660,
+		"TryParseBytes(cut at its end)":                                 24660,
+		"TryParseBytes(whole)":                                          24660,
+		"TryParseBytes(with room past it)":                              24660,
 		"TryParseEUIValue(a string)":                                    1840,
 		"TryParseEUIValueBytes(among octets of no UTF-8)":               1840,
 		"TryParseEUIValueBytes(among what it reads)":                    1840,
@@ -1734,24 +1728,24 @@ var internetCounts = Counts{
 		"TryParseEUIValueRange(among characters past U+FFFF)":           1840,
 		"TryParseEUIValueRange(among no UTF-8)":                         1840,
 		"TryParseEUIValueRange(among what it reads)":                    1840,
-		"TryParseHostNameValue(a string)":                               4815,
-		"TryParseHostNameValueBytes(among octets of no UTF-8)":          4815,
-		"TryParseHostNameValueBytes(among what it reads)":               4815,
-		"TryParseHostNameValueBytes(cut at its end)":                    4815,
-		"TryParseHostNameValueBytes(whole)":                             4815,
-		"TryParseHostNameValueBytes(with room past it)":                 4815,
-		"TryParseHostNameValueRange(among characters past U+FFFF)":      4815,
-		"TryParseHostNameValueRange(among no UTF-8)":                    4815,
-		"TryParseHostNameValueRange(among what it reads)":               4815,
-		"TryParseHostPortValue(a string)":                               1902,
-		"TryParseHostPortValueBytes(among octets of no UTF-8)":          1902,
-		"TryParseHostPortValueBytes(among what it reads)":               1902,
-		"TryParseHostPortValueBytes(cut at its end)":                    1902,
-		"TryParseHostPortValueBytes(whole)":                             1902,
-		"TryParseHostPortValueBytes(with room past it)":                 1902,
-		"TryParseHostPortValueRange(among characters past U+FFFF)":      1902,
-		"TryParseHostPortValueRange(among no UTF-8)":                    1902,
-		"TryParseHostPortValueRange(among what it reads)":               1902,
+		"TryParseHostNameValue(a string)":                               4988,
+		"TryParseHostNameValueBytes(among octets of no UTF-8)":          4988,
+		"TryParseHostNameValueBytes(among what it reads)":               4988,
+		"TryParseHostNameValueBytes(cut at its end)":                    4988,
+		"TryParseHostNameValueBytes(whole)":                             4988,
+		"TryParseHostNameValueBytes(with room past it)":                 4988,
+		"TryParseHostNameValueRange(among characters past U+FFFF)":      4988,
+		"TryParseHostNameValueRange(among no UTF-8)":                    4988,
+		"TryParseHostNameValueRange(among what it reads)":               4988,
+		"TryParseHostPortValue(a string)":                               2202,
+		"TryParseHostPortValueBytes(among octets of no UTF-8)":          2202,
+		"TryParseHostPortValueBytes(among what it reads)":               2202,
+		"TryParseHostPortValueBytes(cut at its end)":                    2202,
+		"TryParseHostPortValueBytes(whole)":                             2202,
+		"TryParseHostPortValueBytes(with room past it)":                 2202,
+		"TryParseHostPortValueRange(among characters past U+FFFF)":      2202,
+		"TryParseHostPortValueRange(among no UTF-8)":                    2202,
+		"TryParseHostPortValueRange(among what it reads)":               2202,
 		"TryParseHostValue(a string)":                                   1108,
 		"TryParseHostValueBytes(among octets of no UTF-8)":              1108,
 		"TryParseHostValueBytes(among what it reads)":                   1108,
@@ -1797,15 +1791,15 @@ var internetCounts = Counts{
 		"TryParseIPv6NetworkValueRange(among characters past U+FFFF)":   278,
 		"TryParseIPv6NetworkValueRange(among no UTF-8)":                 278,
 		"TryParseIPv6NetworkValueRange(among what it reads)":            278,
-		"TryParseIRIValue(a string)":                                    6936,
-		"TryParseIRIValueBytes(among octets of no UTF-8)":               6936,
-		"TryParseIRIValueBytes(among what it reads)":                    6936,
-		"TryParseIRIValueBytes(cut at its end)":                         6936,
-		"TryParseIRIValueBytes(whole)":                                  6936,
-		"TryParseIRIValueBytes(with room past it)":                      6936,
-		"TryParseIRIValueRange(among characters past U+FFFF)":           6936,
-		"TryParseIRIValueRange(among no UTF-8)":                         6936,
-		"TryParseIRIValueRange(among what it reads)":                    6936,
+		"TryParseIRIValue(a string)":                                    7632,
+		"TryParseIRIValueBytes(among octets of no UTF-8)":               7632,
+		"TryParseIRIValueBytes(among what it reads)":                    7632,
+		"TryParseIRIValueBytes(cut at its end)":                         7632,
+		"TryParseIRIValueBytes(whole)":                                  7632,
+		"TryParseIRIValueBytes(with room past it)":                      7632,
+		"TryParseIRIValueRange(among characters past U+FFFF)":           7632,
+		"TryParseIRIValueRange(among no UTF-8)":                         7632,
+		"TryParseIRIValueRange(among what it reads)":                    7632,
 		"TryParseMailboxValue(a string)":                                3079,
 		"TryParseMailboxValueBytes(among octets of no UTF-8)":           3079,
 		"TryParseMailboxValueBytes(among what it reads)":                3079,
@@ -1815,18 +1809,18 @@ var internetCounts = Counts{
 		"TryParseMailboxValueRange(among characters past U+FFFF)":       3079,
 		"TryParseMailboxValueRange(among no UTF-8)":                     3079,
 		"TryParseMailboxValueRange(among what it reads)":                3079,
-		"TryParseRange(among characters past U+FFFF)":                   27081,
-		"TryParseRange(among no UTF-8)":                                 27081,
-		"TryParseRange(among what it reads)":                            27081,
-		"TryParseString(a string)":                                      27081,
-		"TryParseStringBytes(among octets of no UTF-8)":                 23491,
-		"TryParseStringBytes(among what it reads)":                      23491,
-		"TryParseStringBytes(cut at its end)":                           23491,
-		"TryParseStringBytes(whole)":                                    23491,
-		"TryParseStringBytes(with room past it)":                        23491,
-		"TryParseStringRange(among characters past U+FFFF)":             27081,
-		"TryParseStringRange(among no UTF-8)":                           27081,
-		"TryParseStringRange(among what it reads)":                      27081,
+		"TryParseRange(among characters past U+FFFF)":                   28250,
+		"TryParseRange(among no UTF-8)":                                 28250,
+		"TryParseRange(among what it reads)":                            28250,
+		"TryParseString(a string)":                                      28250,
+		"TryParseStringBytes(among octets of no UTF-8)":                 24660,
+		"TryParseStringBytes(among what it reads)":                      24660,
+		"TryParseStringBytes(cut at its end)":                           24660,
+		"TryParseStringBytes(whole)":                                    24660,
+		"TryParseStringBytes(with room past it)":                        24660,
+		"TryParseStringRange(among characters past U+FFFF)":             28250,
+		"TryParseStringRange(among no UTF-8)":                           28250,
+		"TryParseStringRange(among what it reads)":                      28250,
 		"TryParseURITemplateValue(a string)":                            3590,
 		"TryParseURITemplateValueRange(among characters past U+FFFF)":   3590,
 		"TryParseURITemplateValueRange(among no UTF-8)":                 3590,
@@ -1842,26 +1836,26 @@ var internetCounts = Counts{
 		"TryParseUint64Range(among what it reads)":                      1840,
 		"URITemplate.Level":                                             18008,
 		"URITemplate.Variables":                                         18008,
-		"Valid(a string)":                                               27081,
-		"ValidBytes(among octets of no UTF-8)":                          23491,
-		"ValidBytes(among what it reads)":                               23491,
-		"ValidBytes(cut at its end)":                                    23491,
-		"ValidBytes(whole)":                                             23491,
-		"ValidBytes(with room past it)":                                 23491,
+		"Valid(a string)":                                               28250,
+		"ValidBytes(among octets of no UTF-8)":                          24660,
+		"ValidBytes(among what it reads)":                               24660,
+		"ValidBytes(cut at its end)":                                    24660,
+		"ValidBytes(whole)":                                             24660,
+		"ValidBytes(with room past it)":                                 24660,
 		"ValidIPv4Network(a string)":                                    199,
 		"ValidIPv6Network(a string)":                                    149,
-		"ValidRange(among characters past U+FFFF)":                      27081,
-		"ValidRange(among no UTF-8)":                                    27081,
-		"ValidRange(among what it reads)":                               27081,
-		"Writable":                                                      4848,
-		"Writable again":                                                957,
+		"ValidRange(among characters past U+FFFF)":                      28250,
+		"ValidRange(among no UTF-8)":                                    28250,
+		"ValidRange(among what it reads)":                               28250,
+		"Writable":                                                      4962,
+		"Writable again":                                                813,
 		"WritableBits":                                                  2422,
 		"WritableBits again":                                            477,
-		"WritableIPv4Bits":                                              61,
+		"WritableIPv4Bits":                                              85,
 		"WritableIPv4Bits again":                                        15,
-		"WritableIPv6Bits":                                              160,
-		"WritableIPv6Bits again":                                        18,
-		"WritableString":                                                21562,
+		"WritableIPv6Bits":                                              178,
+		"WritableIPv6Bits again":                                        9,
+		"WritableString":                                                22724,
 		"WritableUint64":                                                160,
 		"by NewEUIFormat":                                               38589,
 		"by NewEUIFormat with the reader's read refusal alone":          1329,
@@ -1871,14 +1865,14 @@ var internetCounts = Counts{
 		"by NewHostFormat with the reader's read refusal alone":         837,
 		"by NewHostFormat with the reader's refusals":                   18288,
 		"by NewHostFormat with the reader's write refusal alone":        17451,
-		"by NewHostNameFormat":                                          80033,
-		"by NewHostNameFormat with the reader's read refusal alone":     3564,
-		"by NewHostNameFormat with the reader's refusals":               79731,
-		"by NewHostNameFormat with the reader's write refusal alone":    76167,
-		"by NewHostPortFormat":                                          35419,
-		"by NewHostPortFormat with the reader's read refusal alone":     2301,
-		"by NewHostPortFormat with the reader's refusals":               35124,
-		"by NewHostPortFormat with the reader's write refusal alone":    32823,
+		"by NewHostNameFormat":                                          83825,
+		"by NewHostNameFormat with the reader's read refusal alone":     3756,
+		"by NewHostNameFormat with the reader's refusals":               83514,
+		"by NewHostNameFormat with the reader's write refusal alone":    79758,
+		"by NewHostPortFormat":                                          42084,
+		"by NewHostPortFormat with the reader's read refusal alone":     2658,
+		"by NewHostPortFormat with the reader's refusals":               41781,
+		"by NewHostPortFormat with the reader's write refusal alone":    39123,
 		"by NewIPv4AddressFormat":                                       27911,
 		"by NewIPv4AddressFormat with the reader's read refusal alone":  2367,
 		"by NewIPv4AddressFormat with the reader's refusals":            27693,
@@ -1895,10 +1889,10 @@ var internetCounts = Counts{
 		"by NewIPv6NetworkFormat with the reader's read refusal alone":  915,
 		"by NewIPv6NetworkFormat with the reader's refusals":            6081,
 		"by NewIPv6NetworkFormat with the reader's write refusal alone": 5166,
-		"by NewIRIFormat":                                               118066,
-		"by NewIRIFormat with the reader's read refusal alone":          4530,
-		"by NewIRIFormat with the reader's refusals":                    117993,
-		"by NewIRIFormat with the reader's write refusal alone":         113463,
+		"by NewIRIFormat":                                               133270,
+		"by NewIRIFormat with the reader's read refusal alone":          5145,
+		"by NewIRIFormat with the reader's refusals":                    133224,
+		"by NewIRIFormat with the reader's write refusal alone":         128079,
 		"by NewMailboxFormat":                                           60792,
 		"by NewMailboxFormat with the reader's read refusal alone":      1824,
 		"by NewMailboxFormat with the reader's refusals":                60792,
@@ -1910,7 +1904,7 @@ var internetCounts = Counts{
 		"by StandardEUI":                                                21075,
 		"by StandardEUI64":                                              17514,
 		"by StandardHost":                                               18360,
-		"by StandardHostName":                                           78554,
+		"by StandardHostName":                                           78683,
 		"by StandardHostPort":                                           22391,
 		"by StandardIPv4Address":                                        20680,
 		"by StandardIPv4Network":                                        2448,
@@ -1921,9 +1915,9 @@ var internetCounts = Counts{
 		"by StandardURI":                                                44091,
 		"by StandardURITemplate":                                        24893,
 		"by the package":                                                1754,
-		"read again":                                                    337,
+		"read again":                                                    289,
 		"read again, nothing read":                                      18,
-		"read back":                                                     1041,
+		"read back":                                                     1079,
 	},
 }
 
@@ -2079,18 +2073,10 @@ func (r callerHostNameReadRefusal) Syntax(text string, from, to int, f *internet
 	return r.c.Call("Syntax", text, from, to, f, reason, index)
 }
 
-func (r callerHostNameReadRefusal) Constraint(text string, from, to int, f *internet.HostNameFormat, constraint internet.Constraint) error {
-	return r.c.Call("Constraint", text, from, to, f, constraint)
-}
-
 type callerHostNameWriteRefusal struct{ c *Caller }
 
 func (r callerHostNameWriteRefusal) Syntax(text string, f *internet.HostNameFormat, reason internet.Reason, index int) error {
 	return r.c.Call("Syntax", text, f, reason, index)
-}
-
-func (r callerHostNameWriteRefusal) Constraint(text string, f *internet.HostNameFormat, constraint internet.Constraint) error {
-	return r.c.Call("Constraint", text, f, constraint)
 }
 
 type callerHostReadRefusal struct{ c *Caller }
@@ -2111,10 +2097,6 @@ func (r callerHostPortReadRefusal) Syntax(text string, from, to int, f *internet
 	return r.c.Call("Syntax", text, from, to, f, reason, index)
 }
 
-func (r callerHostPortReadRefusal) Constraint(text string, from, to int, f *internet.HostPortFormat, constraint internet.Constraint) error {
-	return r.c.Call("Constraint", text, from, to, f, constraint)
-}
-
 func (r callerHostPortReadRefusal) Bound(text string, from, to int, f *internet.HostPortFormat, constraint internet.Constraint, port, bound int) error {
 	return r.c.Call("Bound", text, from, to, f, constraint, port, bound)
 }
@@ -2123,10 +2105,6 @@ type callerHostPortWriteRefusal struct{ c *Caller }
 
 func (r callerHostPortWriteRefusal) Syntax(text string, f *internet.HostPortFormat, reason internet.Reason, index int) error {
 	return r.c.Call("Syntax", text, f, reason, index)
-}
-
-func (r callerHostPortWriteRefusal) Constraint(text string, f *internet.HostPortFormat, constraint internet.Constraint) error {
-	return r.c.Call("Constraint", text, f, constraint)
 }
 
 func (r callerHostPortWriteRefusal) Bound(text string, f *internet.HostPortFormat, constraint internet.Constraint, port, bound int) error {

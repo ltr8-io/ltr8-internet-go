@@ -29,58 +29,62 @@ const (
 	ReasonSeparator Reason = "SEPARATOR"
 	ReasonLength    Reason = "LENGTH"
 
-	ReasonEmpty                 Reason = "EMPTY"
-	ReasonPercentEncoded        Reason = "PERCENT_ENCODED"
-	ReasonTrailingDot           Reason = "TRAILING_DOT"
-	ReasonEmptyLabel            Reason = "EMPTY_LABEL"
-	ReasonNotAnALabel           Reason = "NOT_AN_A_LABEL"
-	ReasonLabelCharacter        Reason = "LABEL_CHARACTER"
-	ReasonLabelHyphen           Reason = "LABEL_HYPHEN"
-	ReasonReservedHyphens       Reason = "RESERVED_HYPHENS"
-	ReasonNotNFC                Reason = "NOT_NFC"
-	ReasonLeadingCombiningMark  Reason = "LEADING_COMBINING_MARK"
-	ReasonCharacterNotPermitted Reason = "CHARACTER_NOT_PERMITTED"
-	ReasonLabelTooLong          Reason = "LABEL_TOO_LONG"
-	ReasonLastLabelDigit        Reason = "LAST_LABEL_DIGIT"
-	ReasonBidiRule              Reason = "BIDI_RULE"
-	ReasonNameTooLong           Reason = "NAME_TOO_LONG"
-	ReasonZoneIdentifier        Reason = "ZONE_IDENTIFIER"
-	ReasonNotIPv6               Reason = "NOT_IPV6"
-	ReasonNotIPv4               Reason = "NOT_IPV4"
-	ReasonMissingAt             Reason = "MISSING_AT"
-	ReasonSecondAt              Reason = "SECOND_AT"
-	ReasonEmptyLocalPart        Reason = "EMPTY_LOCAL_PART"
-	ReasonEmptyDomain           Reason = "EMPTY_DOMAIN"
-	ReasonEmptyAtom             Reason = "EMPTY_ATOM"
-	ReasonCharacter             Reason = "CHARACTER"
-	ReasonLocalPartTooLong      Reason = "LOCAL_PART_TOO_LONG"
-	ReasonDomain                Reason = "DOMAIN"
-	ReasonDomainTooLong         Reason = "DOMAIN_TOO_LONG"
-	ReasonNonASCII              Reason = "NON_ASCII"
-	ReasonPercentEncoding       Reason = "PERCENT_ENCODING"
-	ReasonPrivateUse            Reason = "PRIVATE_USE"
-	ReasonNotUCSChar            Reason = "NOT_UCSCHAR"
-	ReasonUnclosedIPLiteral     Reason = "UNCLOSED_IP_LITERAL"
-	ReasonAfterIPLiteral        Reason = "AFTER_IP_LITERAL"
-	ReasonIPv6Address           Reason = "IPV6_ADDRESS"
-	ReasonIPFuture              Reason = "IP_FUTURE"
-	ReasonPort                  Reason = "PORT"
-	ReasonColonInFirstSegment   Reason = "COLON_IN_FIRST_SEGMENT"
-	ReasonNotBasic              Reason = "NOT_BASIC"
-	ReasonTruncated             Reason = "TRUNCATED"
-	ReasonOverflow              Reason = "OVERFLOW"
-	ReasonCodePoint             Reason = "CODE_POINT"
-	ReasonLiteral               Reason = "LITERAL"
-	ReasonUnclosedExpression    Reason = "UNCLOSED_EXPRESSION"
-	ReasonReservedOperator      Reason = "RESERVED_OPERATOR"
-	ReasonVariableName          Reason = "VARIABLE_NAME"
-	ReasonModifier              Reason = "MODIFIER"
-	ReasonUnbracketedIPv6       Reason = "UNBRACKETED_IPV6"
-	ReasonHost                  Reason = "HOST"
-	ReasonHostTooLong           Reason = "HOST_TOO_LONG"
-	ReasonPortRange             Reason = "PORT_RANGE"
-	ReasonPrefixOfComposite     Reason = "PREFIX_OF_COMPOSITE"
-	ReasonNotUnicode            Reason = "NOT_UNICODE"
+	ReasonEmpty                  Reason = "EMPTY"
+	ReasonPercentEncoded         Reason = "PERCENT_ENCODED"
+	ReasonTrailingDot            Reason = "TRAILING_DOT"
+	ReasonEmptyLabel             Reason = "EMPTY_LABEL"
+	ReasonInternationalizedLabel Reason = "INTERNATIONALIZED_LABEL"
+	ReasonNotAnALabel            Reason = "NOT_AN_A_LABEL"
+	ReasonLabelCharacter         Reason = "LABEL_CHARACTER"
+	ReasonLabelHyphen            Reason = "LABEL_HYPHEN"
+	ReasonReservedHyphens        Reason = "RESERVED_HYPHENS"
+	ReasonNotNFC                 Reason = "NOT_NFC"
+	ReasonLeadingCombiningMark   Reason = "LEADING_COMBINING_MARK"
+	ReasonCharacterNotPermitted  Reason = "CHARACTER_NOT_PERMITTED"
+	ReasonLabelTooLong           Reason = "LABEL_TOO_LONG"
+	ReasonLastLabelDigit         Reason = "LAST_LABEL_DIGIT"
+	ReasonBidiRule               Reason = "BIDI_RULE"
+	ReasonNameTooLong            Reason = "NAME_TOO_LONG"
+	ReasonZoneIdentifier         Reason = "ZONE_IDENTIFIER"
+	ReasonNotIPv6                Reason = "NOT_IPV6"
+	ReasonNotIPv4                Reason = "NOT_IPV4"
+	ReasonMissingAt              Reason = "MISSING_AT"
+	ReasonSecondAt               Reason = "SECOND_AT"
+	ReasonEmptyLocalPart         Reason = "EMPTY_LOCAL_PART"
+	ReasonEmptyDomain            Reason = "EMPTY_DOMAIN"
+	ReasonEmptyAtom              Reason = "EMPTY_ATOM"
+	ReasonCharacter              Reason = "CHARACTER"
+	ReasonLocalPartTooLong       Reason = "LOCAL_PART_TOO_LONG"
+	ReasonDomain                 Reason = "DOMAIN"
+	ReasonDomainTooLong          Reason = "DOMAIN_TOO_LONG"
+	ReasonNonASCII               Reason = "NON_ASCII"
+	ReasonPercentEncoding        Reason = "PERCENT_ENCODING"
+	ReasonPrivateUse             Reason = "PRIVATE_USE"
+	ReasonNotUCSChar             Reason = "NOT_UCSCHAR"
+	ReasonUnclosedIPLiteral      Reason = "UNCLOSED_IP_LITERAL"
+	ReasonAfterIPLiteral         Reason = "AFTER_IP_LITERAL"
+	ReasonIPv6Address            Reason = "IPV6_ADDRESS"
+	ReasonIPFuture               Reason = "IP_FUTURE"
+	ReasonPort                   Reason = "PORT"
+	ReasonColonInFirstSegment    Reason = "COLON_IN_FIRST_SEGMENT"
+	ReasonMissingScheme          Reason = "MISSING_SCHEME"
+	ReasonFragment               Reason = "FRAGMENT"
+	ReasonNotBasic               Reason = "NOT_BASIC"
+	ReasonTruncated              Reason = "TRUNCATED"
+	ReasonOverflow               Reason = "OVERFLOW"
+	ReasonCodePoint              Reason = "CODE_POINT"
+	ReasonLiteral                Reason = "LITERAL"
+	ReasonUnclosedExpression     Reason = "UNCLOSED_EXPRESSION"
+	ReasonReservedOperator       Reason = "RESERVED_OPERATOR"
+	ReasonVariableName           Reason = "VARIABLE_NAME"
+	ReasonModifier               Reason = "MODIFIER"
+	ReasonUnbracketedIPv6        Reason = "UNBRACKETED_IPV6"
+	ReasonHost                   Reason = "HOST"
+	ReasonHostTooLong            Reason = "HOST_TOO_LONG"
+	ReasonMissingPort            Reason = "MISSING_PORT"
+	ReasonPortRange              Reason = "PORT_RANGE"
+	ReasonPrefixOfComposite      Reason = "PREFIX_OF_COMPOSITE"
+	ReasonNotUnicode             Reason = "NOT_UNICODE"
 )
 
 // A Constraint is the option, or the rule, that refused a text or a value, named as the hub's suite
@@ -90,21 +94,17 @@ type Constraint string
 
 // The constraints.
 const (
-	ConstraintWithin        Constraint = "WITHIN"
-	ConstraintExcluding     Constraint = "EXCLUDING"
-	ConstraintMinPrefix     Constraint = "MIN_PREFIX"
-	ConstraintMaxPrefix     Constraint = "MAX_PREFIX"
-	ConstraintZeroHostBits  Constraint = "ZERO_HOST_BITS"
-	ConstraintAllowIDN      Constraint = "ALLOW_IDN"
-	ConstraintMinLength     Constraint = "MIN_LENGTH"
-	ConstraintMaxLength     Constraint = "MAX_LENGTH"
-	ConstraintAllowRelative Constraint = "ALLOW_RELATIVE"
-	ConstraintSchemes       Constraint = "SCHEMES"
-	ConstraintAllowFragment Constraint = "ALLOW_FRAGMENT"
-	ConstraintMaxLevel      Constraint = "MAX_LEVEL"
-	ConstraintAllowNoPort   Constraint = "ALLOW_NO_PORT"
-	ConstraintMinPort       Constraint = "MIN_PORT"
-	ConstraintMaxPort       Constraint = "MAX_PORT"
+	ConstraintWithin       Constraint = "WITHIN"
+	ConstraintExcluding    Constraint = "EXCLUDING"
+	ConstraintMinPrefix    Constraint = "MIN_PREFIX"
+	ConstraintMaxPrefix    Constraint = "MAX_PREFIX"
+	ConstraintZeroHostBits Constraint = "ZERO_HOST_BITS"
+	ConstraintMinLength    Constraint = "MIN_LENGTH"
+	ConstraintMaxLength    Constraint = "MAX_LENGTH"
+	ConstraintSchemes      Constraint = "SCHEMES"
+	ConstraintMaxLevel     Constraint = "MAX_LEVEL"
+	ConstraintMinPort      Constraint = "MIN_PORT"
+	ConstraintMaxPort      Constraint = "MAX_PORT"
 )
 
 // refusal is what a read finds: the reason, and the byte where the text goes wrong, or -1.
@@ -327,16 +327,7 @@ func (e *NetworkConstraintError) Error() string {
 	return constraintMessage("internet: network", e.Constraint)
 }
 
-// A HostNameConstraintError is the refusal of a host name by AllowIDN.
-type HostNameConstraintError struct{ Constraint Constraint }
-
-// Error names the constraint.
-func (e *HostNameConstraintError) Error() string {
-	return constraintMessage("internet: host name", e.Constraint)
-}
-
-// An IRIConstraintError is the refusal of a reference by an option, MinLength and MaxLength among
-// them.
+// An IRIConstraintError is the refusal of a reference by MinLength, MaxLength or Schemes.
 type IRIConstraintError struct {
 	Constraint Constraint
 
@@ -397,7 +388,7 @@ func (e *URITemplateConstraintError) Error() string {
 	return lengthMessage("internet: URI Template", e.Constraint, e.Bound)
 }
 
-// A HostPortConstraintError is the refusal of a host and port by an option.
+// A HostPortConstraintError is the refusal of a host and port's port by MinPort or MaxPort.
 type HostPortConstraintError struct{ Constraint Constraint }
 
 // Error names the constraint.
@@ -442,15 +433,14 @@ type NetworkParserError interface {
 func (*NetworkSyntaxError) networkParserError()     {}
 func (*NetworkConstraintError) networkParserError() {}
 
-// A HostParserError is a refusal of a read of a host name or a host: a [*HostSyntaxError] or a
-// [*HostNameConstraintError].
+// A HostParserError is a refusal of a read of a host name or a host: a [*HostSyntaxError], since no
+// option of either refuses as a constraint.
 type HostParserError interface {
 	error
 	hostParserError()
 }
 
-func (*HostSyntaxError) hostParserError()         {}
-func (*HostNameConstraintError) hostParserError() {}
+func (*HostSyntaxError) hostParserError() {}
 
 // A PunycodeError is a refusal of a read or a write of Punycode: a [*PunycodeSyntaxError] or a
 // [*PunycodeLimitError].

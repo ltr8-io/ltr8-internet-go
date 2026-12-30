@@ -67,8 +67,8 @@ every port; its patch is this port's own.
   `IRIParser`, `NewURIParser`, `NewIRIParser`, `ParseURITemplate`, `ValidURITemplate`,
   `URITemplateParser` and `NewURITemplateParser`, and `ConstraintNotAValue`, which no read gives.
   `IRIOptions` and `URITemplateOptions` are the formats' options now: their `MinLength` and
-  `MaxLength` are `*int64`, `IRIOptions` has `Grammar`, and each has the refusals.
-  `AllowRelative`, `AllowFragment` and `MaxLevel` are as they were.
+  `MaxLength` are `*int64`, `IRIOptions` has `Grammar`, and each has the refusals. `MaxLevel` is
+  as it was; `AllowRelative` and `AllowFragment` are replaced, below.
 - **A reference's and a template's refusal of a length holds the count.** `IRIConstraintError.Bound`
   and `URITemplateConstraintError.Bound` are `int64`, and `Count`, new in each and declared before
   `Bound`, is the text's length in code points, -1 where the constraint is no length. A format's
@@ -79,9 +79,41 @@ every port; its patch is this port's own.
   fields are `Constraint`, `Count` and `Bound`, in that order, so a composite literal of 1.0.0's two
   fields does not compile. The message is as it was. A format's refusal counts the text whole, once
   it is refused; its quiet read and its check read no further than before.
-- **The suite.** The pin moves to ltr8-io/ltr8-internet at `407e720`, written to version 3 of the
+- **The suite.** The pin moves to ltr8-io/ltr8-internet at `fca64b7`, written to version 3 of the
   case format, and the suite is read by the family's shared Go reader in `hubsuite/`, a package of
   tests alone, which adds no exported name and no dependency.
+- **Four options that narrow a read are renamed, of the opposite sense, and refuse as syntax. This
+  breaks a caller** (ltr8-io/ltr8-internet#80). `HostNameOptions.AllowIDN`,
+  `HostPortOptions.AllowIDN` and `AllowNoPort`, and `IRIOptions.AllowRelative` and `AllowFragment`,
+  each a `*bool` true where unset that refused as a constraint named for it, are gone, with no
+  alias. In their place `RefuseIDN`, `RefuseNoPort`, `RefuseRelative` and `RefuseFragment` are each
+  a `bool`, false where unset, and refuse with a reason and an index, in their place in the format's
+  order: `INTERNATIONALIZED_LABEL` at the label's start, after the label's size and before IDNA's
+  rules, and of a host and port `HOST` at the same index, which unwraps to it; `MISSING_PORT` at the
+  text's length, after the host; `MISSING_SCHEME` at 0, before every component and under
+  `GrammarURI` after `NON_ASCII`; and `FRAGMENT` at the first `#`, after every fault before it and
+  before every other after it. The reasons are new: `ReasonInternationalizedLabel`,
+  `ReasonMissingPort`, `ReasonMissingScheme` and `ReasonFragment`. A format's `AllowIDN`,
+  `AllowNoPort`, `AllowRelative` and `AllowFragment` are `RefuseIDN`, `RefuseNoPort`,
+  `RefuseRelative` and `RefuseFragment`, of the opposite sense. A syntax refusal comes before every
+  constraint but a length, so a text with a fragment that `Schemes` refuses is `FRAGMENT` under
+  `RefuseFragment`, where it was `SCHEMES`; a relative one is `MISSING_SCHEME` under
+  `RefuseRelative`, as it was `ALLOW_RELATIVE`; and a text whose first fault is after its `#` is
+  `FRAGMENT`. A write refuses a value as the read of its text would: a host name's write is its
+  U-labels, so a name read from an A-label is refused under `RefuseIDN` as one read from a U-label
+  is; and the refusal of a host name's or a host and port's value names the index -1. A format made
+  without the four answers every text and value as before.
+- **Removed**, with the four: `ConstraintAllowIDN`, `ConstraintAllowNoPort`,
+  `ConstraintAllowRelative` and `ConstraintAllowFragment`; `HostNameConstraintError`, whose one
+  constraint was `ALLOW_IDN`, so a `HostParserError` is a `*HostSyntaxError` alone; and the
+  `Constraint` method of `HostNameReadRefusal`, `HostNameWriteRefusal`, `HostPortReadRefusal` and
+  `HostPortWriteRefusal`, which those constraints alone called. `HostPortConstraintError` stays, for
+  `MIN_PORT` and `MAX_PORT`, and `IRIReadRefusal.Constraint` and `IRIWriteRefusal.Constraint` for
+  `SCHEMES`.
+- **To move**, a caller writes `RefuseIDN: true` for `AllowIDN: new(false)`, and so of the other
+  three, and leaves the option unset for `new(true)`; matches a `*HostSyntaxError`,
+  `*HostPortSyntaxError` or `*IRISyntaxError` of the new reason where it matched a constraint of the
+  old name; and moves a caller's refusal's `Constraint` of the four to its `Syntax`.
 
 ## 1.0.0 - 2026-12-17
 
