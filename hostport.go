@@ -231,7 +231,10 @@ func (f *HostPortFormat) MaxPort() (int, bool) { f.check(); return f.max, f.maxS
 type HostPortReadRefusal interface {
 	// Syntax is the error for text[from:to], which is no host and port under the format's options:
 	// why, and where, as a byte index into text, counted from its start and not from from, or -1.
-	Syntax(text string, from, to int, f *HostPortFormat, reason Reason, index int) error
+	// For [ReasonHost] and [ReasonHostTooLong], whose refusal holds the host's, hostReason is the
+	// reason the host is refused for under the format's options, RefuseIDN among them, the reason
+	// of the library's own refusal's cause; for every other reason it is "", which is no reason.
+	Syntax(text string, from, to int, f *HostPortFormat, reason Reason, index int, hostReason Reason) error
 	// Bound is the error for text[from:to], whose port MinPort or MaxPort refuses, with the bound
 	// it broke.
 	Bound(text string, from, to int, f *HostPortFormat, constraint Constraint, port, bound int) error
@@ -247,8 +250,10 @@ type HostPortWriteRefusal interface {
 	// index into text: the caller's own string, the empty text of a HostPort of the zero Host, or,
 	// of a value that RefuseIDN or RefuseNoPort refuses, the text the write would have appended,
 	// with the index the read of that text gives: [ReasonHost] at the start of the name's first
-	// internationalized label, or [ReasonMissingPort] at the text's length.
-	Syntax(text string, f *HostPortFormat, reason Reason, index int) error
+	// internationalized label, or [ReasonMissingPort] at the text's length. hostReason is as
+	// [HostPortReadRefusal]'s Syntax is handed: the host's reason for [ReasonHost] and
+	// [ReasonHostTooLong], and "" for every other reason.
+	Syntax(text string, f *HostPortFormat, reason Reason, index int, hostReason Reason) error
 	// Bound is the error for a port that MinPort or MaxPort refuses.
 	Bound(text string, f *HostPortFormat, constraint Constraint, port, bound int) error
 	// Unwritable is the error for a port outside -1 to 65535, which a write by parts may be given.
@@ -303,7 +308,7 @@ func refuseHostPortRead[T text](f *HostPortFormat, text T, from, to int, j judge
 		return answered(f.read.Bound(whole, from, to, f, j.constraint, int(j.figure), f.bound(j.constraint)),
 			name, "Bound")
 	}
-	return answered(f.read.Syntax(whole, from, to, f, j.reason, j.at(from)), name, "Syntax")
+	return answered(f.read.Syntax(whole, from, to, f, j.reason, j.at(from), j.cause.reason), name, "Syntax")
 }
 
 // valueOfHostPort is what the value functions make of a host and port read: of an address its
@@ -462,5 +467,5 @@ func (f *HostPortFormat) refuseWrite(text string, j judged) error {
 		return answered(f.write.Bound(text, f, j.constraint, int(j.figure), f.bound(j.constraint)), name,
 			"Bound")
 	}
-	return answered(f.write.Syntax(text, f, j.reason, j.index), name, "Syntax")
+	return answered(f.write.Syntax(text, f, j.reason, j.index, j.cause.reason), name, "Syntax")
 }
