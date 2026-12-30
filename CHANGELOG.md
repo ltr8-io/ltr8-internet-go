@@ -96,13 +96,23 @@ every port; its patch is this port's own.
   `ReasonMissingPort`, `ReasonMissingScheme` and `ReasonFragment`. A format's `AllowIDN`,
   `AllowNoPort`, `AllowRelative` and `AllowFragment` are `RefuseIDN`, `RefuseNoPort`,
   `RefuseRelative` and `RefuseFragment`, of the opposite sense. A syntax refusal comes before every
-  constraint but a length, so a text with a fragment that `Schemes` refuses is `FRAGMENT` under
-  `RefuseFragment`, where it was `SCHEMES`; a relative one is `MISSING_SCHEME` under
-  `RefuseRelative`, as it was `ALLOW_RELATIVE`; and a text whose first fault is after its `#` is
-  `FRAGMENT`. A write refuses a value as the read of its text would: a host name's write is its
-  U-labels, so a name read from an A-label is refused under `RefuseIDN` as one read from a U-label
-  is; and the refusal of a host name's or a host and port's value names the index -1. A format made
-  without the four answers every text and value as before.
+  constraint but a length, and each of the four is judged in its place in the grammar where the
+  constraint was judged after the whole grammar, so these answers move. Under `RefuseFragment` a
+  text with a fragment that `Schemes` refuses is `FRAGMENT`, where it was `SCHEMES`, and a text
+  whose first fault is after its `#` is `FRAGMENT`, where it was that fault. Under `RefuseRelative`
+  a text with no scheme is `MISSING_SCHEME` at 0 whatever its components hold, where a fault in one
+  was that fault: `1a:b` and `ht tp://x` were `COLON_IN_FIRST_SEGMENT` at 2 and 5, and `a<b`
+  `CHARACTER` at 1. Under `RefuseIDN` a name with an internationalized label is
+  `INTERNATIONALIZED_LABEL` at that label, where a fault IDNA's rules found in it, or a fault in a
+  later label or of the name, was that fault: `BÜCHER.example` was `CHARACTER_NOT_PERMITTED` at 1,
+  `xn--a.example` `CHARACTER_NOT_PERMITTED` at 0, `bücher..a` `EMPTY_LABEL` at 8 and `bücher.a_b`
+  `LABEL_CHARACTER` at 9; a fault in an earlier label is still that fault. Under `RefuseNoPort` no
+  text moves but from `ALLOW_NO_PORT` to `MISSING_PORT`: a fault of the delimiters or the host comes
+  first as it did, and a fault of a port's characters is of a port that is there. A write refuses a
+  value as the read of its text would: a host name's write is its U-labels, so a name read from an
+  A-label is refused under `RefuseIDN` as one read from a U-label is; and the refusal of a host
+  name's or a host and port's value names the index -1. A format made without the four answers every
+  text and value as before.
 - **Removed**, with the four: `ConstraintAllowIDN`, `ConstraintAllowNoPort`,
   `ConstraintAllowRelative` and `ConstraintAllowFragment`; `HostNameConstraintError`, whose one
   constraint was `ALLOW_IDN`, so a `HostParserError` is a `*HostSyntaxError` alone; and the

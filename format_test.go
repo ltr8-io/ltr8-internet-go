@@ -1037,8 +1037,9 @@ func TestTheWriteRuleOfAHost(t *testing.T) {
 }
 
 // refusedAlike reports whether a write's refusal of a value is the read's of its text: the same,
-// or of a value's syntax, which has no position, the same reason at -1, and of a host and port the
-// same host's reason inside it at -1.
+// or of a value refused under RefuseIDN or RefuseNoPort, which has no position, the same reason at
+// -1, and of a host and port the same host's reason inside it at -1. Every other refusal of a
+// write is held to the read's whole, its index among it.
 func refusedAlike(write, read error) bool {
 	if fmt.Sprint(write) == fmt.Sprint(read) {
 		return true
@@ -1046,10 +1047,12 @@ func refusedAlike(write, read error) bool {
 	switch w := write.(type) {
 	case *internet.HostSyntaxError:
 		r, ok := read.(*internet.HostSyntaxError)
-		return ok && w.Index == -1 && r.Index >= 0 && w.Reason == r.Reason
+		return ok && w.Reason == internet.ReasonInternationalizedLabel && w.Index == -1 && r.Index >= 0 &&
+			w.Reason == r.Reason
 	case *internet.HostPortSyntaxError:
 		r, ok := read.(*internet.HostPortSyntaxError)
-		if !ok || w.Index != -1 || r.Index < 0 || w.Reason != r.Reason {
+		if !ok || w.Reason != internet.ReasonHost && w.Reason != internet.ReasonMissingPort || w.Index != -1 ||
+			r.Index < 0 || w.Reason != r.Reason {
 			return false
 		}
 		wc, rc := errors.Unwrap(w), errors.Unwrap(r)
