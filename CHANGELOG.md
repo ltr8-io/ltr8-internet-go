@@ -108,11 +108,12 @@ every port; its patch is this port's own.
   `xn--a.example` `CHARACTER_NOT_PERMITTED` at 0, `bücher..a` `EMPTY_LABEL` at 8 and `bücher.a_b`
   `LABEL_CHARACTER` at 9; a fault in an earlier label is still that fault. Under `RefuseNoPort` no
   text moves but from `ALLOW_NO_PORT` to `MISSING_PORT`: a fault of the delimiters or the host comes
-  first as it did, and a fault of a port's characters is of a port that is there. A write refuses a
-  value as the read of its text would: a host name's write is its U-labels, so a name read from an
-  A-label is refused under `RefuseIDN` as one read from a U-label is; and the refusal of a host
-  name's or a host and port's value names the index -1. A format made without the four answers every
-  text and value as before.
+  first as it did, and a fault of a port's characters is of a port that is there. A write refuses
+  a value as the read of its text would: a host name's write is its U-labels, so a name read from
+  an A-label is refused under `RefuseIDN` as one read from a U-label is, at the index the read of
+  the written text gives, into that text, which a caller's write refusal is handed: a host and
+  port's `HOST` there, its cause at the same index, and `MISSING_PORT` at the text's length. A
+  format made without the four answers every text and value as before.
 - **Removed**, with the four: `ConstraintAllowIDN`, `ConstraintAllowNoPort`,
   `ConstraintAllowRelative` and `ConstraintAllowFragment`; `HostNameConstraintError`, whose one
   constraint was `ALLOW_IDN`, so a `HostParserError` is a `*HostSyntaxError` alone; and the

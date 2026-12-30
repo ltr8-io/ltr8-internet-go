@@ -64,9 +64,9 @@ type HostNameReadRefusal interface {
 // panics.
 type HostNameWriteRefusal interface {
 	// Syntax is the error for text, which the format's read refuses for the reason at the byte
-	// index into text: the caller's own string, or the empty text of the zero HostName; or, of a
-	// name with an internationalized label that RefuseIDN refuses, the name's Unicode form, for
-	// [ReasonInternationalizedLabel] at -1, since a value has no position.
+	// index into text: the caller's own string, the empty text of the zero HostName, or the
+	// Unicode form of a name with an internationalized label that RefuseIDN refuses, for
+	// [ReasonInternationalizedLabel] at the start of its first such label in that text.
 	Syntax(text string, f *HostNameFormat, reason Reason, index int) error
 }
 
@@ -103,8 +103,9 @@ func (n HostName) hasIDN() bool {
 }
 
 // judgeName judges a name to write: the zero HostName as the read judges the empty text, and a
-// name as the read judges its Unicode form, which RefuseIDN alone can refuse. A value has no
-// position, so that refusal names none.
+// name as the read judges its Unicode form, the text the write makes, which RefuseIDN alone can
+// refuse. The read stops at the first internationalized label, before IDNA's rules, so it
+// allocates nothing.
 func (f *HostNameFormat) judgeName(n HostName) judged {
 	f.check()
 	if n.IsZero() {
@@ -112,15 +113,17 @@ func (f *HostNameFormat) judgeName(n HostName) judged {
 		return j
 	}
 	if f.refuseIDN && n.hasIDN() {
-		return syntaxOf(refusal{ReasonInternationalizedLabel, -1})
+		_, j := judgeHostName(f, n.unicode, false)
+		return j
 	}
 	return judged{}
 }
 
 // Append appends the name's Unicode form, which the format's read reads back to an equal name, and
-// answers the destination. It refuses a name with an internationalized label where RefuseIDN, for
-// [ReasonInternationalizedLabel] at -1, whatever spelling it was read from, and the zero HostName
-// as the read refuses the empty text, ReasonEmpty at 0. The refusal is the format's
+// answers the destination. It refuses a name with an internationalized label where RefuseIDN,
+// whatever spelling it was read from, as the read refuses the Unicode form it would write:
+// [ReasonInternationalizedLabel] at the start of the first such label in that text. It refuses the
+// zero HostName as the read refuses the empty text, ReasonEmpty at 0. The refusal is the format's
 // HostNameWriteRefusal's, by default a [*HostSyntaxError], and beside it the destination is as it
 // was given.
 func (f *HostNameFormat) Append(dst []byte, n HostName) ([]byte, error) {

@@ -109,6 +109,9 @@ func TestTheChecksOfAHostDoNoRefusalsWork(t *testing.T) {
 	name := read(internet.StandardHostName.Parse("www.example.com"))
 	ascii := must(internet.NewHostNameFormat(internet.HostNameOptions{RefuseIDN: true}))
 	idn := read(internet.StandardHostName.Parse("b\u00fccher.example"))
+	narrow := must(internet.NewHostPortFormat(internet.HostPortOptions{RefuseIDN: true, RefuseNoPort: true}))
+	idnPort := read(internet.StandardHostPort.Parse("a.b\u00fccher.example:80"))
+	v6NoPort := read(internet.StandardHostPort.Parse("[2001:db8::1]"))
 	twoAts := []byte("a@@b")
 	for check, f := range map[string]func() bool{
 		"Valid host name, refused":       func() bool { return internet.StandardHostName.Valid("a..example") },
@@ -118,6 +121,10 @@ func TestTheChecksOfAHostDoNoRefusalsWork(t *testing.T) {
 		"Writable host name, zero":       func() bool { return internet.StandardHostName.Writable(internet.HostName{}) },
 		"Writable host name, IDN":        func() bool { return ascii.Writable(idn) },
 		"Writable host, zero":            func() bool { return internet.StandardHost.Writable(internet.Host{}) },
+		"Writable host and port, IDN":    func() bool { return narrow.Writable(idnPort) },
+		"Writable host and port, none":   func() bool { return narrow.Writable(v6NoPort) },
+		"WritableIPv6Bits, none":         func() bool { return narrow.WritableIPv6Bits(0x20010db800000000, 1, -1) },
+		"WritableIPv4Bits, none":         func() bool { return narrow.WritableIPv4Bits(0xffffffff, -1) },
 		"WritableIPv4Bits port, refused": func() bool { return internet.StandardHostPort.WritableIPv4Bits(0, 70000) },
 		"Writable mailbox, zero":         func() bool { return internet.StandardMailbox.Writable(internet.Mailbox{}) },
 		"WritableString mailbox":         func() bool { return internet.StandardMailbox.WritableString("a@b@c") },

@@ -192,15 +192,25 @@ func TestRefuseRelativeAndRefuseFragmentAtTheirEdges(t *testing.T) {
 
 // A write refuses a value as the read of its text would, in the read's order: a host name's write
 // is its U-labels, so a name read from any spelling is refused under RefuseIDN; a host and port's
-// RefuseIDN comes before RefuseNoPort, and both before the bounds. A value has no position, so
-// these refusals name none.
+// RefuseIDN comes before RefuseNoPort, and both before the bounds. Each refusal is the read's of
+// the text the write would make, at the index into that text: the start of the first
+// internationalized label in the U-labels, and the text's length for MISSING_PORT.
 func TestTheWritesOfTheRefusingOptions(t *testing.T) {
 	name := must(internet.NewHostNameFormat(internet.HostNameOptions{RefuseIDN: true}))
-	for _, text := range []string{"xn--bcher-kva.example", "B\u00fccher.example", "a.b\u00fccher"} {
-		v := read(internet.StandardHostName.Parse(text))
+	for _, c := range []struct {
+		text string
+		want string
+	}{
+		{"xn--bcher-kva.example", "host INTERNATIONALIZED_LABEL 0"},
+		{"B\u00fccher.example", "host INTERNATIONALIZED_LABEL 0"},
+		{"a.b\u00fccher", "host INTERNATIONALIZED_LABEL 2"},
+		{"ab.xn--bcher-kva.xn--caf-dma", "host INTERNATIONALIZED_LABEL 3"},
+		{"a-b.c.caf\u00e9.xn--bcher-kva", "host INTERNATIONALIZED_LABEL 6"},
+	} {
+		v := read(internet.StandardHostName.Parse(c.text))
 		out, err := name.Append([]byte("x"), v)
-		if refusalOf(err) != "host INTERNATIONALIZED_LABEL -1" || string(out) != "x" || name.Writable(v) {
-			t.Errorf("%q: %s, %q", text, refusalOf(err), out)
+		if refusalOf(err) != c.want || string(out) != "x" || name.Writable(v) {
+			t.Errorf("%q: %s, %q; want %s", c.text, refusalOf(err), out, c.want)
 		}
 	}
 	if out, err := name.Append(nil, read(internet.StandardHostName.Parse("Example.COM"))); err != nil ||
@@ -216,13 +226,17 @@ func TestTheWritesOfTheRefusingOptions(t *testing.T) {
 	idnLow := read(internet.StandardHostPort.Parse("xn--bcher-kva.example:80"))
 	plainNoPort := read(internet.StandardHostPort.Parse("example.com"))
 	plainLow := read(internet.StandardHostPort.Parse("example.com:80"))
+	laterNoPort := read(internet.StandardHostPort.Parse("a.xn--bcher-kva"))
+	v6NoPort := read(internet.StandardHostPort.Parse("[2001:db8::1]"))
 	for _, c := range []struct {
 		v    internet.HostPort
 		want string
 	}{
-		{idnNoPort, "host-port HOST -1 (host INTERNATIONALIZED_LABEL -1)"},
-		{idnLow, "host-port HOST -1 (host INTERNATIONALIZED_LABEL -1)"},
-		{plainNoPort, "host-port MISSING_PORT -1"},
+		{idnNoPort, "host-port HOST 0 (host INTERNATIONALIZED_LABEL 0)"},
+		{idnLow, "host-port HOST 0 (host INTERNATIONALIZED_LABEL 0)"},
+		{laterNoPort, "host-port HOST 2 (host INTERNATIONALIZED_LABEL 2)"},
+		{plainNoPort, "host-port MISSING_PORT 11"},
+		{v6NoPort, "host-port MISSING_PORT 13"},
 		{plainLow, "host-port MIN_PORT"},
 		{internet.HostPort{}, "host-port HOST 0 (host EMPTY 0)"},
 	} {
@@ -231,8 +245,22 @@ func TestTheWritesOfTheRefusingOptions(t *testing.T) {
 			t.Errorf("%v: %s, %q; want %s", c.v, refusalOf(err), out, c.want)
 		}
 	}
-	if _, err := ports.AppendIPv4Bits(nil, 0x7f000001, -1); refusalOf(err) != "host-port MISSING_PORT -1" {
+	// Under RefuseNoPort alone a name with an internationalized label is written as U-labels, and
+	// MISSING_PORT is at their length, not the A-labels'.
+	noPort := must(internet.NewHostPortFormat(internet.HostPortOptions{RefuseNoPort: true}))
+	idn := read(internet.StandardHostPort.Parse("xn--bcher-kva.example"))
+	if out, err := noPort.Append([]byte("x"), idn); refusalOf(err) != "host-port MISSING_PORT 15" || string(out) != "x" {
+		t.Errorf("a name of U-labels with no port: %s, %q", refusalOf(err), out)
+	}
+	if _, err := ports.AppendIPv4Bits(nil, 0x7f000001, -1); refusalOf(err) != "host-port MISSING_PORT 9" {
 		t.Errorf("AppendIPv4Bits of no port: %s", refusalOf(err))
+	}
+	if _, err := ports.AppendIPv4Bits(nil, 0xffffffff, -1); refusalOf(err) != "host-port MISSING_PORT 15" {
+		t.Errorf("AppendIPv4Bits of no port: %s", refusalOf(err))
+	}
+	if _, err := ports.AppendIPv6Bits(nil, 0x20010db800000000, 1, -1); refusalOf(err) !=
+		"host-port MISSING_PORT 13" {
+		t.Errorf("AppendIPv6Bits of no port: %s", refusalOf(err))
 	}
 	if out, err := ports.AppendIPv6Bits(nil, 0, 1, 8080); err != nil || string(out) != "[::1]:8080" {
 		t.Errorf("AppendIPv6Bits: %q, %v", out, err)
