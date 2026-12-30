@@ -244,9 +244,10 @@ type HostPortReadRefusal interface {
 // must not be nil: a nil one panics.
 type HostPortWriteRefusal interface {
 	// Syntax is the error for text, which the format's read refuses for the reason at the byte
-	// index into text: the caller's own string, or the empty text of a HostPort of the zero Host;
-	// or, of a value that RefuseIDN or RefuseNoPort refuses, the text the write would have
-	// appended, for [ReasonHost] or [ReasonMissingPort] at -1, since a value has no position.
+	// index into text: the caller's own string, the empty text of a HostPort of the zero Host, or,
+	// of a value that RefuseIDN or RefuseNoPort refuses, the text the write would have appended,
+	// with the index the read of that text gives: [ReasonHost] at the start of the name's first
+	// internationalized label, or [ReasonMissingPort] at the text's length.
 	Syntax(text string, f *HostPortFormat, reason Reason, index int) error
 	// Bound is the error for a port that MinPort or MaxPort refuses.
 	Bound(text string, f *HostPortFormat, constraint Constraint, port, bound int) error
@@ -342,8 +343,9 @@ func appendHostPort(dst []byte, h Host, port int) []byte {
 
 // judgeValue judges a host and port to write: a port outside -1 to 65535 has no text, the zero
 // Host is judged as the read judges the empty text, and the rest as the read judges the text it
-// would write: RefuseIDN, then RefuseNoPort, then the bounds. A value has no position, so a
-// refusal of the two names none, and the host's refusal inside HOST none either.
+// would write: RefuseIDN, then RefuseNoPort, then the bounds. Each refusal is at the index that
+// read gives, and HOST's cause at its own: the host's text begins the written text, so the name's
+// refusal is at the same index in both. None allocates.
 func (f *HostPortFormat) judgeValue(h Host, port int) judged {
 	f.check()
 	switch {
@@ -353,13 +355,25 @@ func (f *HostPortFormat) judgeValue(h Host, port int) judged {
 		_, j := judgeHostPort(f, "", false)
 		return j
 	case f.refuseIDN && h.name.hasIDN():
-		j := syntaxOf(refusal{ReasonHost, -1})
-		j.cause = refusal{ReasonInternationalizedLabel, -1}
+		_, _, _, r := scanName(h.name.unicode, false, true)
+		j := syntaxOf(refusal{ReasonHost, r.index})
+		j.cause = r
 		return j
 	case f.refuseNoPort && port < 0:
-		return syntaxOf(refusal{ReasonMissingPort, -1})
+		var b [len("[ffff:ffff:ffff:ffff:ffff:ffff:255.255.255.255]")]byte
+		return syntaxOf(refusal{ReasonMissingPort, hostTextLength(b[:0], h)})
 	}
 	return f.violation(port >= 0, port)
+}
+
+// hostTextLength is the length of the host's text as a host and port writes it, a name's Unicode
+// form or an address's text, an IPv6 address in brackets: the text's length where it has no port.
+// An address is written into buf, which is large enough for any, so that nothing is allocated.
+func hostTextLength(buf []byte, h Host) int {
+	if !h.addr.IsValid() {
+		return len(h.name.unicode)
+	}
+	return len(appendHostPort(buf, h, -1))
 }
 
 func portOf(h HostPort) int {
@@ -372,8 +386,10 @@ func portOf(h HostPort) int {
 // Append appends the host and port as [HostPort.String] writes it, which the format's read reads
 // back to an equal value, and answers the destination. It refuses what the options refuse, and a
 // HostPort of the zero Host as the read refuses the empty text, ReasonHost at 0. Under RefuseIDN a
-// host that is a name with an internationalized label is ReasonHost at -1, whatever spelling it was
-// read from, and under RefuseNoPort a value with no port is ReasonMissingPort at -1. The refusal is
+// host that is a name with an internationalized label is refused whatever spelling it was read
+// from, and under RefuseNoPort a value with no port, each as the read refuses the text the write
+// would make: ReasonHost at the start of the name's first internationalized label, its cause
+// ReasonInternationalizedLabel there, and ReasonMissingPort at the text's length. The refusal is
 // the format's HostPortWriteRefusal's, by default a [*HostPortSyntaxError] or a
 // [*HostPortConstraintError], and beside it the destination is as it was given.
 func (f *HostPortFormat) Append(dst []byte, h HostPort) ([]byte, error) {

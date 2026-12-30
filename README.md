@@ -71,8 +71,11 @@ option:
 
 A write refuses a value as the read of its text would: a host name's write is its U-labels, so a
 name with an internationalized label is refused under `RefuseIDN` whatever spelling it was read
-from. A value has no position, so a host name's and a host and port's refusal of a value under these
-names the index -1; a reference's write is of its text, and is refused at the read's index.
+from. The refusal is the read's of the text the write would make, with its index into that text, and
+a caller's write refusal is handed that text: a host name's `INTERNATIONALIZED_LABEL` at the start
+of its first internationalized label, a host and port's `HOST` there with its cause at the same
+index, and `MISSING_PORT` at the text's length. A reference's write is of its text, and is refused
+at the read's index.
 
 A format reads a text in fifteen ways: `Parse` the whole of a string, `ParseRange` a range of one,
 and `ParseBytes` a range of octets, each with a quiet `TryParse...` that answers false where the

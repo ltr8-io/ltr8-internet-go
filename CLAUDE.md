@@ -227,7 +227,8 @@ Each is easy to break silently; the test that holds it is named.
   `HOST` under `RefuseIDN` unwraps to the host's `INTERNATIONALIZED_LABEL`
   (`TestRefuseIDNAtItsEdges`, `TestRefuseNoPortAtItsEdges`,
   `TestRefuseRelativeAndRefuseFragmentAtTheirEdges`). A write of a value under them refuses as the
-  read of its text, at the index -1 (`TestTheWritesOfTheRefusingOptions`).
+  read of the text it would write, at the read's index into that text, the cause at its own
+  (`TestTheWritesOfTheRefusingOptions`).
 - **The kinds of the surface are types of their own**, and the errors are pointers that wrap
   nothing but a host and port's (`TestTheKindsOfTheSurface`). The options a format answers are
   copies, in order (`TestOptionsAreCopies`, `TestOptionsAreInOrderByAddressThenLength`).

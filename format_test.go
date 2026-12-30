@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math/rand/v2"
 	"net/netip"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -830,6 +831,9 @@ func TestACallersRefusalOfAHostIsHandedWhatItSays(t *testing.T) {
 	err2 := func(_ any, err error) error { return err }
 	idn, _ := internet.StandardHostName.Parse("b\u00fccher.example")
 	idnPort, _ := internet.StandardHostPort.Parse("b\u00fccher.example:80")
+	later, _ := internet.StandardHostName.Parse("a.xn--bcher-kva.de")
+	laterPort, _ := internet.StandardHostPort.Parse("a.xn--bcher-kva.de:80")
+	laterNoPort, _ := internet.StandardHostPort.Parse("a.xn--bcher-kva.de")
 	wide, _ := internet.NewMailboxFormat(internet.MailboxOptions{AllowDotAtomDomain: true, AllowInternationalized: true})
 	long, _ := wide.Parse("\U0001F600@\U0001F600.\U0001F600\U0001F600\U0001F600\U0001F600\U0001F600")
 	for _, tc := range []struct {
@@ -846,7 +850,9 @@ func TestACallersRefusalOfAHostIsHandedWhatItSays(t *testing.T) {
 		}, `read Syntax "xxn--bcher-kva.de" 1 17 INTERNATIONALIZED_LABEL 1`},
 		{"name ParseRange, a later label", func() error { return err2(r.name.ParseRange("xa.XN--bcher-kva.de", 1, 19)) },
 			`read Syntax "xa.XN--bcher-kva.de" 1 19 INTERNATIONALIZED_LABEL 3`},
-		{"name Append", func() error { return err2(r.name.Append(nil, idn)) }, `write Syntax "b\u00fccher.example" INTERNATIONALIZED_LABEL -1`},
+		{"name Append", func() error { return err2(r.name.Append(nil, idn)) }, `write Syntax "b\u00fccher.example" INTERNATIONALIZED_LABEL 0`},
+		{"name Append, a later label", func() error { return err2(r.name.Append(nil, later)) },
+			`write Syntax "a.b\u00fccher.de" INTERNATIONALIZED_LABEL 2`},
 		{"name AppendString", func() error { return err2(r.name.AppendString(nil, "a.xn--bcher-kva.de")) },
 			`write Syntax "a.xn--bcher-kva.de" INTERNATIONALIZED_LABEL 2`},
 		{"name Append of zero", func() error { return err2(r.name.Append(nil, internet.HostName{})) }, `write Syntax "" EMPTY 0`},
@@ -861,10 +867,16 @@ func TestACallersRefusalOfAHostIsHandedWhatItSays(t *testing.T) {
 		{"port MaxPort", func() error { return err2(r.port.Parse("[::1]:8081")) }, `read Bound "[::1]:8081" 0 10 MAX_PORT 8081 8080`},
 		{"port IDN", func() error { return err2(r.port.ParseRange("xa.b\u00fccher.example:80", 1, 21)) },
 			`read Syntax "xa.b\u00fccher.example:80" 1 21 HOST 3`},
-		{"port Append", func() error { return err2(r.port.Append(nil, idnPort)) }, `write Syntax "b\u00fccher.example:80" HOST -1`},
+		{"port Append", func() error { return err2(r.port.Append(nil, idnPort)) }, `write Syntax "b\u00fccher.example:80" HOST 0`},
+		{"port Append, a later label", func() error { return err2(r.port.Append(nil, laterPort)) },
+			`write Syntax "a.b\u00fccher.de:80" HOST 2`},
+		{"port Append, none", func() error { return err2(r.port.Append(nil, laterNoPort)) },
+			`write Syntax "a.b\u00fccher.de" HOST 2`},
+		{"port AppendIPv6Bits, none", func() error { return err2(r.port.AppendIPv6Bits(nil, 0, 1, -1)) },
+			`write Syntax "[::1]" MISSING_PORT 5`},
 		{"port AppendIPv6Bits", func() error { return err2(r.port.AppendIPv6Bits(nil, 0, 1, 9000)) }, `write Bound "[::1]:9000" MAX_PORT 9000 8080`},
 		{"port AppendIPv4Bits, none", func() error { return err2(r.port.AppendIPv4Bits(nil, 0x7f000001, -1)) },
-			`write Syntax "127.0.0.1" MISSING_PORT -1`},
+			`write Syntax "127.0.0.1" MISSING_PORT 9`},
 		{"port AppendIPv4Bits, past", func() error { return err2(r.port.AppendIPv4Bits(nil, 0, 65536)) }, `write Unwritable PORT`},
 		{"port Append of zero", func() error { return err2(r.port.Append(nil, internet.HostPort{})) }, `write Syntax "" HOST 0`},
 		{"mailbox Parse", func() error { return err2(r.box.Parse("a@b")) }, `read Length "a@b" 0 3 MIN_LENGTH 3 4`},
@@ -1012,6 +1024,27 @@ func TestTheWriteRuleOfAHost(t *testing.T) {
 				if _, rerr := f.Parse(string(out)); rerr != nil {
 					t.Fatalf("%q: %v", out, rerr)
 				}
+			} else if port >= -1 && port <= 65535 {
+				text := hostPortText(netip.AddrFrom4([4]byte{byte(bits >> 24), byte(bits >> 16), byte(bits >> 8),
+					byte(bits)}).String(), port)
+				if _, rerr := f.Parse(text); !refusedAlike(err, rerr) {
+					t.Fatalf("%q: AppendIPv4Bits refuses with %v, the read with %v", text, err, rerr)
+				}
+			}
+			hi, lo := rnd.Uint64(), rnd.Uint64()
+			out, err = f.AppendIPv6Bits(nil, hi, lo, port)
+			if (err == nil) != f.WritableIPv6Bits(hi, lo, port) {
+				t.Fatalf("%016x%016x:%d: AppendIPv6Bits %v and WritableIPv6Bits disagree", hi, lo, port, err)
+			}
+			if err == nil {
+				if _, rerr := f.Parse(string(out)); rerr != nil {
+					t.Fatalf("%q: %v", out, rerr)
+				}
+			} else if port >= -1 && port <= 65535 {
+				text := hostPortText("["+addrOf6(hi, lo).String()+"]", port)
+				if _, rerr := f.Parse(text); !refusedAlike(err, rerr) {
+					t.Fatalf("%q: AppendIPv6Bits refuses with %v, the read with %v", text, err, rerr)
+				}
 			}
 		}
 		local := []string{"a", "\u00e9", "a.b", "a..b", "x"}[rnd.IntN(5)]
@@ -1036,32 +1069,25 @@ func TestTheWriteRuleOfAHost(t *testing.T) {
 	}
 }
 
-// refusedAlike reports whether a write's refusal of a value is the read's of its text: the same,
-// or of a value refused under RefuseIDN or RefuseNoPort, which has no position, the same reason at
-// -1, and of a host and port the same host's reason inside it at -1. Every other refusal of a
-// write is held to the read's whole, its index among it.
+// refusedAlike reports whether a write's refusal of a value is the read's of the text the write
+// would make, whole: the same type, reason and index, and the same cause, with its own reason and
+// index, all the way down.
 func refusedAlike(write, read error) bool {
-	if fmt.Sprint(write) == fmt.Sprint(read) {
-		return true
+	if write == nil || read == nil {
+		return write == nil && read == nil
 	}
-	switch w := write.(type) {
-	case *internet.HostSyntaxError:
-		r, ok := read.(*internet.HostSyntaxError)
-		return ok && w.Reason == internet.ReasonInternationalizedLabel && w.Index == -1 && r.Index >= 0 &&
-			w.Reason == r.Reason
-	case *internet.HostPortSyntaxError:
-		r, ok := read.(*internet.HostPortSyntaxError)
-		if !ok || w.Reason != internet.ReasonHost && w.Reason != internet.ReasonMissingPort || w.Index != -1 ||
-			r.Index < 0 || w.Reason != r.Reason {
-			return false
-		}
-		wc, rc := errors.Unwrap(w), errors.Unwrap(r)
-		if wc == nil || rc == nil {
-			return wc == nil && rc == nil
-		}
-		return refusedAlike(wc, rc)
+	if fmt.Sprintf("%T %v", write, write) != fmt.Sprintf("%T %v", read, read) {
+		return false
 	}
-	return false
+	return refusedAlike(errors.Unwrap(write), errors.Unwrap(read))
+}
+
+// hostPortText is a host's text and a port, -1 for none, as a host and port writes them.
+func hostPortText(host string, port int) string {
+	if port < 0 {
+		return host
+	}
+	return host + ":" + strconv.Itoa(port)
 }
 
 type iriRead struct{ *calls }
