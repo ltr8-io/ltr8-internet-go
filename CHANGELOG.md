@@ -41,6 +41,13 @@ every port; its patch is this port's own.
   port of -1 for none; a port outside -1 to 65535 is a `*TextError` of `PORT`. A host and port's
   refusal has `Bound` for `MinPort` and `MaxPort`, and a mailbox's `Length`, handed the count and
   the bound.
+- **A host and port's `Syntax` is handed the host's reason.** `HostPortReadRefusal.Syntax` and
+  `HostPortWriteRefusal.Syntax` take a last argument, `hostReason Reason`: for `HOST` and
+  `HOST_TOO_LONG` the reason the host is refused for under the format's options, which is the
+  reason of the library's own refusal's cause, and `""` for every other reason. `xn--zz:80` is
+  `HOST` at 0 for `NOT_AN_A_LABEL`, and under `RefuseIDN` for `INTERNATIONALIZED_LABEL`, so a
+  caller words its refusal from the argument and reads the text no second time. A caller's type
+  that implements either interface without the argument no longer compiles.
 - **Removed**, with the parsers they were: `ParseHostName`, `ValidHostName`, `ParseHost`,
   `ValidHost`, `ParseHostPort`, `ValidHostPort`, `ParseMailbox`, `ValidMailbox`, `HostNameParser`,
   `NewHostNameParser`, `HostPortParser`, `NewHostPortParser`, `MailboxParser` and

@@ -2093,8 +2093,8 @@ func (r callerHostWriteRefusal) Syntax(text string, f *internet.HostFormat, reas
 
 type callerHostPortReadRefusal struct{ c *Caller }
 
-func (r callerHostPortReadRefusal) Syntax(text string, from, to int, f *internet.HostPortFormat, reason internet.Reason, index int) error {
-	return r.c.Call("Syntax", text, from, to, f, reason, index)
+func (r callerHostPortReadRefusal) Syntax(text string, from, to int, f *internet.HostPortFormat, reason internet.Reason, index int, hostReason internet.Reason) error {
+	return r.c.Call("Syntax", text, from, to, f, reason, index, hostReason)
 }
 
 func (r callerHostPortReadRefusal) Bound(text string, from, to int, f *internet.HostPortFormat, constraint internet.Constraint, port, bound int) error {
@@ -2103,8 +2103,8 @@ func (r callerHostPortReadRefusal) Bound(text string, from, to int, f *internet.
 
 type callerHostPortWriteRefusal struct{ c *Caller }
 
-func (r callerHostPortWriteRefusal) Syntax(text string, f *internet.HostPortFormat, reason internet.Reason, index int) error {
-	return r.c.Call("Syntax", text, f, reason, index)
+func (r callerHostPortWriteRefusal) Syntax(text string, f *internet.HostPortFormat, reason internet.Reason, index int, hostReason internet.Reason) error {
+	return r.c.Call("Syntax", text, f, reason, index, hostReason)
 }
 
 func (r callerHostPortWriteRefusal) Bound(text string, f *internet.HostPortFormat, constraint internet.Constraint, port, bound int) error {

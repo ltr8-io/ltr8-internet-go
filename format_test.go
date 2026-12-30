@@ -760,8 +760,9 @@ func (w hostWrite) Syntax(text string, _ *internet.HostFormat, reason internet.R
 
 type portRead struct{ *calls }
 
-func (r portRead) Syntax(text string, from, to int, _ *internet.HostPortFormat, reason internet.Reason, i int) error {
-	return r.add("read Syntax %+q %d %d %s %d", text, from, to, reason, i)
+func (r portRead) Syntax(text string, from, to int, _ *internet.HostPortFormat, reason internet.Reason, i int,
+	host internet.Reason) error {
+	return r.add("read Syntax %+q %d %d %s %d %q", text, from, to, reason, i, host)
 }
 
 func (r portRead) Bound(text string, from, to int, _ *internet.HostPortFormat, c internet.Constraint, port, bound int) error {
@@ -770,8 +771,9 @@ func (r portRead) Bound(text string, from, to int, _ *internet.HostPortFormat, c
 
 type portWrite struct{ *calls }
 
-func (w portWrite) Syntax(text string, _ *internet.HostPortFormat, reason internet.Reason, i int) error {
-	return w.add("write Syntax %+q %s %d", text, reason, i)
+func (w portWrite) Syntax(text string, _ *internet.HostPortFormat, reason internet.Reason, i int,
+	host internet.Reason) error {
+	return w.add("write Syntax %+q %s %d %q", text, reason, i, host)
 }
 
 func (w portWrite) Bound(text string, _ *internet.HostPortFormat, c internet.Constraint, port, bound int) error {
@@ -864,27 +866,27 @@ func TestACallersRefusalOfAHostIsHandedWhatItSays(t *testing.T) {
 		{"host Parse", func() error { return err2(r.host.ParseRange("x1.2.3.4.5", 1, 10)) }, `read Syntax "x1.2.3.4.5" 1 10 NOT_IPV4 8`},
 		{"host Append of zero", func() error { return err2(r.host.Append(nil, internet.Host{})) }, `write Syntax "" EMPTY 0`},
 		{"host AppendString", func() error { return err2(r.host.AppendString(nil, "[::1")) }, `write Syntax "[::1" NOT_IPV6 4`},
-		{"port Parse", func() error { return err2(r.port.Parse("a:99999")) }, `read Syntax "a:99999" 0 7 PORT_RANGE 2`},
-		{"port no port", func() error { return err2(r.port.ParseRange("xa", 1, 2)) }, `read Syntax "xa" 1 2 MISSING_PORT 2`},
-		{"port empty port", func() error { return err2(r.port.ParseRange("xa:y", 1, 3)) }, `read Syntax "xa:y" 1 3 MISSING_PORT 3`},
+		{"port Parse", func() error { return err2(r.port.Parse("a:99999")) }, `read Syntax "a:99999" 0 7 PORT_RANGE 2 ""`},
+		{"port no port", func() error { return err2(r.port.ParseRange("xa", 1, 2)) }, `read Syntax "xa" 1 2 MISSING_PORT 2 ""`},
+		{"port empty port", func() error { return err2(r.port.ParseRange("xa:y", 1, 3)) }, `read Syntax "xa:y" 1 3 MISSING_PORT 3 ""`},
 		{"port MinPort", func() error { return err2(r.port.ParseBytes([]byte("a:79"), 0, 4)) }, `read Bound "a:79" 0 4 MIN_PORT 79 80`},
 		{"port MaxPort", func() error { return err2(r.port.Parse("[::1]:8081")) }, `read Bound "[::1]:8081" 0 10 MAX_PORT 8081 8080`},
 		{"port IDN", func() error { return err2(r.port.ParseRange("xa.b\u00fccher.example:80", 1, 21)) },
-			`read Syntax "xa.b\u00fccher.example:80" 1 21 HOST 3`},
-		{"port Append", func() error { return err2(r.port.Append(nil, idnPort)) }, `write Syntax "b\u00fccher.example:80" HOST 0`},
+			`read Syntax "xa.b\u00fccher.example:80" 1 21 HOST 3 "INTERNATIONALIZED_LABEL"`},
+		{"port Append", func() error { return err2(r.port.Append(nil, idnPort)) }, `write Syntax "b\u00fccher.example:80" HOST 0 "INTERNATIONALIZED_LABEL"`},
 		{"port Append, a later label", func() error { return err2(r.port.Append(nil, laterPort)) },
-			`write Syntax "a.b\u00fccher.de:80" HOST 2`},
+			`write Syntax "a.b\u00fccher.de:80" HOST 2 "INTERNATIONALIZED_LABEL"`},
 		{"port Append, none", func() error { return err2(r.port.Append(nil, laterNoPort)) },
-			`write Syntax "a.b\u00fccher.de" HOST 2`},
+			`write Syntax "a.b\u00fccher.de" HOST 2 "INTERNATIONALIZED_LABEL"`},
 		{"port Append of a U-label, none", func() error { return err2(r.noPort.Append(nil, idnNoPort)) },
-			`write Syntax "b\u00fccher.example" MISSING_PORT 15`},
+			`write Syntax "b\u00fccher.example" MISSING_PORT 15 ""`},
 		{"port AppendIPv6Bits, none", func() error { return err2(r.port.AppendIPv6Bits(nil, 0, 1, -1)) },
-			`write Syntax "[::1]" MISSING_PORT 5`},
+			`write Syntax "[::1]" MISSING_PORT 5 ""`},
 		{"port AppendIPv6Bits", func() error { return err2(r.port.AppendIPv6Bits(nil, 0, 1, 9000)) }, `write Bound "[::1]:9000" MAX_PORT 9000 8080`},
 		{"port AppendIPv4Bits, none", func() error { return err2(r.port.AppendIPv4Bits(nil, 0x7f000001, -1)) },
-			`write Syntax "127.0.0.1" MISSING_PORT 9`},
+			`write Syntax "127.0.0.1" MISSING_PORT 9 ""`},
 		{"port AppendIPv4Bits, past", func() error { return err2(r.port.AppendIPv4Bits(nil, 0, 65536)) }, `write Unwritable PORT`},
-		{"port Append of zero", func() error { return err2(r.port.Append(nil, internet.HostPort{})) }, `write Syntax "" HOST 0`},
+		{"port Append of zero", func() error { return err2(r.port.Append(nil, internet.HostPort{})) }, `write Syntax "" HOST 0 "EMPTY"`},
 		{"mailbox Parse", func() error { return err2(r.box.Parse("a@b")) }, `read Length "a@b" 0 3 MIN_LENGTH 3 4`},
 		{"mailbox ParseRange", func() error { return err2(r.box.ParseRange("x\U0001F600@b.cdefgh", 1, 13)) },
 			`read Length "x\U0001f600@b.cdefgh" 1 13 MAX_LENGTH 9 8`},

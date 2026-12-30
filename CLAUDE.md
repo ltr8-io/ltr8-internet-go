@@ -288,7 +288,12 @@ Each is easy to break silently; the test that holds it is named.
   handed the text, its range and an index from the text's start, and a write's the text it would
   write and never the value (`TestACallersRefusalIsHandedWhatItSays`,
   `TestACallersRefusalOfAHostIsHandedWhatItSays`,
-  `TestACallersRefusalOfAReferenceIsHandedWhatItSays`); a read of a string hands the very string,
+  `TestACallersRefusalOfAReferenceIsHandedWhatItSays`). A host and port's `Syntax` is handed the
+  host's reason for `HOST` and `HOST_TOO_LONG`, the reason of the library's own refusal's cause
+  under the format's options, and `""` for every other reason, of a read and of a write
+  (`TestACallersRefusalOfAHostAndPortIsHandedTheHostsReason`,
+  `TestTheHostsReasonOfXnZzIsTheFormatsOwn`,
+  `TestAWriteOfAHostAndPortValueIsHandedTheHostsReason`). A read of a string hands the very string,
   and one of octets a string of its own, of the octets up to the range's end
   (`TestARefusalIsHandedTheVeryText`, `TestARefusalOfOctetsIsHandedTheTextToTheRangesEnd`). A range
   out of the text panics with the library's message, and a range of octets past their length
