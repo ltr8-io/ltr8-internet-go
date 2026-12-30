@@ -13,8 +13,8 @@ import (
 var (
 	iriTexts = []string{"http://a b/", "", "ftp://example.com/", "/relative", "http://example.com/#f",
 		"http://example.com/" + strings.Repeat("a", 40), "a:", "http://\u00e9.example/\xff"}
-	iriWidth = internet.IRIOptions{Schemes: []string{"http"}, AllowRelative: new(false),
-		AllowFragment: new(false), MinLength: new(int64(3)), MaxLength: new(int64(40))}
+	iriWidth = internet.IRIOptions{Schemes: []string{"http"}, RefuseRelative: true,
+		RefuseFragment: true, MinLength: new(int64(3)), MaxLength: new(int64(40))}
 	templateTexts = []string{"{", "", "/a{+b}", "/" + strings.Repeat("a", 40), "/a{b}\xff"}
 	templateWidth = internet.URITemplateOptions{MinLength: new(int64(1)), MaxLength: new(int64(40)),
 		MaxLevel: new(1)}

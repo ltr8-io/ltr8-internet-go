@@ -56,8 +56,7 @@ func TestNoReadAllocatesWhereItNeedNot(t *testing.T) {
 	hn, _ := internet.StandardHostName.Parse("b\u00fccher.example")
 	hp, _ := internet.StandardHostPort.Parse("www.example.com:8080")
 	mb, _ := internet.StandardMailbox.Parse("user.name@example.com")
-	no := false
-	noIDN, _ := internet.NewHostNameFormat(internet.HostNameOptions{AllowIDN: &no})
+	noIDN, _ := internet.NewHostNameFormat(internet.HostNameOptions{RefuseIDN: true})
 	ref := []byte("HTTPS://user@example.org:8443/a/b?c=d#e")
 	schemes, _ := internet.NewIRIFormat(internet.IRIOptions{Schemes: []string{"http", "https"}})
 	ir, _ := internet.StandardIRI.Parse("https://example.org/a?b#c")

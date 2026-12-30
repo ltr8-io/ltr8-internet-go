@@ -1116,13 +1116,13 @@ func validHostName[T text](f *HostNameFormat, part T) bool {
 	return j.ok()
 }
 
-// Parse reads text as a host name by RFC 1123 section 2.1 and IDNA2008, and holds it to AllowIDN.
-// ASCII letters are folded to lower case first, and nothing else is mapped: UTS #46 is not
+// Parse reads text as a host name by RFC 1123 section 2.1 and IDNA2008, under RefuseIDN where it is
+// set. ASCII letters are folded to lower case first, and nothing else is mapped: UTS #46 is not
 // applied. A label of ASCII is letters, digits and hyphens, an A-label where it begins "xn--"; a
 // label beyond ASCII is a U-label of RFC 5892's code points. The name is judged by the Unicode of
 // the Go that builds the program, and by ltr8-unicode-identifier's answers. The refusal is the
-// format's HostNameReadRefusal's, by default a [*HostSyntaxError] or a
-// [*HostNameConstraintError], and the HostName beside it is the zero one.
+// format's HostNameReadRefusal's, by default a [*HostSyntaxError], and the HostName beside it is
+// the zero one.
 func (f *HostNameFormat) Parse(text string) (HostName, error) {
 	return parseHostName(f, text, 0, len(text))
 }
@@ -1529,10 +1529,11 @@ func validHostPort[T text](f *HostPortFormat, part T) bool {
 // their fields. The delimiters are found first: a text that begins "[" has its host to the first
 // "]", which only ":" or the end may follow; any other has its host to the first ":", and a second
 // ":" is an IPv6 address written without brackets. The host is then read as [StandardHost] reads
-// it, and the port is digits alone, 0 to 65535, with leading zeros read as the number. An empty
-// port is no port. The refusal is the format's HostPortReadRefusal's, by default a
-// [*HostPortSyntaxError], which unwraps to the host's refusal, or a [*HostPortConstraintError], and
-// the HostPort beside it is the zero one.
+// it, a name under RefuseIDN where it is set; then under RefuseNoPort a port's absence is refused;
+// and the port is digits alone, 0 to 65535, with leading zeros read as the number. An empty port is
+// no port. MinPort and MaxPort are judged last. The refusal is the format's HostPortReadRefusal's,
+// by default a [*HostPortSyntaxError], which unwraps to the host's refusal, or a
+// [*HostPortConstraintError], and the HostPort beside it is the zero one.
 func (f *HostPortFormat) Parse(text string) (HostPort, error) {
 	return parseHostPort(f, text, 0, len(text))
 }
@@ -1946,8 +1947,8 @@ func validIRI[T text](f *IRIFormat, part T) bool {
 
 // Parse reads text as a reference under the format's grammar, RFC 3987's IRI-reference or RFC
 // 3986's URI-reference. The length is judged first, in code points, before a character is read;
-// then the grammar, a text that is no reference refused for its first fault; then the options in
-// the order AllowRelative, Schemes, AllowFragment. Nothing is resolved, normalised, case-folded or
+// then the grammar, under RefuseRelative and RefuseFragment, a text that is no reference refused
+// for its first fault; then Schemes. Nothing is resolved, normalised, case-folded or
 // percent-decoded. The refusal is the format's IRIReadRefusal's, by default an [*IRISyntaxError]
 // or an [*IRIConstraintError], and the IRI beside it is the zero one.
 func (f *IRIFormat) Parse(text string) (IRI, error) { return parseIRI(f, text, 0, len(text)) }

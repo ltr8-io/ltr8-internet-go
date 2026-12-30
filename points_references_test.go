@@ -59,7 +59,7 @@ func TestAWriteOfAReferenceTrustsNothingItIsHanded(t *testing.T) {
 			t.Errorf("%s: %q, %v, want the empty text", name, out, err)
 		}
 	}
-	absolute := must(internet.NewIRIFormat(internet.IRIOptions{AllowRelative: new(false)}))
+	absolute := must(internet.NewIRIFormat(internet.IRIOptions{RefuseRelative: true}))
 	if _, err := appended(t, "zero IRI, no relative", func(d []byte) ([]byte, error) { return absolute.Append(d, internet.IRI{}) }); describe(err) !=
 		readOf(absolute, "") || absolute.Writable(internet.IRI{}) {
 		t.Errorf("the zero IRI to a format of no relative reference: %s", describe(err))
@@ -88,7 +88,7 @@ func TestNothingOfTheCallersIsKeptByAReference(t *testing.T) {
 // The quiet read by a value function agrees with the read, of the empty text among them.
 func TestTheQuietValueReadOfAReferenceAgrees(t *testing.T) {
 	parts := func(ref string, _, _, _, _ int, _ string, _, _, _, _ int) string { return ref }
-	absolute := must(internet.NewIRIFormat(internet.IRIOptions{AllowRelative: new(false)}))
+	absolute := must(internet.NewIRIFormat(internet.IRIOptions{RefuseRelative: true}))
 	for _, f := range []*internet.IRIFormat{internet.StandardIRI, internet.StandardURI, absolute} {
 		for _, text := range []string{"", "a:", "/a", "%", "http://\u00e9/", "a:\xff"} {
 			v, err := internet.ParseIRIValue(f, text, parts)

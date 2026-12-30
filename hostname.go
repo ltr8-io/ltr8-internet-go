@@ -69,8 +69,9 @@ func indexIf(whole bool, label string, n int) int {
 // judgeLabel judges one label, the span of text from start, and answers its A-label and U-label
 // forms. A label of letters, digits and hyphens is plain, its own two forms, and they are not
 // made. A label that is not plain is made a string to be judged, since the Unicode library reads
-// strings: such a label allocates by its forms in any case.
-func judgeLabel[T text](label T, start int) (forms labelForms, plain bool, f refusal) {
+// strings: such a label allocates by its forms in any case. Where refuseIDN, a label that begins
+// "xn--" or holds an octet beyond ASCII is refused once its size is judged, before IDNA's rules.
+func judgeLabel[T text](label T, start int, refuseIDN bool) (forms labelForms, plain bool, f refusal) {
 	// A label of ASCII is as many characters as octets. Another is counted by ltr8-unicode-units,
 	// which counts each ill-formed subpart of UTF-8 as one and settles most labels by their size.
 	beyond := false
@@ -82,6 +83,11 @@ func judgeLabel[T text](label T, start int) (forms labelForms, plain bool, f ref
 	}
 	if beyond && longerThan(label, maxULabelChars) || !beyond && len(label) > maxLabelOctets {
 		return labelForms{}, false, refusal{ReasonLabelTooLong, start}
+	}
+	// The label is in lower case, so "XN--" is met as "xn--"; and an octet of no UTF-8 is beyond
+	// ASCII as a character is.
+	if refuseIDN && (beyond || hasPrefix(label, "xn--")) {
+		return labelForms{}, false, refusal{ReasonInternationalizedLabel, start}
 	}
 	if !beyond {
 		if hasPrefix(label, "xn--") {
@@ -166,8 +172,9 @@ func nextDot[T text](text T, start int) int {
 
 // scanName reads a host name by RFC 1123 section 2.1 and IDNA2008, and answers its A-label and
 // U-label forms, both in lower case, and whether a label is an A-label or a U-label. Where build is
-// false it answers neither form, and allocates nothing for a name of ASCII in lower case.
-func scanName[T text](text T, build bool) (ascii, uni string, idn bool, f refusal) {
+// false it answers neither form, and allocates nothing for a name of ASCII in lower case. Where
+// refuseIDN, an internationalized label is refused in its place among the labels.
+func scanName[T text](text T, build, refuseIDN bool) (ascii, uni string, idn bool, f refusal) {
 	if len(text) == 0 {
 		return "", "", false, refusal{ReasonEmpty, 0}
 	}
@@ -190,7 +197,7 @@ func scanName[T text](text T, build bool) (ascii, uni string, idn bool, f refusa
 		if end == start {
 			return "", "", false, refusal{ReasonEmptyLabel, start}
 		}
-		j, plain, f := judgeLabel(text[start:end], start)
+		j, plain, f := judgeLabel(text[start:end], start, refuseIDN)
 		if f.reason != "" {
 			return "", "", false, f
 		}
@@ -328,8 +335,9 @@ func HostOfAddr(a netip.Addr) (Host, error) {
 	return Host{addr: a}, nil
 }
 
-// scanHost reads a host. Where build is false it answers no name, but whether it is an IDN.
-func scanHost[T text](text T, build bool) (Host, bool, refusal) {
+// scanHost reads a host. Where build is false it answers no name, but whether it is an IDN. Where
+// refuseIDN, a name is read as [HostNameOptions.RefuseIDN] reads it.
+func scanHost[T text](text T, build, refuseIDN bool) (Host, bool, refusal) {
 	if len(text) != 0 && (text[0] == '[' || indexByte(text, ':') >= 0) {
 		h, r := scanHostV6(text)
 		return h, false, r
@@ -339,7 +347,7 @@ func scanHost[T text](text T, build bool) (Host, bool, refusal) {
 	} else if len(text) != 0 && onlyDigitsAndDots(text) {
 		return Host{}, false, refusal{ReasonNotIPv4, r.index}
 	}
-	a, u, idn, f := scanName(text, build)
+	a, u, idn, f := scanName(text, build, refuseIDN)
 	if f.reason != "" {
 		return Host{}, false, f
 	}

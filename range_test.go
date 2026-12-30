@@ -256,7 +256,7 @@ func TestARefusalOfOctetsIsHandedTheTextToTheRangesEnd(t *testing.T) {
 	}{
 		{"URI", func() error { return err2(f.uri.ParseBytes([]byte("xa:%zz secret"), 1, 6)) }, `read Syntax "xa:%zz" 1 6 PERCENT_ENCODING 3`},
 		{"IRI", func() error { return err2(f.iri.ParseStringBytes([]byte("/abcd secret"), 0, 5)) },
-			`read Constraint "/abcd" 0 5 ALLOW_RELATIVE -1`},
+			`read Syntax "/abcd" 0 5 MISSING_SCHEME 0`},
 		{"IRI value", func() error {
 			return err2(internet.ParseIRIValueBytes(f.iri, []byte("a: secret"), 0, 2, iriParts))
 		}, `read Length "a:" 0 2 MIN_LENGTH 2 4`},

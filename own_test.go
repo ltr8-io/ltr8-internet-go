@@ -98,7 +98,7 @@ func TestTheAccessorsAnswerTheOptions(t *testing.T) {
 		t.Errorf("an empty Excluding is not unset: %v, %v", got, ok)
 	}
 	if f := internet.StandardIRI; f.Grammar() != internet.GrammarIRI || f.MaxLength() != 8192 || f.MinLength() != 0 ||
-		!f.AllowRelative() || !f.AllowFragment() {
+		f.RefuseRelative() || f.RefuseFragment() {
 		t.Error("the standard IRI format's options")
 	}
 	if got, ok := internet.StandardURI.Schemes(); internet.StandardURI.Grammar() != internet.GrammarURI || ok ||
@@ -118,16 +118,30 @@ func TestTheAccessorsAnswerTheOptions(t *testing.T) {
 	if hi, ok := internet.StandardIPv6Network.MaxPrefix(); ok || hi != 128 {
 		t.Errorf("MaxPrefix of no option: %d, %v", hi, ok)
 	}
-	yes, no := true, false
-	if h1, _ := internet.NewHostNameFormat(internet.HostNameOptions{AllowIDN: &yes}); !h1.AllowIDN() ||
-		!internet.StandardHostName.AllowIDN() {
-		t.Error("AllowIDN at its default is not true")
+	if h1, _ := internet.NewHostNameFormat(internet.HostNameOptions{RefuseIDN: false}); h1.RefuseIDN() ||
+		internet.StandardHostName.RefuseIDN() {
+		t.Error("RefuseIDN at its default is not false")
 	}
-	if h2, _ := internet.NewHostNameFormat(internet.HostNameOptions{AllowIDN: &no}); h2.AllowIDN() {
-		t.Error("AllowIDN given false is true")
+	if h2, _ := internet.NewHostNameFormat(internet.HostNameOptions{RefuseIDN: true}); !h2.RefuseIDN() {
+		t.Error("RefuseIDN given true is false")
 	}
-	mp1, _ := internet.NewHostPortFormat(internet.HostPortOptions{AllowNoPort: &no, MaxPort: new(8080)})
-	if lo, ok := mp1.MinPort(); mp1.AllowNoPort() || !mp1.AllowIDN() || ok || lo != 0 {
+	if f, _ := internet.NewIRIFormat(internet.IRIOptions{RefuseRelative: true}); !f.RefuseRelative() ||
+		f.RefuseFragment() {
+		t.Error("RefuseRelative given true is not as given")
+	}
+	if f, _ := internet.NewIRIFormat(internet.IRIOptions{RefuseFragment: true}); f.RefuseRelative() ||
+		!f.RefuseFragment() {
+		t.Error("RefuseFragment given true is not as given")
+	}
+	if internet.StandardHostPort.RefuseIDN() || internet.StandardHostPort.RefuseNoPort() {
+		t.Error("the standard host and port format refuses an IDN or no port")
+	}
+	if f, _ := internet.NewHostPortFormat(internet.HostPortOptions{RefuseIDN: true}); !f.RefuseIDN() ||
+		f.RefuseNoPort() {
+		t.Error("RefuseIDN of a host and port given true is not as given")
+	}
+	mp1, _ := internet.NewHostPortFormat(internet.HostPortOptions{RefuseNoPort: true, MaxPort: new(8080)})
+	if lo, ok := mp1.MinPort(); !mp1.RefuseNoPort() || mp1.RefuseIDN() || ok || lo != 0 {
 		t.Error("the host and port options are not as given")
 	}
 	if hi, ok := mp1.MaxPort(); !ok || hi != 8080 {

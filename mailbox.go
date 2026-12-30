@@ -102,7 +102,7 @@ func scanMailbox[T text](s T, m mailboxMode) (int, refusal) {
 			}
 		}
 	}
-	if _, _, _, f := scanName(domain, false); f.reason != "" {
+	if _, _, _, f := scanName(domain, false, false); f.reason != "" {
 		if f.reason == ReasonNameTooLong {
 			return 0, refusal{ReasonDomainTooLong, -1}
 		}

@@ -56,6 +56,24 @@ given. Options are a struct, with a pointer where zero is a value
 of its own and a nil list for none; options that no format holds are refused with an `*OptionError`,
 and no format beside it. The zero format reads nothing, and panics where it is used.
 
+Four options narrow what a format reads, and each is a `bool`, false where unset, which is the
+standard's reading: `RefuseIDN` of a host name and of a host and port, `RefuseNoPort` of a host and
+port, and `RefuseRelative` and `RefuseFragment` of a reference. Each refuses as syntax, with a
+reason and an index, in its place in the format's order, after a length and before every other
+option:
+
+| Option | Refuses | Reason | Index |
+|---|---|---|---|
+| `RefuseIDN` | a name with a label that begins `xn--`, in any case, or holds an octet beyond ASCII, once the label's size is judged and before IDNA's rules | `INTERNATIONALIZED_LABEL`; of a host and port `HOST` at the same index, which unwraps to it | the label's start |
+| `RefuseNoPort` | no `:` after the host, or nothing after it, once the host is read | `MISSING_PORT` | the text's length |
+| `RefuseRelative` | a reference with no scheme, before every component; under `GrammarURI` after `NON_ASCII` | `MISSING_SCHEME` | 0 |
+| `RefuseFragment` | a reference with a `#`, after every fault before it and before every other after it; under `GrammarURI` after `NON_ASCII` | `FRAGMENT` | the first `#` |
+
+A write refuses a value as the read of its text would: a host name's write is its U-labels, so a
+name with an internationalized label is refused under `RefuseIDN` whatever spelling it was read
+from. A value has no position, so a host name's and a host and port's refusal of a value under these
+names the index -1; a reference's write is of its text, and is refused at the read's index.
+
 A format reads a text in fifteen ways: `Parse` the whole of a string, `ParseRange` a range of one,
 and `ParseBytes` a range of octets, each with a quiet `TryParse...` that answers false where the
 read refuses, and `Valid`, `ValidRange` and `ValidBytes`; `ParseString` and `TryParseString`, in the
@@ -132,6 +150,11 @@ The release has parsers, and `main` has formats in their place. Each name that 1
 | a parser's `Equal(o)` | none: two formats compare by identity, or by their accessors |
 | a parser's `MarshalText` and `UnmarshalText`, which answered `ErrNoText` | none: a format has no text form |
 | `ConstraintNotAValue` | none: no read gives it, and a write of a value that no text spells is a `*TextError` |
+| `HostNameOptions{AllowIDN: new(false)}`, `HostPortOptions{AllowIDN: new(false), AllowNoPort: new(false)}` | `HostNameOptions{RefuseIDN: true}`, `HostPortOptions{RefuseIDN: true, RefuseNoPort: true}`; an `AllowIDN` or `AllowNoPort` of `new(true)` is the option unset |
+| `IRIOptions{AllowRelative: new(false), AllowFragment: new(false)}` | `IRIOptions{RefuseRelative: true, RefuseFragment: true}`; an `AllowRelative` or `AllowFragment` of `new(true)` is the option unset |
+| a format's `AllowIDN()`, `AllowNoPort()`, `AllowRelative()` and `AllowFragment()` | `RefuseIDN()`, `RefuseNoPort()`, `RefuseRelative()` and `RefuseFragment()`, of the opposite sense |
+| `*HostNameConstraintError` and `ConstraintAllowIDN`; `ConstraintAllowNoPort`, `ConstraintAllowRelative` and `ConstraintAllowFragment` | a syntax error: `*HostSyntaxError` of `ReasonInternationalizedLabel`, `*HostPortSyntaxError` of `ReasonHost` or `ReasonMissingPort`, `*IRISyntaxError` of `ReasonMissingScheme` or `ReasonFragment` |
+| the `Constraint` method of `HostNameReadRefusal`, `HostNameWriteRefusal`, `HostPortReadRefusal` and `HostPortWriteRefusal` | its `Syntax`, which is handed the reason and the index |
 
 `ParseIPv4Network`, `ParseIPv6Network`, `ValidIPv4Network` and `ValidIPv6Network`, which keep the
 host bits, stay, as do `AddrText`, `NetworkText`, `NetworkContains` and `NetworkHalves`.
@@ -163,8 +186,9 @@ A read refuses with a typed error: `*AddressSyntaxError`, `*NetworkSyntaxError`,
 `*HostSyntaxError`, `*HostPortSyntaxError`, `*PunycodeSyntaxError`, `*IRISyntaxError`,
 `*MailboxSyntaxError` or `*URITemplateSyntaxError`. Each has a `Reason`, the stable code the hub's
 suite names, and an `Index`, the byte of the text where it goes wrong, or -1. The suite counts code
-points, and this port counts bytes: the two agree on ASCII. A text refused by an option is refused
-with the `*...ConstraintError` of its type, which names the `Constraint` and has no index. An error
+points, and this port counts bytes: the two agree on ASCII. A text refused by an option that judges
+the value read is refused with the `*...ConstraintError` of its type, which names the `Constraint`
+and has no index; the four options that narrow the read refuse as syntax (Formats). An error
 holds nothing of the text: `%v`, `%+v`, `%#v` and `encoding/json` show a reason and an index and no
 character of it. A minor version may add a reason or a constraint; a caller that matches every
 one keeps a default arm.
