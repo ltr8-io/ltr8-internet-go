@@ -250,7 +250,7 @@ func judgeIPv6Address[T text](f *IPv6AddressFormat, part T, _ bool) ([16]byte, j
 func refuseIPv4AddressRead[T text](f *IPv4AddressFormat, text T, from, to int, j judged) error {
 	if f.read == nil {
 		if j.kind == kindConstraint {
-			return &AddressConstraintError{j.constraint}
+			return &AddressConstraintError{j.constraint, -1}
 		}
 		return &AddressSyntaxError{j.reason, j.at(from)}
 	}
@@ -266,7 +266,7 @@ func refuseIPv4AddressRead[T text](f *IPv4AddressFormat, text T, from, to int, j
 func refuseIPv6AddressRead[T text](f *IPv6AddressFormat, text T, from, to int, j judged) error {
 	if f.read == nil {
 		if j.kind == kindConstraint {
-			return &AddressConstraintError{j.constraint}
+			return &AddressConstraintError{j.constraint, -1}
 		}
 		return &AddressSyntaxError{j.reason, j.at(from)}
 	}
@@ -466,7 +466,7 @@ func addressError(j judged) error {
 	case kindUnwritable:
 		return &TextError{j.text}
 	case kindConstraint:
-		return &AddressConstraintError{j.constraint}
+		return &AddressConstraintError{j.constraint, -1}
 	}
 	return &AddressSyntaxError{j.reason, j.index}
 }

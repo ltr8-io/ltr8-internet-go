@@ -22,11 +22,11 @@
 // [*IRISyntaxError], [*MailboxSyntaxError] and [*URITemplateSyntaxError]. An option that narrows
 // what the grammar reads, such as [IRIOptions.RefuseFragment], refuses as syntax too. A refusal by
 // an option that judges the value read is a [*AddressConstraintError] and its kin, which name the
-// [Constraint]; of a length it holds the figure as Bound and the text's code points as Count. A
-// text past a limit that no option moves, Punycode of more than 256 code points, is a
-// [*PunycodeLimitError]. Each family's refusals share an interface, such as [AddressParserError]
-// and [PunycodeError], which errors.As finds. An error holds nothing of the text, so that no way of
-// printing it shows a character of it.
+// [Constraint] and hold the option's figure as Bound, -1 for a set, and of a length the text's code
+// points as Count. A text past a limit that no option moves, Punycode of more than 256 code points,
+// is a [*PunycodeLimitError]. Each family's refusals share an interface, such as
+// [AddressParserError] and [PunycodeError], which errors.As finds. An error holds nothing of the
+// text, so that no way of printing it shows a character of it.
 //
 // A text is a string, which holds any bytes, and an index counts bytes. One read serves a text and
 // its octets: an octet that is part of no UTF-8 character is a character that no format admits. A

@@ -209,6 +209,12 @@ Each is easy to break silently; the test that holds it is named.
 - **A refusal is syntax, a constraint or a limit, and a family's kinds share an interface**
   (`TestRefusalsAreParserErrorsAndHaveBounds`, `TestPunycodeLimitIsALimitError`,
   `TestABoundOfZeroIsAFigure`).
+- **A constraint error's `Bound` is the figure of the option broken**: a port, a prefix length, a
+  level or a length, and -1 for a set, `Within`, `Excluding` and `Schemes`, and for the rule of the
+  host bits. A caller's refusal of the same constraint, read and written, is handed the same
+  figure, and no error holds the port, the prefix length or the level read, in a field or in its
+  message (`TestEachConstraintsBoundIsTheOptionsFigure`, `TestASetsBoundIsNone`,
+  `TestNoBoundsRefusalHoldsTheFigureReadFromTheText`).
 - **The public surface is what the hub lists, documented, and has no dependency outside the
   family** (`TestThePublicSurface`, `TestNoDependencyOutsideTheFamily`).
 - **Every code point has RFC 5892's derived property, and the contextual rules apply per

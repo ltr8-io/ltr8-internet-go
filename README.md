@@ -199,11 +199,15 @@ holds nothing of the text: `%v`, `%+v`, `%#v` and `encoding/json` show a reason 
 character of it. A minor version may add a reason or a constraint; a caller that matches every
 one keeps a default arm.
 
-A refusal is one of three kinds: syntax, a constraint, or a limit. The `*...ConstraintError` of a
-reference, a mailbox and a URI Template has a `Bound`, the `MinLength` or `MaxLength` that the text
-was held to, in code points; it is -1 for every other constraint, a port, a prefix and a template's
-level among them. Each has a `Count` beside it, the text's length in code points, and -1 where the
-constraint is no length. A limit is a refusal that no option moves: Punycode of more than
+A refusal is one of three kinds: syntax, a constraint, or a limit. Every `*...ConstraintError` has
+a `Bound`, an `int64`, the figure of the option that was broken: the `MinLength` or `MaxLength` that
+the text was held to, in code points, the `MinPort` or `MaxPort` that the port was held to, the
+`MinPrefix` or `MaxPrefix` that the prefix length was held to, and the `MaxLevel` that the
+template's level was held to. It is -1 for a set, `Within`, `Excluding` and `Schemes`, and for the
+rule of a network's host bits. It is never the port, the prefix length or the level read, which a
+caller's refusal is handed and the library's error holds nowhere. The error of a reference, a
+mailbox and a URI Template has a `Count` beside it, the text's length in code points, and -1 where
+the constraint is no length. A limit is a refusal that no option moves: Punycode of more than
 256 code points, read or written, is a `*PunycodeLimitError` with `Limit` (`LimitTooLong`, text
 `TOO_LONG`), `Bound` (256, an `int64`) and `Index` (-1 of a text written). Each family has an
 interface that its errors alone implement, `AddressParserError`, `NetworkParserError`,

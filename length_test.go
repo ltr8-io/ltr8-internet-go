@@ -493,7 +493,7 @@ func TestALengthRefusalHoldsTheCount(t *testing.T) {
 			f, _ := internet.NewURITemplateFormat(internet.URITemplateOptions{MaxLevel: new(1)})
 			_, err := f.Parse("{+a}")
 			return err
-		}, figures{internet.ConstraintMaxLevel, -1, -1}},
+		}, figures{internet.ConstraintMaxLevel, -1, 1}},
 	} {
 		if got := of(tc.call()); got != tc.want {
 			t.Errorf("%s: %+v, want %+v", name, got, tc.want)

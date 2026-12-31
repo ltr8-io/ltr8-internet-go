@@ -295,7 +295,7 @@ func (f *HostPortFormat) hostPortError(j judged, from int) error {
 	if j.kind == kindSyntax {
 		return hostPortError(hostPortFault{refusal{j.reason, j.index}, j.cause}, from)
 	}
-	return &HostPortConstraintError{j.constraint}
+	return &HostPortConstraintError{j.constraint, int64(f.bound(j.constraint))}
 }
 
 func refuseHostPortRead[T text](f *HostPortFormat, text T, from, to int, j judged) error {
