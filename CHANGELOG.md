@@ -16,10 +16,8 @@ every port; its patch is this port's own.
   text's length, after the host; `MISSING_SCHEME` at 0, before every component and under
   `GrammarURI` after `NON_ASCII`; and `FRAGMENT` at the first `#`, after every fault before it and
   before every other after it. The reasons are new: `ReasonInternationalizedLabel`,
-  `ReasonMissingPort`, `ReasonMissingScheme` and `ReasonFragment`. A format's `AllowIDN`,
-  `AllowNoPort`, `AllowRelative` and `AllowFragment` are `RefuseIDN`, `RefuseNoPort`,
-  `RefuseRelative` and `RefuseFragment`, of the opposite sense. A syntax refusal comes before every
-  constraint but a length, and each of the four is judged in its place in the grammar where the
+  `ReasonMissingPort`, `ReasonMissingScheme` and `ReasonFragment`. A syntax refusal comes before
+  every constraint but a length, and each of the four is judged in its place in the grammar where the
   constraint was judged after the whole grammar, so these answers move. Under `RefuseFragment` a
   text with a fragment that `Schemes` refuses is `FRAGMENT`, where it was `SCHEMES`, and a text
   whose first fault is after its `#` is `FRAGMENT`, where it was that fault. Under `RefuseRelative`
@@ -39,15 +37,12 @@ every port; its patch is this port's own.
   format made without the four answers every text and value as before.
 - **Removed**, with the four: `ConstraintAllowIDN`, `ConstraintAllowNoPort`,
   `ConstraintAllowRelative` and `ConstraintAllowFragment`; `HostNameConstraintError`, whose one
-  constraint was `ALLOW_IDN`, so a `HostParserError` is a `*HostSyntaxError` alone; and the
-  `Constraint` method of `HostNameReadRefusal`, `HostNameWriteRefusal`, `HostPortReadRefusal` and
-  `HostPortWriteRefusal`, which those constraints alone called. `HostPortConstraintError` stays, for
-  `MIN_PORT` and `MAX_PORT`, and `IRIReadRefusal.Constraint` and `IRIWriteRefusal.Constraint` for
-  `SCHEMES`.
+  constraint was `ALLOW_IDN`, so a `HostParserError` is a `*HostSyntaxError` alone.
+  `HostPortConstraintError` stays, for `MIN_PORT` and `MAX_PORT`.
 - **To move**, a caller writes `RefuseIDN: true` for `AllowIDN: new(false)`, and so of the other
   three, and leaves the option unset for `new(true)`; matches a `*HostSyntaxError`,
   `*HostPortSyntaxError` or `*IRISyntaxError` of the new reason where it matched a constraint of the
-  old name; and moves a caller's refusal's `Constraint` of the four to its `Syntax`.
+  old name.
 - **Removed**, with the parsers they were: `ParseIPv4`, `ParseIPv6`, `ValidIPv4`, `ValidIPv6`,
   `IPv4Parser`, `IPv6Parser`, `NewIPv4Parser`, `NewIPv6Parser`, `AddressOptions`,
   `IPv4NetworkParser`, `IPv6NetworkParser`, `NewIPv4NetworkParser`, `NewIPv6NetworkParser`,
@@ -57,15 +52,9 @@ every port; its patch is this port's own.
   is a format's `Writable` and `Append`, and its `Options` the format's accessors, which answer a
   copy and whether the option is set. `ParseIPv4Network`, `ParseIPv6Network`, `ValidIPv4Network`
   and `ValidIPv6Network`, which keep the host bits, stay, as do `AddrText`, `NetworkText`,
-  `NetworkContains` and `NetworkHalves`.
+  `NetworkContains` and `NetworkHalves`. The format beside an `*OptionError` is nil, where the
+  parser beside 1.0.0's was the zero parser, a value.
 - **An EUI** is a `[]byte` of its width, or a `uint64`, where it was a `[6]byte` or an `[8]byte`.
-- **A host and port's `Syntax` is handed the host's reason.** `HostPortReadRefusal.Syntax` and
-  `HostPortWriteRefusal.Syntax` take a last argument, `hostReason Reason`: for `HOST` and
-  `HOST_TOO_LONG` the reason the host is refused for under the format's options, which is the
-  reason of the library's own refusal's cause, and `""` for every other reason. `xn--zz:80` is
-  `HOST` at 0 for `NOT_AN_A_LABEL`, and under `RefuseIDN` for `INTERNATIONALIZED_LABEL`, so a
-  caller words its refusal from the argument and reads the text no second time. A caller's type
-  that implements either interface without the argument no longer compiles.
 - **Removed**, with the parsers they were: `ParseHostName`, `ValidHostName`, `ParseHost`,
   `ValidHost`, `ParseHostPort`, `ValidHostPort`, `ParseMailbox`, `ValidMailbox`, `HostNameParser`,
   `NewHostNameParser`, `HostPortParser`, `NewHostPortParser`, `MailboxParser` and
@@ -105,12 +94,11 @@ every port; its patch is this port's own.
   `Excluding` are sets. A URI Template's `Bound` of `MAX_LEVEL`, which was -1, is now the `MaxLevel`
   that the template's level was held to: a caller that tells a length from another constraint by a
   `Bound` of -1 tells it by `Constraint`. No error holds the port, the prefix length or the level
-  read, and no message changes. A caller's refusal is handed what it was.
+  read, and no message changes.
 - **Formats replace the parsers of addresses, networks and EUIs.** `IPv4AddressFormat`,
   `IPv6AddressFormat`, `IPv4NetworkFormat`, `IPv6NetworkFormat` and `EUIFormat` each read and
   write one type under the options they are made of, and are made by `NewIPv4AddressFormat` and
-  its kin, a pointer beside an `*OptionError`. The format beside that error is nil, where the
-  parser beside 1.0.0's was the zero parser, a value. The formats of no option are
+  its kin, a pointer beside an `*OptionError`. The formats of no option are
   `StandardIPv4Address`, `StandardIPv6Address`, `StandardIPv4Network`, `StandardIPv6Network`,
   `StandardEUI` and `StandardEUI64`. Each has fifteen reads: of a string, a range of one and a
   range of octets, by `Parse`, `TryParse`, `ParseString`, `TryParseString` and `Valid`; and an EUI's
@@ -130,7 +118,12 @@ every port; its patch is this port's own.
   forms. A host and a host and port write by parts too, `AppendIPv4Bits` and `AppendIPv6Bits`, a
   port of -1 for none; a port outside -1 to 65535 is a `*TextError` of `PORT`. A host and port's
   refusal has `Bound` for `MinPort` and `MaxPort`, and a mailbox's `Length`, handed the count and
-  the bound.
+  the bound. `HostPortReadRefusal.Syntax` and `HostPortWriteRefusal.Syntax` take, last,
+  `hostReason Reason`: for `HOST` and `HOST_TOO_LONG` the reason the host is refused for under the
+  format's options, which is the reason of the library's own refusal's cause, and `""` for every
+  other reason. `xn--zz:80` is `HOST` at 0 for `NOT_AN_A_LABEL`, and under `RefuseIDN` for
+  `INTERNATIONALIZED_LABEL`, so a caller words its refusal from the argument and reads the text no
+  second time.
 - **Formats replace the parsers of references and templates.** `IRIFormat`, made by
   `NewIRIFormat`, reads under its `Grammar`, `GrammarIRI` until `GrammarURI` is given, and
   `StandardIRI` and `StandardURI` are the two of no other option. `URITemplateFormat`, made by
