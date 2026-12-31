@@ -3,7 +3,7 @@
 What each version of `ltr8.io/internet` changed. Its `MAJOR.MINOR` is the project's, the same in
 every port; its patch is this port's own.
 
-## Unreleased
+## 1.1.0 - YYYY-MM-DD
 
 - **Formats replace the parsers of addresses, networks and EUIs.** `IPv4AddressFormat`,
   `IPv6AddressFormat`, `IPv4NetworkFormat`, `IPv6NetworkFormat` and `EUIFormat` each read and

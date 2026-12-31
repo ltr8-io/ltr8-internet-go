@@ -10,11 +10,8 @@ It is the Go port of the ltr8-internet project, one library in several languages
 https://ltr8.io/internet/go, and the documentation of the ltr8 libraries is published at
 https://ltr8.io.
 
-The formats this README describes are on `main` and in no release. The release below has the
-parsers that the changelog's `Unreleased` says the formats replace:
-
 ```
-go get ltr8.io/internet@v1.0.0
+go get ltr8.io/internet@v1.1.0
 ```
 
 ## Use
