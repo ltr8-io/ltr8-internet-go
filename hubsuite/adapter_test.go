@@ -1090,7 +1090,9 @@ func handed(method string, h map[string]any) PortRefusal {
 	return p
 }
 
-func lengthRefusal(constraint internet.Constraint, count, bound int64) PortRefusal {
+// constraintRefusal is a constraint error as the reader holds it: its count, -1 where it is no
+// length's, and its bound, where it is not -1.
+func constraintRefusal(constraint internet.Constraint, count, bound int64) PortRefusal {
 	p := PortRefusal{Kind: KindConstraint, Name: string(constraint), Index: -1, Count: count}
 	if bound != -1 {
 		p.Bound = bound
@@ -1102,9 +1104,6 @@ func lengthRefusal(constraint internet.Constraint, count, bound int64) PortRefus
 func refusal(err error) (PortRefusal, bool) {
 	syntax := func(reason internet.Reason, index int) (PortRefusal, bool) {
 		return PortRefusal{Kind: KindSyntax, Name: string(reason), Index: index, Count: -1}, true
-	}
-	constraint := func(c internet.Constraint) (PortRefusal, bool) {
-		return PortRefusal{Kind: KindConstraint, Name: string(c), Index: -1, Count: -1}, true
 	}
 	switch e := err.(type) {
 	case *internet.AddressSyntaxError:
@@ -1126,17 +1125,17 @@ func refusal(err error) (PortRefusal, bool) {
 	case *internet.PunycodeSyntaxError:
 		return syntax(e.Reason, e.Index)
 	case *internet.AddressConstraintError:
-		return constraint(e.Constraint)
+		return constraintRefusal(e.Constraint, -1, e.Bound), true
 	case *internet.NetworkConstraintError:
-		return constraint(e.Constraint)
+		return constraintRefusal(e.Constraint, -1, e.Bound), true
 	case *internet.HostPortConstraintError:
-		return constraint(e.Constraint)
+		return constraintRefusal(e.Constraint, -1, e.Bound), true
 	case *internet.MailboxConstraintError:
-		return lengthRefusal(e.Constraint, e.Count, e.Bound), true
+		return constraintRefusal(e.Constraint, e.Count, e.Bound), true
 	case *internet.IRIConstraintError:
-		return lengthRefusal(e.Constraint, e.Count, e.Bound), true
+		return constraintRefusal(e.Constraint, e.Count, e.Bound), true
 	case *internet.URITemplateConstraintError:
-		return lengthRefusal(e.Constraint, e.Count, e.Bound), true
+		return constraintRefusal(e.Constraint, e.Count, e.Bound), true
 	case *internet.PunycodeLimitError:
 		return PortRefusal{Kind: KindLimit, Name: string(e.Limit), Index: e.Index, Count: -1, Bound: e.Bound}, true
 	case *internet.TextError:

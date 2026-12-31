@@ -86,6 +86,16 @@ every port; its patch is this port's own.
   fields are `Constraint`, `Count` and `Bound`, in that order, so a composite literal of 1.0.0's two
   fields does not compile. The message is as it was. A format's refusal counts the text whole, once
   it is refused; its quiet read and its check read no further than before.
+- **Every constraint error's `Bound` is the figure of the option broken.**
+  `HostPortConstraintError`, `NetworkConstraintError` and `AddressConstraintError` each gain
+  `Bound`, an `int64` declared after `Constraint`, so a composite literal of their one field without
+  its name does not compile. A host and port's is the `MinPort` or the `MaxPort` that the port was
+  held to, and a network's the `MinPrefix` or the `MaxPrefix` that the prefix length was held to,
+  and -1 for `ZERO_HOST_BITS`, `WITHIN` and `EXCLUDING`; an address's is -1, since `Within` and
+  `Excluding` are sets. A URI Template's `Bound` of `MAX_LEVEL`, which was -1, is now the `MaxLevel`
+  that the template's level was held to: a caller that tells a length from another constraint by a
+  `Bound` of -1 tells it by `Constraint`. No error holds the port, the prefix length or the level
+  read, and no message changes. A caller's refusal is handed what it was.
 - **The suite.** The pin moves to ltr8-io/ltr8-internet at `fca64b7`, written to version 3 of the
   case format, and the suite is read by the family's shared Go reader in `hubsuite/`, a package of
   tests alone, which adds no exported name and no dependency.

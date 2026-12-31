@@ -329,17 +329,21 @@ func judgeIPv6Network[T text](f *IPv6NetworkFormat, part T, _ bool) (netip.Prefi
 	return judgeNetwork(f.networkRules, part, true)
 }
 
-// networkError is the library's own refusal of a network.
-func networkError(j judged, from int) error {
-	if j.kind == kindSyntax {
+// networkError is the library's own refusal of a network: of MinPrefix or MaxPrefix, with the
+// option's figure as its Bound, and of any other constraint with -1.
+func (r networkRules) networkError(j judged, from int) error {
+	switch j.kind {
+	case kindSyntax:
 		return &NetworkSyntaxError{j.reason, j.at(from)}
+	case kindBound:
+		return &NetworkConstraintError{j.constraint, r.bound(j.constraint)}
 	}
-	return &NetworkConstraintError{j.constraint}
+	return &NetworkConstraintError{j.constraint, -1}
 }
 
 func refuseIPv4NetworkRead[T text](f *IPv4NetworkFormat, text T, from, to int, j judged) error {
 	if f.read == nil {
-		return networkError(j, from)
+		return f.networkError(j, from)
 	}
 	whole := handed(text, to)
 	const name = "IPv4NetworkReadRefusal"
@@ -357,7 +361,7 @@ func refuseIPv4NetworkRead[T text](f *IPv4NetworkFormat, text T, from, to int, j
 
 func refuseIPv6NetworkRead[T text](f *IPv6NetworkFormat, text T, from, to int, j judged) error {
 	if f.read == nil {
-		return networkError(j, from)
+		return f.networkError(j, from)
 	}
 	whole := handed(text, to)
 	const name = "IPv6NetworkReadRefusal"
@@ -429,7 +433,7 @@ func (f *IPv4NetworkFormat) AppendBits(dst []byte, bits uint32, prefixLength int
 func (f *IPv4NetworkFormat) AppendString(dst []byte, text string) ([]byte, error) {
 	if _, j := judgeIPv4Network(f, text, false); !j.ok() {
 		if f.write == nil {
-			return dst, networkError(j, 0)
+			return dst, f.networkError(j, 0)
 		}
 		return dst, f.refuseWriteOf(text, j)
 	}
@@ -456,7 +460,7 @@ func (f *IPv4NetworkFormat) refuseWrite(p netip.Prefix, j judged) error {
 		if j.kind == kindUnwritable {
 			return &TextError{j.text}
 		}
-		return networkError(j, 0)
+		return f.networkError(j, 0)
 	}
 	if j.kind == kindUnwritable {
 		return answered(f.write.Unwritable(f, j.text), "IPv4NetworkWriteRefusal", "Unwritable")
@@ -504,7 +508,7 @@ func (f *IPv6NetworkFormat) AppendBits(dst []byte, high, low uint64, prefixLengt
 func (f *IPv6NetworkFormat) AppendString(dst []byte, text string) ([]byte, error) {
 	if _, j := judgeIPv6Network(f, text, false); !j.ok() {
 		if f.write == nil {
-			return dst, networkError(j, 0)
+			return dst, f.networkError(j, 0)
 		}
 		return dst, f.refuseWriteOf(text, j)
 	}
@@ -531,7 +535,7 @@ func (f *IPv6NetworkFormat) refuseWrite(p netip.Prefix, j judged) error {
 		if j.kind == kindUnwritable {
 			return &TextError{j.text}
 		}
-		return networkError(j, 0)
+		return f.networkError(j, 0)
 	}
 	if j.kind == kindUnwritable {
 		return answered(f.write.Unwritable(f, j.text), "IPv6NetworkWriteRefusal", "Unwritable")

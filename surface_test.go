@@ -15,8 +15,8 @@ import (
 // The surface is what the hub's docs/surface.md lists for the Go and nothing more: what is public
 // after 1.0.0 cannot be taken away. A name added here is added to the hub's docs/surface.md too.
 var wantSurface = []string{
-	"AddrText", "AddressConstraintError", "AddressConstraintError.Constraint",
-	"AddressConstraintError.Error", "AddressParserError", "AddressSyntaxError",
+	"AddrText", "AddressConstraintError", "AddressConstraintError.Bound",
+	"AddressConstraintError.Constraint", "AddressConstraintError.Error", "AddressParserError", "AddressSyntaxError",
 	"AddressSyntaxError.Error", "AddressSyntaxError.Index", "AddressSyntaxError.Reason",
 	"Constraint", "ConstraintExcluding", "ConstraintMaxLength", "ConstraintMaxLevel",
 	"ConstraintMaxPort", "ConstraintMaxPrefix", "ConstraintMinLength", "ConstraintMinPort",
@@ -58,8 +58,8 @@ var wantSurface = []string{
 	"HostNameReadRefusal", "HostNameWriteRefusal", "HostOfAddr", "HostOfName", "HostOptions",
 	"HostOptions.ReadRefusal", "HostOptions.WriteRefusal", "HostParserError", "HostPort",
 	"HostPort.Host", "HostPort.MarshalText", "HostPort.Port", "HostPort.String",
-	"HostPort.UnmarshalText", "HostPortConstraintError", "HostPortConstraintError.Constraint",
-	"HostPortConstraintError.Error", "HostPortFormat", "HostPortFormat.Append",
+	"HostPort.UnmarshalText", "HostPortConstraintError", "HostPortConstraintError.Bound",
+	"HostPortConstraintError.Constraint", "HostPortConstraintError.Error", "HostPortFormat", "HostPortFormat.Append",
 	"HostPortFormat.AppendIPv4Bits", "HostPortFormat.AppendIPv6Bits", "HostPortFormat.AppendString",
 	"HostPortFormat.MaxPort", "HostPortFormat.MinPort", "HostPortFormat.Parse",
 	"HostPortFormat.ParseBytes", "HostPortFormat.ParseRange", "HostPortFormat.ParseString",
@@ -163,8 +163,8 @@ var wantSurface = []string{
 	"MailboxOptions.ReadRefusal", "MailboxOptions.WriteRefusal", "MailboxParserError",
 	"MailboxReadRefusal", "MailboxSyntaxError", "MailboxSyntaxError.Error",
 	"MailboxSyntaxError.Index", "MailboxSyntaxError.Reason", "MailboxWriteRefusal",
-	"MaxPunycodeLength", "NetworkConstraintError", "NetworkConstraintError.Constraint",
-	"NetworkConstraintError.Error", "NetworkContains", "NetworkHalves", "NetworkParserError",
+	"MaxPunycodeLength", "NetworkConstraintError", "NetworkConstraintError.Bound",
+	"NetworkConstraintError.Constraint", "NetworkConstraintError.Error", "NetworkContains", "NetworkHalves", "NetworkParserError",
 	"NetworkSyntaxError", "NetworkSyntaxError.Error", "NetworkSyntaxError.Index",
 	"NetworkSyntaxError.Reason", "NetworkText", "NewEUIFormat", "NewHostFormat",
 	"NewHostNameFormat", "NewHostNoPort", "NewHostPort", "NewHostPortFormat",

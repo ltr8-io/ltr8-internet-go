@@ -343,9 +343,13 @@ func judgeURITemplate[T text](f *URITemplateFormat, part T, _ bool) (int, judged
 	return level, judged{}
 }
 
+// bound is the figure of the option that c names: MinLength, MaxLength or MaxLevel.
 func (f *URITemplateFormat) bound(c Constraint) int64 {
-	if c == ConstraintMinLength {
+	switch c {
+	case ConstraintMinLength:
 		return f.min
+	case ConstraintMaxLevel:
+		return int64(f.level)
 	}
 	return f.max
 }
@@ -361,7 +365,7 @@ func refuseURITemplateRead[T text](f *URITemplateFormat, text T, from, to int, j
 			"URITemplateReadRefusal", "Length")
 	case kindBound:
 		if f.read == nil {
-			return &URITemplateConstraintError{j.constraint, -1, -1}
+			return &URITemplateConstraintError{j.constraint, -1, f.bound(j.constraint)}
 		}
 		return answered(f.read.Bound(handed(text, to), from, to, f, j.constraint, int(j.figure), f.level),
 			"URITemplateReadRefusal", "Bound")
@@ -391,7 +395,7 @@ func (f *URITemplateFormat) templateError(text string, j judged) error {
 		return &URITemplateConstraintError{Constraint: j.constraint, Count: codePoints(text),
 			Bound: f.bound(j.constraint)}
 	case kindBound:
-		return &URITemplateConstraintError{Constraint: j.constraint, Count: -1, Bound: -1}
+		return &URITemplateConstraintError{Constraint: j.constraint, Count: -1, Bound: f.bound(j.constraint)}
 	}
 	return &URITemplateSyntaxError{j.reason, j.index}
 }

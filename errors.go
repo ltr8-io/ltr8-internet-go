@@ -308,11 +308,20 @@ func (e *ExpansionError) Error() string {
 }
 
 // The constraint errors. Each names the option or the rule that refused, and holds nothing of the
-// text.
+// text. Each has a Bound: the figure of the option that was broken, where that figure is a whole
+// number, and -1 for a constraint with no such figure, a set or a rule. It is never a figure read
+// from the text: of a port, a prefix length or a level read, a caller's refusal is handed it, and
+// the library's own error holds none. A caller that builds the error sets Bound, since Go's zero
+// value is 0, and -1 means none.
 
 // An AddressConstraintError is the refusal of an address by Within or Excluding, or of a value that
 // is no address.
-type AddressConstraintError struct{ Constraint Constraint }
+type AddressConstraintError struct {
+	Constraint Constraint
+
+	// Bound is -1: Within and Excluding are sets of networks, and have no figure.
+	Bound int64
+}
 
 // Error names the constraint.
 func (e *AddressConstraintError) Error() string {
@@ -320,7 +329,14 @@ func (e *AddressConstraintError) Error() string {
 }
 
 // A NetworkConstraintError is the refusal of a network by a rule or an option.
-type NetworkConstraintError struct{ Constraint Constraint }
+type NetworkConstraintError struct {
+	Constraint Constraint
+
+	// Bound is the MinPrefix or the MaxPrefix that the prefix length was held to, and -1 for
+	// ZeroHostBits, Within and Excluding. It is the option's figure, or its default's, and never
+	// the prefix length read.
+	Bound int64
+}
 
 // Error names the constraint.
 func (e *NetworkConstraintError) Error() string {
@@ -377,9 +393,10 @@ type URITemplateConstraintError struct {
 	// it would have written. It is a figure and nothing of the text.
 	Count int64
 
-	// Bound is the MinLength or the MaxLength that the text was held to, in code points, and -1 for
-	// every other constraint. It is the option's figure and nothing of the text. A caller that
-	// builds the error sets Bound, since Go's zero value is 0, and -1 means none.
+	// Bound is the MinLength or the MaxLength that the text was held to, in code points, or the
+	// MaxLevel that the template's level was held to, and -1 for every other constraint. It is the
+	// option's figure, or its default's, and never the level read. A caller that builds the error
+	// sets Bound, since Go's zero value is 0, and -1 means none.
 	Bound int64
 }
 
@@ -389,7 +406,13 @@ func (e *URITemplateConstraintError) Error() string {
 }
 
 // A HostPortConstraintError is the refusal of a host and port's port by MinPort or MaxPort.
-type HostPortConstraintError struct{ Constraint Constraint }
+type HostPortConstraintError struct {
+	Constraint Constraint
+
+	// Bound is the MinPort or the MaxPort that the port was held to: the option's figure, and never
+	// the port read.
+	Bound int64
+}
 
 // Error names the constraint.
 func (e *HostPortConstraintError) Error() string {
