@@ -17,8 +17,8 @@ every port; its patch is this port's own.
   `GrammarURI` after `NON_ASCII`; and `FRAGMENT` at the first `#`, after every fault before it and
   before every other after it. The reasons are new: `ReasonInternationalizedLabel`,
   `ReasonMissingPort`, `ReasonMissingScheme` and `ReasonFragment`. A syntax refusal comes before
-  every constraint but a length, and each of the four is judged in its place in the grammar where the
-  constraint was judged after the whole grammar, so these answers move. Under `RefuseFragment` a
+  every constraint but a length, and each of the four is judged in its place in the grammar where
+  the constraint was judged after the whole grammar, so these answers move. Under `RefuseFragment` a
   text with a fragment that `Schemes` refuses is `FRAGMENT`, where it was `SCHEMES`, and a text
   whose first fault is after its `#` is `FRAGMENT`, where it was that fault. Under `RefuseRelative`
   a text with no scheme is `MISSING_SCHEME` at 0 whatever its components hold, where a fault in one
